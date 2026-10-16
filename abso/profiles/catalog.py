@@ -66,6 +66,10 @@ from abso.profiles.slippi_melee import (
     SlippiMeleeCaptureProfile,
     SlippiMeleeConsoleParityHDRProfile,
     SlippiMeleeConsoleParityProfile,
+    SlippiMeleeGSyncCaptureProfile,
+    SlippiMeleeGSyncHDRCaptureProfile,
+    SlippiMeleeGSyncHDRProfile,
+    SlippiMeleeGSyncProfile,
     SlippiMeleeHDRCaptureProfile,
     SlippiMeleeHDRProfile,
     SlippiMeleeProfile,
@@ -177,11 +181,23 @@ BUILTIN_TRAY_UI: dict[str, TrayProfileUi] = {
     "slippi-melee-hdr": TrayProfileUi(
         "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Competitive No Sync (HDR)", 210
     ),
+    "slippi-melee-gsync": TrayProfileUi(
+        "slippi-melee", "Super Smash Bros. Melee (Slippi)", "G-SYNC (SDR)", 212
+    ),
+    "slippi-melee-gsync-hdr": TrayProfileUi(
+        "slippi-melee", "Super Smash Bros. Melee (Slippi)", "G-SYNC (HDR)", 214
+    ),
     "slippi-melee-capture": TrayProfileUi(
         "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Streaming No Sync (SDR)", 220
     ),
     "slippi-melee-hdr-capture": TrayProfileUi(
         "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Streaming No Sync (HDR)", 230
+    ),
+    "slippi-melee-gsync-capture": TrayProfileUi(
+        "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Streaming G-SYNC (SDR)", 232
+    ),
+    "slippi-melee-gsync-hdr-capture": TrayProfileUi(
+        "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Streaming G-SYNC (HDR)", 234
     ),
     "slippi-melee-console-parity": TrayProfileUi(
         "slippi-melee", "Super Smash Bros. Melee (Slippi)", "Console-Parity 60 Hz (SDR)", 240
@@ -301,10 +317,53 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             ),
             sync_mode="off",
         ),
+        "slippi-melee-gsync": ProfileCatalogEntry(
+            profile_class=SlippiMeleeGSyncProfile,
+            tray_category="Fighting",
+            tray_subtitle="Strict SDR G-SYNC | Tear-Free | No Cap Needed",
+            tray_description=(
+                "Fullscreen-only G-SYNC Slippi lane. Melee's fixed 59.94 fps sits inside "
+                "the VRR range, so scanout latency matches the no-sync lane without "
+                "tearing. Confirm G-SYNC engagement in-game."
+            ),
+            sync_mode="on",
+        ),
+        "slippi-melee-gsync-hdr": ProfileCatalogEntry(
+            profile_class=SlippiMeleeGSyncHDRProfile,
+            tray_category="Fighting",
+            tray_subtitle="Strict HDR G-SYNC | Tear-Free | HDR Desktop",
+            tray_description=(
+                "Fullscreen-only G-SYNC Slippi lane with Windows HDR composition. Dolphin "
+                "renders SDR through the HDR path; same tear-free VRR contract."
+            ),
+            sync_mode="on",
+        ),
+        "slippi-melee-gsync-capture": ProfileCatalogEntry(
+            profile_class=SlippiMeleeGSyncCaptureProfile,
+            tray_category="Fighting",
+            tray_subtitle="SDR Streaming | Borderless VRR | Keeps OBS/Medal/Overlays",
+            tray_description=(
+                "Slippi SDR G-SYNC on the borderless VRR path with Dolphin VSync on. "
+                "OBS, Medal, RTSS, and overlays remain available; game CPU/I/O "
+                "priority stays Normal and OBS settings are left untouched."
+            ),
+            sync_mode="on",
+        ),
+        "slippi-melee-gsync-hdr-capture": ProfileCatalogEntry(
+            profile_class=SlippiMeleeGSyncHDRCaptureProfile,
+            tray_category="Fighting",
+            tray_subtitle="HDR Streaming | Borderless VRR | Keeps OBS/Medal/Overlays",
+            tray_description=(
+                "Slippi SDR-in-HDR G-SYNC on the borderless VRR path with Dolphin VSync "
+                "on. OBS, Medal, RTSS, and overlays remain available; game CPU/I/O "
+                "priority stays Normal and OBS settings are left untouched."
+            ),
+            sync_mode="on",
+        ),
         "slippi-melee-console-parity": ProfileCatalogEntry(
             profile_class=SlippiMeleeConsoleParityProfile,
             tray_category="Fighting",
-            tray_subtitle="Console-Parity | 60Hz + VSync | LLM OFF",
+            tray_subtitle="Console-Parity | 60Hz + VSync | LLM ON",
             sync_mode="on",
         ),
         "slippi-melee-console-parity-hdr": ProfileCatalogEntry(
@@ -768,7 +827,7 @@ PROFILE_ALIASES: dict[str, str] = {
     "ssbm-streaming": "slippi-melee-capture",
     "ssbm-streaming-hdr": "slippi-melee-hdr-capture",
     # Experimental/duplicate Slippi variants.
-    "slippi-melee-vrr-lab": "slippi-melee",
+    "slippi-melee-vrr-lab": "slippi-melee-gsync",
     # Short-form Counter-Strike 2 convenience ids (cs2 == counter-strike-2).
     "cs2": "counter-strike-2",
     "cs2-hdr": "counter-strike-2-hdr",

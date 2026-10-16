@@ -788,7 +788,8 @@ class TestProfileSettings:
         profile = SlippiMeleeConsoleParityProfile()
         settings = profile.get_settings("NvidiaSettingsHandler")
 
-        assert settings["low_latency_mode"] == "off"
+        # LLM On caps the queue without changing the 60 Hz VSync cadence.
+        assert settings["low_latency_mode"] == "on"
         assert settings["vsync"] == "on"
         assert settings["vrr_app_override"] == "force_off"
         assert settings["max_frame_rate"] == "off"
@@ -847,7 +848,7 @@ class TestProfileSettings:
         assert parity_win["refresh_rate"] == 60
         assert parity_win["hdr"] is True
         assert parity_nv["vsync"] == "on"
-        assert parity_nv["low_latency_mode"] == "off"
+        assert parity_nv["low_latency_mode"] == "on"
 
     def test_slippi_hdr_in_game_guidance_includes_paper_white(self):
         """HDR profiles must surface the SDR-in-HDR paper-white setup note."""

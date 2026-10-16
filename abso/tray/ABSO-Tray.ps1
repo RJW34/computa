@@ -2624,6 +2624,22 @@ $script:FallbackProfiles = [ordered]@{
         Exes     = @("Slippi Dolphin.exe", "Dolphin.exe")
         SyncMode = "off"
     }
+    "slippi-melee-gsync" = @{
+        Name     = "Super Smash Bros. Melee (Slippi G-SYNC)"
+        Sub      = "Strict SDR G-SYNC | Tear-Free | No Cap Needed"
+        Cat      = "Fighting"
+        Desc     = "Fullscreen-only G-SYNC Slippi lane; fixed 59.94 fps stays inside the VRR range, so latency matches no-sync without tearing"
+        Exes     = @("Slippi Dolphin.exe", "Dolphin.exe")
+        SyncMode = "on"
+    }
+    "slippi-melee-gsync-capture" = @{
+        Name     = "Super Smash Bros. Melee (Slippi G-SYNC SDR Streaming)"
+        Sub      = "SDR Streaming | Borderless VRR | Keeps OBS/Overlays"
+        Cat      = "Fighting"
+        Desc     = "Borderless G-SYNC Slippi lane with Dolphin VSync On; keeps OBS, Medal, RTSS, and overlays alive"
+        Exes     = @("Slippi Dolphin.exe", "Dolphin.exe")
+        SyncMode = "on"
+    }
     "slippi-melee-capture" = @{
         Name     = "Super Smash Bros. Melee (Slippi SDR Streaming)"
         Sub      = "SDR Streaming | Borderless | Keeps OBS/Overlays"
@@ -2642,7 +2658,7 @@ $script:FallbackProfiles = [ordered]@{
     }
     "slippi-melee-console-parity" = @{
         Name     = "Super Smash Bros. Melee (Slippi Console-Parity)"
-        Sub      = "Console-Parity | 60Hz + VSync | LLM OFF"
+        Sub      = "Console-Parity | 60Hz + VSync | LLM ON"
         Cat      = "Fighting"
         Desc     = "Console-like frame pacing and presentation for offline practice"
         Exes     = @("Slippi Dolphin.exe", "Dolphin.exe")

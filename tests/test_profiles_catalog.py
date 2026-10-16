@@ -157,13 +157,18 @@ def test_streaming_aliases_resolve_directly_to_capture_safe_lanes() -> None:
     assert resolve_profile_id("rivals2-tournament-sim-144hz") == "rivals2-nosync"
     assert resolve_profile_id("pacdeluxe-streaming") == "pacdeluxe"
     assert resolve_profile_id("ryujinx-ssbu-streaming") == "ryujinx-ssbu"
-    assert resolve_profile_id("slippi-melee-vrr-lab") == "slippi-melee"
+    assert resolve_profile_id("slippi-melee-vrr-lab") == "slippi-melee-gsync"
 
 
 def test_requested_families_expose_visible_streaming_lanes() -> None:
     """Tray metadata should make both SDR and HDR streaming choices explicit."""
     expected_by_group = {
-        "slippi-melee": {"slippi-melee-capture", "slippi-melee-hdr-capture"},
+        "slippi-melee": {
+            "slippi-melee-capture",
+            "slippi-melee-hdr-capture",
+            "slippi-melee-gsync-capture",
+            "slippi-melee-gsync-hdr-capture",
+        },
         "rivals2": {"rivals2-gsync-capture", "rivals2-gsync-hdr-capture"},
         "fortnite": {"fortnite-gsync-capture", "fortnite-gsync-hdr-capture"},
         "overwatch2": {
@@ -260,6 +265,10 @@ def test_tray_manifest_groups_variants_by_game_once() -> None:
         "slippi-melee-hdr",
         "slippi-melee-capture",
         "slippi-melee-hdr-capture",
+        "slippi-melee-gsync",
+        "slippi-melee-gsync-hdr",
+        "slippi-melee-gsync-capture",
+        "slippi-melee-gsync-hdr-capture",
         "slippi-melee-console-parity",
         "slippi-melee-console-parity-hdr",
         "slippi-melee-universal",

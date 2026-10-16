@@ -110,6 +110,68 @@
       }
     },
     {
+      "id": "apply-slippi-melee-gsync",
+      "profile_id": "slippi-melee-gsync",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "nvidia_gpu",
+        "vrr_confirmed",
+        "exact_nvidia_binding",
+        "overlay_free_path"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-slippi-melee-gsync-hdr",
+      "profile_id": "slippi-melee-gsync-hdr",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "nvidia_gpu",
+        "hdr_capable",
+        "vrr_confirmed",
+        "exact_nvidia_binding",
+        "overlay_free_path"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-slippi-melee-gsync-capture",
+      "profile_id": "slippi-melee-gsync-capture",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "nvidia_gpu",
+        "vrr_confirmed"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-slippi-melee-gsync-hdr-capture",
+      "profile_id": "slippi-melee-gsync-hdr-capture",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "nvidia_gpu",
+        "hdr_capable",
+        "vrr_confirmed"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
       "id": "apply-rivals2-nosync",
       "profile_id": "rivals2-nosync",
       "kind": "apply_profile",

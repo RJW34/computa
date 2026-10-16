@@ -75,6 +75,221 @@ _STREAMING_OVERRIDES: dict[str, dict[str, Any]] = {
 }
 
 
+# G-SYNC lane. Melee is a fixed 59.94 fps title, far below the panel's VRR
+# ceiling, so each frame starts a full-speed scanout the moment it is
+# presented: average scanout latency matches the no-sync lane, without the
+# tear line or its per-frame timing jitter. Dolphin paces itself, so no FPS
+# cap is needed; driver VSync On is only a ceiling safety net.
+_GSYNC_OVERRIDES: dict[str, dict[str, Any]] = {
+    "NvidiaSettingsHandler": {
+        "vsync": "on",
+        "vsync_tear_control": "disable",
+        "global_vrr_mode": "fullscreen_only",
+        # Explicit allow so switching from a no-sync lane (force_off) really
+        # re-enables VRR for Slippi instead of relying on the global flip.
+        "vrr_app_override": "allow",
+        "max_frame_rate": "off",
+    },
+    "DolphinConfigHandler": {
+        # The driver owns sync on the exclusive-fullscreen path.
+        "vsync": "False",
+    },
+}
+
+# Borderless G-SYNC streaming lanes: windowed VRR plus the Win11 windowed
+# optimizations that move Ishiiruka's D3D11 swap chain onto a flip-model path.
+_GSYNC_STREAMING_OVERRIDES: dict[str, dict[str, Any]] = {
+    "WindowsSettingsHandler": {
+        "windowed_optimizations": True,
+        "vrr_optimize": True,
+    },
+    "GraphicsSettingsHandler": {
+        "disable_global_fso": False,
+    },
+    "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_and_windowed",
+    },
+    "DolphinConfigHandler": {
+        "borderless_fullscreen": "True",
+        # Native VSync supplies the windowed presentation path.
+        "vsync": "True",
+    },
+    "ProcessPriorityHandler": {
+        "cpu_priority": 2,
+        "io_priority": 2,
+    },
+}
+
+_ADAPTER_POLLING_ROW: dict[str, str] = {
+    "category": "Controller",
+    "setting": "GameCube Adapter Polling Rate",
+    "value": "Consider a 1000 Hz adapter overclock (manual, third-party)",
+    "reason": (
+        "The official and Mayflash-style GameCube adapters poll at 125 Hz by "
+        "default, so input can be up to ~8 ms stale before Dolphin reads it - "
+        "more than any OS or driver setting in this profile. Overclocking the "
+        "adapter to 1000 Hz is common competitive practice. It needs a "
+        "third-party driver tool, some of which change driver-signing "
+        "settings; computa does not install or verify it."
+    ),
+}
+
+
+def _lag_reduction_code_rows(*, include_visual_buffer: bool) -> list[dict[str, str]]:
+    """Guidance for Slippi's lag-reduction Gecko codes (not managed by computa)."""
+    if include_visual_buffer:
+        value = "Lag Reduction code: PD + VB (performance) for lowest latency"
+        reason = (
+            "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes "
+            "controller polling drift; VB removes a frame of visual buffering "
+            "(~16.7 ms), which outweighs every OS and driver setting here. VB "
+            "makes timing differ from console. Online modes apply Slippi's own "
+            "required code set, so this choice mainly matters for offline and "
+            "local play. computa does not edit Gecko codes."
+        )
+    else:
+        value = "Lag Reduction code: PD only (no VB)"
+        reason = (
+            "For console-parity practice keep the polling-drift fix (PD) but "
+            "skip VB: VB removes a frame of visual buffering that console Melee "
+            "has, so it would break the console timing this profile targets. "
+            "computa does not edit Gecko codes."
+        )
+    return [
+        {
+            "category": "Game Settings (Gecko Codes)",
+            "setting": "Slippi Lag Reduction",
+            "value": value,
+            "reason": reason,
+        }
+    ]
+
+
+def _gsync_display_rows(
+    rows: list[dict[str, str]], *, borderless: bool
+) -> list[dict[str, str]]:
+    """Rewrite the no-sync presentation guidance for the G-SYNC lanes."""
+    patched: list[dict[str, str]] = [
+        {
+            "category": "G-SYNC profile",
+            "setting": "Overview",
+            "value": "G-SYNC On, driver VSync On, no FPS cap",
+            "reason": (
+                "Melee runs a fixed 59.94 fps, well inside the VRR range. Each frame "
+                "starts a full-speed scanout as soon as it is presented, so average "
+                "scanout latency matches the no-sync lane while removing the "
+                "crawling tear line and its per-frame timing jitter. Confirm G-SYNC "
+                "engages (monitor refresh readout should sit near 60 Hz in-game)."
+            ),
+        },
+    ]
+    for row in rows:
+        setting = row.get("setting")
+        if setting == "G-SYNC":
+            row = {
+                **row,
+                "value": "On" if not borderless else "On (fullscreen and windowed)",
+                "reason": (
+                    "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR "
+                    "mode and an explicit per-app allow for Slippi Dolphin."
+                ),
+            }
+        elif setting == "V-SYNC (global/per-game)":
+            row = {
+                **row,
+                "value": "On",
+                "reason": (
+                    "Ceiling safety net only. Dolphin presents at 59.94 fps, far below "
+                    "the refresh ceiling, so driver VSync never adds a wait here."
+                ),
+            }
+        elif setting == "Max Frame Rate":
+            row = {
+                **row,
+                "reason": (
+                    "Dolphin's emulation clock already paces frames at 59.94 fps; a "
+                    "second limiter adds nothing."
+                ),
+            }
+        elif setting == "VSync" and row.get("category") == "Graphics":
+            row = {
+                **row,
+                "value": "On" if borderless else "Off",
+                "reason": (
+                    "Borderless lane: Dolphin VSync supplies the windowed flip "
+                    "presentation path that windowed G-SYNC needs."
+                    if borderless
+                    else "Exclusive-fullscreen lane: the driver owns sync."
+                ),
+            }
+        elif setting == "Fullscreen Mode":
+            if borderless:
+                row = {
+                    **row,
+                    "value": "Borderless Fullscreen",
+                    "reason": (
+                        "Streaming lane: borderless windowed G-SYNC so OBS and "
+                        "overlays can stay running."
+                    ),
+                }
+            else:
+                row = {
+                    **row,
+                    "reason": (
+                        "Exclusive fullscreen is the most dependable G-SYNC path for "
+                        "Ishiiruka's D3D11 renderer. Use a streaming lane for borderless."
+                    ),
+                }
+        elif setting == "VRR Optimize" and borderless:
+            row = {
+                **row,
+                "value": "On",
+                "reason": (
+                    "Borderless G-SYNC lane: Windows' windowed-game optimizations move "
+                    "Dolphin onto a flip-model path so windowed VRR can engage."
+                ),
+            }
+        elif setting == "High refresh benefit":
+            row = {
+                **row,
+                "value": "Fast scanout per frame (G-SYNC at full panel speed)",
+                "reason": (
+                    "With G-SYNC each 59.94 fps frame is scanned out at the panel's "
+                    "maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz."
+                ),
+            }
+        elif setting == "Tearing":
+            row = {
+                **row,
+                "value": "None while G-SYNC is engaged",
+                "reason": (
+                    "Frames are presented on their own refresh cycle. Tearing returns "
+                    "only if VRR fails to engage - check the monitor refresh readout."
+                ),
+            }
+        elif setting == "Exclusive Fullscreen vs SDR-in-HDR latency" and borderless:
+            row = {
+                **row,
+                "setting": "Borderless Streaming vs SDR-in-HDR latency",
+                "value": "Use Borderless Fullscreen",
+            }
+        patched.append(row)
+    patched.append(
+        {
+            "category": "Display",
+            "setting": "OLED VRR flicker",
+            "value": "Watch loading screens and rollback hitches",
+            "reason": (
+                "At a steady 59.94 fps VRR is stable. Frame-time spikes (loading, "
+                "heavy rollback) change the refresh interval and can show as brief "
+                "brightness flicker on OLED panels. If that bothers you, use the "
+                "no-sync lane."
+            ),
+        }
+    )
+    return patched
+
+
 def _hdr_in_game_guidance() -> list[dict[str, str]]:
     """Manual setup notes specific to running Dolphin/Slippi as SDR-in-HDR."""
     return [
@@ -253,7 +468,11 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 # Fix Slippi Dolphin configs that get overwritten by Slippi Launcher
                 # These are applied every time the profile is activated
                 "efb_scale": "1",  # Native resolution keeps GPU work low.
-                "texture_scaling_factor": "1",  # No texture upscaling
+                # TextureScalingType=0 is what disables upscaling. Ishiiruka
+                # clamps the factor to 2-5, so 2 is the valid floor; writing 1
+                # was clamped back on every run and re-reported as a change.
+                "texture_scaling_type": "0",
+                "texture_scaling_factor": "2",
                 "use_scaling_filter": "False",  # No scaling filter
                 "use_deposterize": "False",  # No post-processing
                 "backend_multithreading": "False",
@@ -276,21 +495,30 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
         }
 
     def _detect_dolphin_backend(self) -> Literal["dx11", "dx12", "vulkan", "opengl"] | None:
-        """Best-effort detection of active Dolphin backend from GFX.ini."""
+        """Best-effort detection of the active Dolphin backend.
+
+        Dolphin stores ``GFXBackend`` under ``Dolphin.ini [Core]``. GFX.ini is
+        only a fallback for older layouts; reading it alone made detection
+        always return None on real Slippi installs, silently disabling every
+        backend-aware override below.
+        """
         appdata = os.environ.get("APPDATA")
         if not appdata:
             return None
 
-        gfx_ini = Path(appdata) / "Slippi Launcher" / "netplay" / "User" / "Config" / "GFX.ini"
-        if not gfx_ini.exists():
-            return None
-
-        try:
-            content = gfx_ini.read_text(encoding="utf-8")
-        except OSError:
-            return None
-
-        match = re.search(r"^GFXBackend\s*=\s*(.+)$", content, re.MULTILINE)
+        config_dir = Path(appdata) / "Slippi Launcher" / "netplay" / "User" / "Config"
+        match = None
+        for ini_name in ("Dolphin.ini", "GFX.ini"):
+            ini_path = config_dir / ini_name
+            if not ini_path.exists():
+                continue
+            try:
+                content = ini_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            match = re.search(r"^GFXBackend\s*=\s*(.+)$", content, re.MULTILINE)
+            if match:
+                break
         if not match:
             return None
 
@@ -477,9 +705,18 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
             },
             {
                 "category": "GFX.ini [Enhancements]",
+                "setting": "TextureScalingType",
+                "value": "0",
+                "reason": "0 disables texture upscaling, which adds GPU overhead.",
+            },
+            {
+                "category": "GFX.ini [Enhancements]",
                 "setting": "TextureScalingFactor",
-                "value": "1",
-                "reason": "Texture upscaling adds GPU overhead.",
+                "value": "2 (inert while TextureScalingType = 0)",
+                "reason": (
+                    "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is "
+                    "the stable floor. The factor does nothing while scaling is off."
+                ),
             },
             {
                 "category": "GFX.ini [Hacks]",
@@ -545,12 +782,6 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
             },
             {
                 "category": "Dolphin.ini [Core]",
-                "setting": "SmoothPresentation",
-                "value": "False",
-                "reason": "Keep smoothing off for the competitive no-sync path.",
-            },
-            {
-                "category": "Dolphin.ini [Core]",
                 "setting": "TimeStretching",
                 "value": "False",
                 "reason": "Audio time stretching adds processing overhead.",
@@ -567,6 +798,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 "value": "False",
                 "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
             },
+            *_lag_reduction_code_rows(include_visual_buffer=True),
             # === AUDIO SETTINGS ===
             {
                 "category": "Audio",
@@ -593,6 +825,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 "value": "On",
                 "reason": "Allows input when alt-tabbed.",
             },
+            _ADAPTER_POLLING_ROW,
             # === WHY HIGH REFRESH HELPS WITHOUT VRR ===
             {
                 "category": "Display Info",
@@ -750,12 +983,14 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                 "refresh_rate": 60,
             },
             "NvidiaSettingsHandler": {
-                # Console-parity: prioritize stable cadence/feel over minimum click-to-pixel latency.
-                "low_latency_mode": "off",
+                # Console-parity: fixed 60 Hz VSync cadence. LLM On caps the
+                # render queue if back-pressure ever builds; it does not change
+                # cadence, so leaving it Off only risked extra queued frames.
+                "low_latency_mode": "on",
                 "vsync": "on",
                 "vsync_tear_control": "disable",
                 "vrr_app_override": "force_off",
-                "global_vrr_mode": "off",  # Enforce global VRR off for clean no-sync transitions
+                "global_vrr_mode": "off",  # Fixed-refresh cadence; VRR lives in the G-SYNC lanes
                 "power_management": "prefer_max_performance",
                 "shader_cache": "on",
                 "threaded_optimization": "off",
@@ -765,7 +1000,8 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
             "DolphinConfigHandler": {
                 # Keep visual overhead minimal but avoid aggressive presentation shortcuts.
                 "efb_scale": "1",
-                "texture_scaling_factor": "1",
+                "texture_scaling_type": "0",
+                "texture_scaling_factor": "2",
                 "use_scaling_filter": "False",
                 "use_deposterize": "False",
                 "backend_multithreading": "False",
@@ -806,10 +1042,10 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
             {
                 "category": "Nvidia Control Panel",
                 "setting": "Low Latency Mode",
-                "value": "Off",
+                "value": "On",
                 "reason": (
-                    "Avoids aggressive queue reduction. This profile intentionally favors consistent "
-                    "frame pacing over minimum queue depth."
+                    "Caps the driver render queue if VSync back-pressure ever builds. It does "
+                    "not change the 60 Hz cadence this profile targets, so it costs nothing."
                 ),
             },
             {
@@ -854,10 +1090,23 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                     "~16.7ms scanout plus up to a frame of sync wait, where G-SYNC at your "
                     "panel's native refresh would be tear-free at a fraction of that and "
                     "would not require dropping the whole desktop to 60Hz. If you want "
-                    "tear-free play rather than console parity specifically, the competitive "
-                    "profile plus G-SYNC is the better trade."
+                    "tear-free play rather than console parity specifically, the Slippi "
+                    "G-SYNC profile is the better trade."
                 ),
             },
+            {
+                "category": "Display",
+                "setting": "59.94 vs 60 Hz cadence",
+                "value": "Expect one repeated frame about every 17 seconds",
+                "reason": (
+                    "Melee runs at 59.94 fps but this profile sets a 60 Hz mode, so with "
+                    "VSync On a frame repeats roughly every 16.7 s. Console on a CRT ran at "
+                    "59.94 Hz natively. The Slippi G-SYNC profile matches the 59.94 fps "
+                    "cadence exactly, without the 60 Hz scanout."
+                ),
+            },
+            *_lag_reduction_code_rows(include_visual_buffer=False),
+            _ADAPTER_POLLING_ROW,
         ]
 
     def get_post_apply_notes(self) -> list[str]:
@@ -1057,3 +1306,186 @@ class SlippiMeleeConsoleParityHDRProfile(SlippiMeleeConsoleParityProfile):
 
     def get_in_game_settings(self) -> list[dict[str, str]]:
         return [*_hdr_in_game_guidance(), *super().get_in_game_settings()]
+
+
+class SlippiMeleeGSyncProfile(SlippiMeleeProfile):
+    """Tear-free G-SYNC lane for competitive Melee.
+
+    Melee's fixed 59.94 fps sits far below the VRR ceiling, so each frame is
+    scanned out at full panel speed the moment it is presented. Average
+    scanout latency matches the no-sync lane; the tear line and its per-frame
+    timing jitter go away. Every other competitive setting is inherited.
+    """
+
+    @property
+    def profile_id(self) -> str:
+        return "slippi-melee-gsync"
+
+    @property
+    def display_name(self) -> str:
+        return "Super Smash Bros. Melee (Slippi G-SYNC)"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Tear-free G-SYNC lane for competitive Melee; fixed 59.94 fps stays "
+            "inside the VRR range, so latency matches the no-sync lane"
+        )
+
+    @property
+    def requires_confirmed_vrr_support(self) -> bool:
+        return True
+
+    @property
+    def overlay_compatible_fallback_profile_id(self) -> str | None:
+        return "slippi-melee-gsync-capture"
+
+    @property
+    def mixed_refresh_safe_fallback_profile_id(self) -> str | None:
+        # Matches the Rivals 2 G-SYNC family: fall back to the no-sync lane
+        # rather than a borderless VRR path on mixed-refresh desktops.
+        return "slippi-melee"
+
+    # Streaming lanes flip this to rewrite the guidance for borderless VRR.
+    _gsync_borderless = False
+
+    def _settings_overrides(self) -> dict[str, dict[str, Any]]:
+        return merge_settings_map(super()._settings_overrides(), _GSYNC_OVERRIDES)
+
+    def get_in_game_settings(self) -> list[dict[str, str]]:
+        return _gsync_display_rows(
+            super().get_in_game_settings(), borderless=self._gsync_borderless
+        )
+
+    def get_post_apply_notes(self) -> list[str]:
+        return [
+            "Slippi G-SYNC manual: run Dolphin in exclusive fullscreen with Dolphin "
+            "VSync Off, and confirm the monitor's refresh readout sits near 60 Hz "
+            "in-game (G-SYNC engaged)."
+        ]
+
+
+class SlippiMeleeGSyncHDRProfile(SlippiMeleeGSyncProfile):
+    """G-SYNC Slippi lane with Windows HDR composition of Dolphin's SDR output."""
+
+    @property
+    def profile_id(self) -> str:
+        return "slippi-melee-gsync-hdr"
+
+    @property
+    def display_name(self) -> str:
+        return "Super Smash Bros. Melee (Slippi G-SYNC HDR)"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Windows HDR variant of the Slippi G-SYNC lane. Same tear-free VRR "
+            "contract; Dolphin renders SDR through Windows HDR."
+        )
+
+    @property
+    def is_sdr_only(self) -> bool:
+        return False
+
+    @property
+    def overlay_compatible_fallback_profile_id(self) -> str | None:
+        return "slippi-melee-gsync-hdr-capture"
+
+    @property
+    def mixed_refresh_safe_fallback_profile_id(self) -> str | None:
+        return "slippi-melee-hdr"
+
+    def _settings_overrides(self) -> dict[str, dict[str, Any]]:
+        return merge_settings_map(super()._settings_overrides(), _HDR_OVERRIDES)
+
+    def get_in_game_settings(self) -> list[dict[str, str]]:
+        # Rewrite the HDR rows too so the borderless lane relabels them.
+        return _gsync_display_rows(
+            [*_hdr_in_game_guidance(), *SlippiMeleeProfile.get_in_game_settings(self)],
+            borderless=self._gsync_borderless,
+        )
+
+
+class _SlippiMeleeGSyncStreamingMixin:
+    """Borderless windowed G-SYNC policy for the Slippi streaming lanes."""
+
+    @property
+    def is_capture_safe(self) -> bool:
+        return True
+
+    @property
+    def overlay_compatible_fallback_profile_id(self) -> str | None:
+        return None
+
+    @property
+    def mixed_refresh_safe_fallback_profile_id(self) -> str | None:
+        return None
+
+    @property
+    def fullscreen_optimizations_per_exe(self) -> dict[str, bool]:
+        return fso_overrides(self.executable_hints, disabled=False)  # type: ignore[attr-defined]
+
+    def _settings_overrides(self) -> dict[str, dict[str, Any]]:
+        return merge_settings_map(
+            super()._settings_overrides(),  # type: ignore[misc]
+            _GSYNC_STREAMING_OVERRIDES,
+        )
+
+    # Read by SlippiMeleeGSyncProfile.get_in_game_settings.
+    _gsync_borderless = True
+
+    def get_post_apply_notes(self) -> list[str]:
+        return [
+            "Slippi G-SYNC streaming manual: use Borderless Fullscreen with Dolphin "
+            "VSync On. OBS and overlay processes remain available; confirm the "
+            "monitor's refresh readout sits near 60 Hz in-game (G-SYNC engaged)."
+        ]
+
+
+class SlippiMeleeGSyncCaptureProfile(_SlippiMeleeGSyncStreamingMixin, SlippiMeleeGSyncProfile):
+    """Borderless SDR G-SYNC Slippi lane that preserves streaming processes."""
+
+    @property
+    def profile_id(self) -> str:
+        return "slippi-melee-gsync-capture"
+
+    @property
+    def display_name(self) -> str:
+        return "Super Smash Bros. Melee (Slippi G-SYNC SDR Streaming)"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Slippi SDR G-SYNC on the borderless windowed VRR path; preserves OBS, "
+            "Medal, RTSS, and overlays and keeps game CPU/I/O priority at Normal."
+        )
+
+
+class SlippiMeleeGSyncHDRCaptureProfile(
+    _SlippiMeleeGSyncStreamingMixin,
+    SlippiMeleeGSyncHDRProfile,
+):
+    """Borderless SDR-in-HDR G-SYNC Slippi lane that preserves streaming processes."""
+
+    @property
+    def profile_id(self) -> str:
+        return "slippi-melee-gsync-hdr-capture"
+
+    @property
+    def display_name(self) -> str:
+        return "Super Smash Bros. Melee (Slippi G-SYNC HDR Streaming)"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Slippi SDR-in-HDR G-SYNC on the borderless windowed VRR path; preserves "
+            "OBS, Medal, RTSS, and overlays and keeps game CPU/I/O priority at Normal."
+        )
+
+    def get_post_apply_notes(self) -> list[str]:
+        return [
+            *super().get_post_apply_notes(),
+            "Streaming color: default to the SDR streaming lane for an SDR destination. "
+            "Use HDR streaming only when OBS output color space or tone mapping is "
+            "already intentionally configured; computa does not change OBS settings.",
+        ]

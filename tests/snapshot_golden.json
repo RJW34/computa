@@ -7729,9 +7729,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -7783,12 +7789,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -7804,6 +7804,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -7828,6 +7834,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -7886,7 +7898,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -8078,9 +8091,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -8132,12 +8151,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -8153,6 +8166,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -8177,6 +8196,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -8235,7 +8260,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -8343,9 +8369,9 @@
       },
       {
         "category": "Nvidia Control Panel",
-        "reason": "Avoids aggressive queue reduction. This profile intentionally favors consistent frame pacing over minimum queue depth.",
+        "reason": "Caps the driver render queue if VSync back-pressure ever builds. It does not change the 60 Hz cadence this profile targets, so it costs nothing.",
         "setting": "Low Latency Mode",
-        "value": "Off"
+        "value": "On"
       },
       {
         "category": "Windows Display",
@@ -8373,9 +8399,27 @@
       },
       {
         "category": "Display",
-        "reason": "Deliberate: 60Hz + VSync reproduces console-style cadence, which is the point of this profile. Worth knowing what it costs - 60Hz VSync means ~16.7ms scanout plus up to a frame of sync wait, where G-SYNC at your panel's native refresh would be tear-free at a fraction of that and would not require dropping the whole desktop to 60Hz. If you want tear-free play rather than console parity specifically, the competitive profile plus G-SYNC is the better trade.",
+        "reason": "Deliberate: 60Hz + VSync reproduces console-style cadence, which is the point of this profile. Worth knowing what it costs - 60Hz VSync means ~16.7ms scanout plus up to a frame of sync wait, where G-SYNC at your panel's native refresh would be tear-free at a fraction of that and would not require dropping the whole desktop to 60Hz. If you want tear-free play rather than console parity specifically, the Slippi G-SYNC profile is the better trade.",
         "setting": "G-SYNC / VRR",
         "value": "Off (this profile targets console pacing, not minimum latency)"
+      },
+      {
+        "category": "Display",
+        "reason": "Melee runs at 59.94 fps but this profile sets a 60 Hz mode, so with VSync On a frame repeats roughly every 16.7 s. Console on a CRT ran at 59.94 Hz natively. The Slippi G-SYNC profile matches the 59.94 fps cadence exactly, without the 60 Hz scanout.",
+        "setting": "59.94 vs 60 Hz cadence",
+        "value": "Expect one repeated frame about every 17 seconds"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "For console-parity practice keep the polling-drift fix (PD) but skip VB: VB removes a frame of visual buffering that console Melee has, so it would break the console timing this profile targets. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD only (no VB)"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       }
     ],
     "include_legacy_tweaks": false,
@@ -8416,7 +8460,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -8437,7 +8482,7 @@
       },
       "NvidiaSettingsHandler": {
         "global_vrr_mode": "off",
-        "low_latency_mode": "off",
+        "low_latency_mode": "on",
         "max_frame_rate": "off",
         "power_management": "prefer_max_performance",
         "profile_aliases": [
@@ -8548,9 +8593,9 @@
       },
       {
         "category": "Nvidia Control Panel",
-        "reason": "Avoids aggressive queue reduction. This profile intentionally favors consistent frame pacing over minimum queue depth.",
+        "reason": "Caps the driver render queue if VSync back-pressure ever builds. It does not change the 60 Hz cadence this profile targets, so it costs nothing.",
         "setting": "Low Latency Mode",
-        "value": "Off"
+        "value": "On"
       },
       {
         "category": "Windows Display",
@@ -8578,9 +8623,27 @@
       },
       {
         "category": "Display",
-        "reason": "Deliberate: 60Hz + VSync reproduces console-style cadence, which is the point of this profile. Worth knowing what it costs - 60Hz VSync means ~16.7ms scanout plus up to a frame of sync wait, where G-SYNC at your panel's native refresh would be tear-free at a fraction of that and would not require dropping the whole desktop to 60Hz. If you want tear-free play rather than console parity specifically, the competitive profile plus G-SYNC is the better trade.",
+        "reason": "Deliberate: 60Hz + VSync reproduces console-style cadence, which is the point of this profile. Worth knowing what it costs - 60Hz VSync means ~16.7ms scanout plus up to a frame of sync wait, where G-SYNC at your panel's native refresh would be tear-free at a fraction of that and would not require dropping the whole desktop to 60Hz. If you want tear-free play rather than console parity specifically, the Slippi G-SYNC profile is the better trade.",
         "setting": "G-SYNC / VRR",
         "value": "Off (this profile targets console pacing, not minimum latency)"
+      },
+      {
+        "category": "Display",
+        "reason": "Melee runs at 59.94 fps but this profile sets a 60 Hz mode, so with VSync On a frame repeats roughly every 16.7 s. Console on a CRT ran at 59.94 Hz natively. The Slippi G-SYNC profile matches the 59.94 fps cadence exactly, without the 60 Hz scanout.",
+        "setting": "59.94 vs 60 Hz cadence",
+        "value": "Expect one repeated frame about every 17 seconds"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "For console-parity practice keep the polling-drift fix (PD) but skip VB: VB removes a frame of visual buffering that console Melee has, so it would break the console timing this profile targets. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD only (no VB)"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       }
     ],
     "include_legacy_tweaks": false,
@@ -8621,7 +8684,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -8643,7 +8707,7 @@
       },
       "NvidiaSettingsHandler": {
         "global_vrr_mode": "off",
-        "low_latency_mode": "off",
+        "low_latency_mode": "on",
         "max_frame_rate": "off",
         "power_management": "prefer_max_performance",
         "profile_aliases": [
@@ -8694,6 +8758,1556 @@
         "sdr_white_level_nits": 200,
         "vrr_optimize": false,
         "windowed_optimizations": false
+      }
+    }
+  },
+  "slippi-melee-gsync": {
+    "allows_aggressive_settings": true,
+    "application_scope": "system_plus_native_config",
+    "display_name": "Super Smash Bros. Melee (Slippi G-SYNC)",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "MouseSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "CpuAffinityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler",
+      "DolphinConfigHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "G-SYNC profile",
+        "reason": "Melee runs a fixed 59.94 fps, well inside the VRR range. Each frame starts a full-speed scanout as soon as it is presented, so average scanout latency matches the no-sync lane while removing the crawling tear line and its per-frame timing jitter. Confirm G-SYNC engages (monitor refresh readout should sit near 60 Hz in-game).",
+        "setting": "Overview",
+        "value": "G-SYNC On, driver VSync On, no FPS cap"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "HAGS is adapted to Dolphin backend: disable for DX11/OpenGL paths, enable for DX12/Vulkan paths.",
+        "setting": "Hardware Accelerated GPU Scheduling (HAGS)",
+        "value": "Backend-aware (DX11/OpenGL: Off, DX12/Vulkan: On)"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "VRROptimizeEnable=1 keeps Windows compositor logic in the path. Disabling may reduce latency for fixed-framerate emulators.",
+        "setting": "VRR Optimize",
+        "value": "Off (critical!)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
+        "setting": "G-SYNC",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
+        "setting": "V-SYNC (global/per-game)",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
+        "setting": "Low Latency Mode",
+        "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Reduces driver threading overhead for emulation workloads.",
+        "setting": "Threaded Optimization",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Only works with VSync and adds latency.",
+        "setting": "Triple Buffering",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
+        "setting": "Max Frame Rate",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "The Slippi netplay build is Ishiiruka-derived and its Windows backend order starts with D3D11 \u2014 the compatibility baseline (2026-08-12 audit). Mainline Dolphin's Vulkan-first advice does not transfer to the older fork backends; Vulkan/D3D12 are A/B benchmark candidates, not automatic upgrades. computa preserves whatever backend you have configured.",
+        "setting": "Backend",
+        "value": "Keep your current backend (D3D11 baseline on Ishiiruka builds)"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Exclusive-fullscreen lane: the driver owns sync.",
+        "setting": "VSync",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Exclusive fullscreen is the most dependable G-SYNC path for Ishiiruka's D3D11 renderer. Use a streaming lane for borderless.",
+        "setting": "Fullscreen Mode",
+        "value": "Exclusive Fullscreen"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Lower resolution reduces GPU work and can reduce render time. Melee is a 2001 game; native or modest scaling is the safer latency-focused default.",
+        "setting": "Internal Resolution",
+        "value": "Native (1x) or 2x max"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Native resolution keeps GPU work low. Higher EFB scales add render work.",
+        "setting": "EFBScale",
+        "value": "1 (Native)"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Reduces driver threading overhead.",
+        "setting": "BackendMultithreading",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Scaling adds GPU overhead.",
+        "setting": "UseScalingFilter",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Post-processing adds GPU overhead.",
+        "setting": "UseDePosterize",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
+        "setting": "TextureScalingFactor",
+        "value": "2 (inert while TextureScalingType = 0)"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "EFB access is slow - disable for performance.",
+        "setting": "EFBAccessEnable",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "Offloads texture decoding to GPU.",
+        "setting": "EnableGPUTextureDecoding",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "setting": "TimingVariance",
+        "value": "8"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: tighter frame timing.",
+        "setting": "ReduceTimingDispersion",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "GPU sync adds latency - disable.",
+        "setting": "SyncGPU",
+        "value": "False"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
+        "setting": "ImmediateXFBEnable",
+        "value": "True (default for Melee)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
+        "setting": "RushPresentation",
+        "value": "Mainline Dolphin only - check your build first"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
+        "setting": "SmoothPresentation",
+        "value": "False (enforced)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Audio time stretching adds processing overhead.",
+        "setting": "TimeStretching",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Memory Management Unit emulation adds overhead - not needed for Melee.",
+        "setting": "MMU",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
+        "setting": "FPRF",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
+      },
+      {
+        "category": "Audio",
+        "reason": "Exclusive mode bypasses the Windows audio mixer and can reduce audio path latency.",
+        "setting": "Backend",
+        "value": "Exclusive WASAPI (Ishiiruka) / Cubeb (Mainline)"
+      },
+      {
+        "category": "Audio",
+        "reason": "Lower is better, but too low causes crackling.",
+        "setting": "Latency",
+        "value": "Lowest stable setting"
+      },
+      {
+        "category": "Controller",
+        "reason": "Not PC mode. Native adapter support has lower latency.",
+        "setting": "Adapter Mode",
+        "value": "Wii U / Switch mode"
+      },
+      {
+        "category": "Controller",
+        "reason": "Allows input when alt-tabbed.",
+        "setting": "Background Input",
+        "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "With G-SYNC each 59.94 fps frame is scanned out at the panel's maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz.",
+        "setting": "High refresh benefit",
+        "value": "Fast scanout per frame (G-SYNC at full panel speed)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "Frames are presented on their own refresh cycle. Tearing returns only if VRR fails to engage - check the monitor refresh readout.",
+        "setting": "Tearing",
+        "value": "None while G-SYNC is engaged"
+      },
+      {
+        "category": "Important",
+        "reason": "Latency improvements depend on your specific GPU, CPU, drivers, and settings. Always test configurations rather than assuming one setting is universally best. The settings above are starting points - experiment to find what works for you.",
+        "setting": "System Variance Disclaimer",
+        "value": "Results vary by system"
+      },
+      {
+        "category": "Display",
+        "reason": "At a steady 59.94 fps VRR is stable. Frame-time spikes (loading, heavy rollback) change the refresh interval and can show as brief brightness flicker on OLED panels. If that bothers you, use the no-sync lane.",
+        "setting": "OLED VRR flicker",
+        "value": "Watch loading screens and rollback hitches"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": true,
+    "is_online_profile": false,
+    "is_sdr_only": true,
+    "network_scope": "none",
+    "optimization_target": "minimum_latency",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 45,
+        "game_type": "emulator",
+        "icc_profile": "srgb",
+        "show_osd_guidance": true
+      },
+      "CpuAffinityHandler": {
+        "strategy": null
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "DolphinConfigHandler": {
+        "backend_multithreading": "False",
+        "borderless_fullscreen": "False",
+        "efb_access_enable": "False",
+        "efb_scale": "1",
+        "enable_gpu_texture_decoding": "True",
+        "immediate_xfb_enable": "True",
+        "reduce_timing_dispersion": "True",
+        "rush_presentation": "False",
+        "smooth_presentation": "False",
+        "sync_gpu": "False",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
+        "time_stretching": "False",
+        "timing_variance": "8",
+        "use_deposterize": "False",
+        "use_scaling_filter": "False",
+        "vsync": "False"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_global_fso": true
+      },
+      "MouseSettingsHandler": {
+        "disable_acceleration": true,
+        "mouse_sensitivity": 10,
+        "set_linear_curve": true
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_only",
+        "low_latency_mode": "on",
+        "max_frame_rate": "off",
+        "power_management": "prefer_max_performance",
+        "profile_aliases": [
+          "Super Smash Bros. Melee (Slippi Universal)",
+          "Super Smash Bros. Melee (Slippi Console-Parity)"
+        ],
+        "profile_name": "Super Smash Bros. Melee (Slippi)",
+        "shader_cache": "on",
+        "threaded_optimization": "off",
+        "triple_buffering": "off",
+        "vrr_app_override": "allow",
+        "vsync": "on",
+        "vsync_tear_control": "disable"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_core_parking": true,
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true,
+        "processor_min_state": 100
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 3,
+        "io_priority": 3
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "Dolphin.exe": true,
+          "Slippi Dolphin.exe": true
+        },
+        "game_priority": {
+          "priority": 6,
+          "scheduling_category": "High"
+        },
+        "win32_priority_separation": 42
+      },
+      "WindowsSettingsHandler": {
+        "auto_hdr": false,
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "hdr": false,
+        "max_refresh_rate": true,
+        "vrr_optimize": false,
+        "windowed_optimizations": false
+      }
+    }
+  },
+  "slippi-melee-gsync-capture": {
+    "allows_aggressive_settings": true,
+    "application_scope": "system_plus_native_config",
+    "display_name": "Super Smash Bros. Melee (Slippi G-SYNC SDR Streaming)",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "MouseSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "CpuAffinityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler",
+      "DolphinConfigHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "G-SYNC profile",
+        "reason": "Melee runs a fixed 59.94 fps, well inside the VRR range. Each frame starts a full-speed scanout as soon as it is presented, so average scanout latency matches the no-sync lane while removing the crawling tear line and its per-frame timing jitter. Confirm G-SYNC engages (monitor refresh readout should sit near 60 Hz in-game).",
+        "setting": "Overview",
+        "value": "G-SYNC On, driver VSync On, no FPS cap"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "HAGS is adapted to Dolphin backend: disable for DX11/OpenGL paths, enable for DX12/Vulkan paths.",
+        "setting": "Hardware Accelerated GPU Scheduling (HAGS)",
+        "value": "Backend-aware (DX11/OpenGL: Off, DX12/Vulkan: On)"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "Borderless G-SYNC lane: Windows' windowed-game optimizations move Dolphin onto a flip-model path so windowed VRR can engage.",
+        "setting": "VRR Optimize",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
+        "setting": "G-SYNC",
+        "value": "On (fullscreen and windowed)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
+        "setting": "V-SYNC (global/per-game)",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
+        "setting": "Low Latency Mode",
+        "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Reduces driver threading overhead for emulation workloads.",
+        "setting": "Threaded Optimization",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Only works with VSync and adds latency.",
+        "setting": "Triple Buffering",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
+        "setting": "Max Frame Rate",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "The Slippi netplay build is Ishiiruka-derived and its Windows backend order starts with D3D11 \u2014 the compatibility baseline (2026-08-12 audit). Mainline Dolphin's Vulkan-first advice does not transfer to the older fork backends; Vulkan/D3D12 are A/B benchmark candidates, not automatic upgrades. computa preserves whatever backend you have configured.",
+        "setting": "Backend",
+        "value": "Keep your current backend (D3D11 baseline on Ishiiruka builds)"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Borderless lane: Dolphin VSync supplies the windowed flip presentation path that windowed G-SYNC needs.",
+        "setting": "VSync",
+        "value": "On"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Streaming lane: borderless windowed G-SYNC so OBS and overlays can stay running.",
+        "setting": "Fullscreen Mode",
+        "value": "Borderless Fullscreen"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Lower resolution reduces GPU work and can reduce render time. Melee is a 2001 game; native or modest scaling is the safer latency-focused default.",
+        "setting": "Internal Resolution",
+        "value": "Native (1x) or 2x max"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Native resolution keeps GPU work low. Higher EFB scales add render work.",
+        "setting": "EFBScale",
+        "value": "1 (Native)"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Reduces driver threading overhead.",
+        "setting": "BackendMultithreading",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Scaling adds GPU overhead.",
+        "setting": "UseScalingFilter",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Post-processing adds GPU overhead.",
+        "setting": "UseDePosterize",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
+        "setting": "TextureScalingFactor",
+        "value": "2 (inert while TextureScalingType = 0)"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "EFB access is slow - disable for performance.",
+        "setting": "EFBAccessEnable",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "Offloads texture decoding to GPU.",
+        "setting": "EnableGPUTextureDecoding",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "setting": "TimingVariance",
+        "value": "8"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: tighter frame timing.",
+        "setting": "ReduceTimingDispersion",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "GPU sync adds latency - disable.",
+        "setting": "SyncGPU",
+        "value": "False"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
+        "setting": "ImmediateXFBEnable",
+        "value": "True (default for Melee)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
+        "setting": "RushPresentation",
+        "value": "Mainline Dolphin only - check your build first"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
+        "setting": "SmoothPresentation",
+        "value": "False (enforced)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Audio time stretching adds processing overhead.",
+        "setting": "TimeStretching",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Memory Management Unit emulation adds overhead - not needed for Melee.",
+        "setting": "MMU",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
+        "setting": "FPRF",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
+      },
+      {
+        "category": "Audio",
+        "reason": "Exclusive mode bypasses the Windows audio mixer and can reduce audio path latency.",
+        "setting": "Backend",
+        "value": "Exclusive WASAPI (Ishiiruka) / Cubeb (Mainline)"
+      },
+      {
+        "category": "Audio",
+        "reason": "Lower is better, but too low causes crackling.",
+        "setting": "Latency",
+        "value": "Lowest stable setting"
+      },
+      {
+        "category": "Controller",
+        "reason": "Not PC mode. Native adapter support has lower latency.",
+        "setting": "Adapter Mode",
+        "value": "Wii U / Switch mode"
+      },
+      {
+        "category": "Controller",
+        "reason": "Allows input when alt-tabbed.",
+        "setting": "Background Input",
+        "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "With G-SYNC each 59.94 fps frame is scanned out at the panel's maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz.",
+        "setting": "High refresh benefit",
+        "value": "Fast scanout per frame (G-SYNC at full panel speed)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "Frames are presented on their own refresh cycle. Tearing returns only if VRR fails to engage - check the monitor refresh readout.",
+        "setting": "Tearing",
+        "value": "None while G-SYNC is engaged"
+      },
+      {
+        "category": "Important",
+        "reason": "Latency improvements depend on your specific GPU, CPU, drivers, and settings. Always test configurations rather than assuming one setting is universally best. The settings above are starting points - experiment to find what works for you.",
+        "setting": "System Variance Disclaimer",
+        "value": "Results vary by system"
+      },
+      {
+        "category": "Display",
+        "reason": "At a steady 59.94 fps VRR is stable. Frame-time spikes (loading, heavy rollback) change the refresh interval and can show as brief brightness flicker on OLED panels. If that bothers you, use the no-sync lane.",
+        "setting": "OLED VRR flicker",
+        "value": "Watch loading screens and rollback hitches"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": true,
+    "is_online_profile": false,
+    "is_sdr_only": true,
+    "network_scope": "none",
+    "optimization_target": "minimum_latency",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 45,
+        "game_type": "emulator",
+        "icc_profile": "srgb",
+        "show_osd_guidance": true
+      },
+      "CpuAffinityHandler": {
+        "strategy": null
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "DolphinConfigHandler": {
+        "backend_multithreading": "False",
+        "borderless_fullscreen": "True",
+        "efb_access_enable": "False",
+        "efb_scale": "1",
+        "enable_gpu_texture_decoding": "True",
+        "immediate_xfb_enable": "True",
+        "reduce_timing_dispersion": "True",
+        "rush_presentation": "False",
+        "smooth_presentation": "False",
+        "sync_gpu": "False",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
+        "time_stretching": "False",
+        "timing_variance": "8",
+        "use_deposterize": "False",
+        "use_scaling_filter": "False",
+        "vsync": "True"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_global_fso": false
+      },
+      "MouseSettingsHandler": {
+        "disable_acceleration": true,
+        "mouse_sensitivity": 10,
+        "set_linear_curve": true
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_and_windowed",
+        "low_latency_mode": "on",
+        "max_frame_rate": "off",
+        "power_management": "prefer_max_performance",
+        "profile_aliases": [
+          "Super Smash Bros. Melee (Slippi Universal)",
+          "Super Smash Bros. Melee (Slippi Console-Parity)"
+        ],
+        "profile_name": "Super Smash Bros. Melee (Slippi)",
+        "shader_cache": "on",
+        "threaded_optimization": "off",
+        "triple_buffering": "off",
+        "vrr_app_override": "allow",
+        "vsync": "on",
+        "vsync_tear_control": "disable"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_core_parking": true,
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true,
+        "processor_min_state": 100
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 2,
+        "io_priority": 2
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "Dolphin.exe": false,
+          "Slippi Dolphin.exe": false
+        },
+        "game_priority": {
+          "priority": 6,
+          "scheduling_category": "High"
+        },
+        "win32_priority_separation": 42
+      },
+      "WindowsSettingsHandler": {
+        "auto_hdr": false,
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "hdr": false,
+        "max_refresh_rate": true,
+        "vrr_optimize": true,
+        "windowed_optimizations": true
+      }
+    }
+  },
+  "slippi-melee-gsync-hdr": {
+    "allows_aggressive_settings": true,
+    "application_scope": "system_plus_native_config",
+    "display_name": "Super Smash Bros. Melee (Slippi G-SYNC HDR)",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "MouseSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "CpuAffinityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler",
+      "DolphinConfigHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "G-SYNC profile",
+        "reason": "Melee runs a fixed 59.94 fps, well inside the VRR range. Each frame starts a full-speed scanout as soon as it is presented, so average scanout latency matches the no-sync lane while removing the crawling tear line and its per-frame timing jitter. Confirm G-SYNC engages (monitor refresh readout should sit near 60 Hz in-game).",
+        "setting": "Overview",
+        "value": "G-SYNC On, driver VSync On, no FPS cap"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "Dolphin/Slippi renders SDR. With Windows HDR on, the OS tone-maps Dolphin's SDR output through the HDR pipeline, which is what gives the preferred look. Leave HDR enabled at the OS level before launching Slippi.",
+        "setting": "Use HDR (Settings > System > Display)",
+        "value": "On"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "ABSO sets the SDR-in-HDR paper-white slider to 200 nits as a starting point. Move it up or down until the Dolphin window looks right for your panel and ambient light. This is the slider that controls how bright Dolphin appears inside the HDR desktop.",
+        "setting": "SDR content brightness",
+        "value": "Tune until Dolphin matches your preferred SDR brightness"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "Auto HDR forces a fake HDR expansion on SDR content. Dolphin already runs fine through native SDR-in-HDR tone-mapping; leaving Auto HDR off keeps color accurate.",
+        "setting": "Auto HDR",
+        "value": "Off"
+      },
+      {
+        "category": "Display",
+        "reason": "SDR output is displayed within the Windows HDR desktop. ABSO has not measured a latency penalty or benefit on this path. Compare the SDR sibling on the same OS, driver, and display when choosing between visual preference and performance.",
+        "setting": "Exclusive Fullscreen vs SDR-in-HDR latency",
+        "value": "Compare HDR and SDR frame times on this setup"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "HAGS is adapted to Dolphin backend: disable for DX11/OpenGL paths, enable for DX12/Vulkan paths.",
+        "setting": "Hardware Accelerated GPU Scheduling (HAGS)",
+        "value": "Backend-aware (DX11/OpenGL: Off, DX12/Vulkan: On)"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "VRROptimizeEnable=1 keeps Windows compositor logic in the path. Disabling may reduce latency for fixed-framerate emulators.",
+        "setting": "VRR Optimize",
+        "value": "Off (critical!)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
+        "setting": "G-SYNC",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
+        "setting": "V-SYNC (global/per-game)",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
+        "setting": "Low Latency Mode",
+        "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Reduces driver threading overhead for emulation workloads.",
+        "setting": "Threaded Optimization",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Only works with VSync and adds latency.",
+        "setting": "Triple Buffering",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
+        "setting": "Max Frame Rate",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "The Slippi netplay build is Ishiiruka-derived and its Windows backend order starts with D3D11 \u2014 the compatibility baseline (2026-08-12 audit). Mainline Dolphin's Vulkan-first advice does not transfer to the older fork backends; Vulkan/D3D12 are A/B benchmark candidates, not automatic upgrades. computa preserves whatever backend you have configured.",
+        "setting": "Backend",
+        "value": "Keep your current backend (D3D11 baseline on Ishiiruka builds)"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Exclusive-fullscreen lane: the driver owns sync.",
+        "setting": "VSync",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Exclusive fullscreen is the most dependable G-SYNC path for Ishiiruka's D3D11 renderer. Use a streaming lane for borderless.",
+        "setting": "Fullscreen Mode",
+        "value": "Exclusive Fullscreen"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Lower resolution reduces GPU work and can reduce render time. Melee is a 2001 game; native or modest scaling is the safer latency-focused default.",
+        "setting": "Internal Resolution",
+        "value": "Native (1x) or 2x max"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Native resolution keeps GPU work low. Higher EFB scales add render work.",
+        "setting": "EFBScale",
+        "value": "1 (Native)"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Reduces driver threading overhead.",
+        "setting": "BackendMultithreading",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Scaling adds GPU overhead.",
+        "setting": "UseScalingFilter",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Post-processing adds GPU overhead.",
+        "setting": "UseDePosterize",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
+        "setting": "TextureScalingFactor",
+        "value": "2 (inert while TextureScalingType = 0)"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "EFB access is slow - disable for performance.",
+        "setting": "EFBAccessEnable",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "Offloads texture decoding to GPU.",
+        "setting": "EnableGPUTextureDecoding",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "setting": "TimingVariance",
+        "value": "8"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: tighter frame timing.",
+        "setting": "ReduceTimingDispersion",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "GPU sync adds latency - disable.",
+        "setting": "SyncGPU",
+        "value": "False"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
+        "setting": "ImmediateXFBEnable",
+        "value": "True (default for Melee)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
+        "setting": "RushPresentation",
+        "value": "Mainline Dolphin only - check your build first"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
+        "setting": "SmoothPresentation",
+        "value": "False (enforced)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Audio time stretching adds processing overhead.",
+        "setting": "TimeStretching",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Memory Management Unit emulation adds overhead - not needed for Melee.",
+        "setting": "MMU",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
+        "setting": "FPRF",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
+      },
+      {
+        "category": "Audio",
+        "reason": "Exclusive mode bypasses the Windows audio mixer and can reduce audio path latency.",
+        "setting": "Backend",
+        "value": "Exclusive WASAPI (Ishiiruka) / Cubeb (Mainline)"
+      },
+      {
+        "category": "Audio",
+        "reason": "Lower is better, but too low causes crackling.",
+        "setting": "Latency",
+        "value": "Lowest stable setting"
+      },
+      {
+        "category": "Controller",
+        "reason": "Not PC mode. Native adapter support has lower latency.",
+        "setting": "Adapter Mode",
+        "value": "Wii U / Switch mode"
+      },
+      {
+        "category": "Controller",
+        "reason": "Allows input when alt-tabbed.",
+        "setting": "Background Input",
+        "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "With G-SYNC each 59.94 fps frame is scanned out at the panel's maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz.",
+        "setting": "High refresh benefit",
+        "value": "Fast scanout per frame (G-SYNC at full panel speed)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "Frames are presented on their own refresh cycle. Tearing returns only if VRR fails to engage - check the monitor refresh readout.",
+        "setting": "Tearing",
+        "value": "None while G-SYNC is engaged"
+      },
+      {
+        "category": "Important",
+        "reason": "Latency improvements depend on your specific GPU, CPU, drivers, and settings. Always test configurations rather than assuming one setting is universally best. The settings above are starting points - experiment to find what works for you.",
+        "setting": "System Variance Disclaimer",
+        "value": "Results vary by system"
+      },
+      {
+        "category": "Display",
+        "reason": "At a steady 59.94 fps VRR is stable. Frame-time spikes (loading, heavy rollback) change the refresh interval and can show as brief brightness flicker on OLED panels. If that bothers you, use the no-sync lane.",
+        "setting": "OLED VRR flicker",
+        "value": "Watch loading screens and rollback hitches"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": true,
+    "is_online_profile": false,
+    "is_sdr_only": false,
+    "network_scope": "none",
+    "optimization_target": "minimum_latency",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 50,
+        "game_type": "emulator",
+        "icc_profile": "native",
+        "show_osd_guidance": true
+      },
+      "CpuAffinityHandler": {
+        "strategy": null
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "DolphinConfigHandler": {
+        "backend_multithreading": "False",
+        "borderless_fullscreen": "False",
+        "efb_access_enable": "False",
+        "efb_scale": "1",
+        "enable_gpu_texture_decoding": "True",
+        "immediate_xfb_enable": "True",
+        "reduce_timing_dispersion": "True",
+        "rush_presentation": "False",
+        "smooth_presentation": "False",
+        "sync_gpu": "False",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
+        "time_stretching": "False",
+        "timing_variance": "8",
+        "use_deposterize": "False",
+        "use_scaling_filter": "False",
+        "vsync": "False"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_auto_color_management": true,
+        "disable_global_fso": true
+      },
+      "MouseSettingsHandler": {
+        "disable_acceleration": true,
+        "mouse_sensitivity": 10,
+        "set_linear_curve": true
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_only",
+        "low_latency_mode": "on",
+        "max_frame_rate": "off",
+        "power_management": "prefer_max_performance",
+        "profile_aliases": [
+          "Super Smash Bros. Melee (Slippi Universal)",
+          "Super Smash Bros. Melee (Slippi Console-Parity)"
+        ],
+        "profile_name": "Super Smash Bros. Melee (Slippi)",
+        "shader_cache": "on",
+        "threaded_optimization": "off",
+        "triple_buffering": "off",
+        "vrr_app_override": "allow",
+        "vsync": "on",
+        "vsync_tear_control": "disable"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_core_parking": true,
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true,
+        "processor_min_state": 100
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 3,
+        "io_priority": 3
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "Dolphin.exe": true,
+          "Slippi Dolphin.exe": true
+        },
+        "game_priority": {
+          "priority": 6,
+          "scheduling_category": "High"
+        },
+        "win32_priority_separation": 42
+      },
+      "WindowsSettingsHandler": {
+        "advanced_color": true,
+        "auto_hdr": false,
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "hdr": true,
+        "max_refresh_rate": true,
+        "sdr_white_level_nits": 200,
+        "vrr_optimize": false,
+        "windowed_optimizations": false
+      }
+    }
+  },
+  "slippi-melee-gsync-hdr-capture": {
+    "allows_aggressive_settings": true,
+    "application_scope": "system_plus_native_config",
+    "display_name": "Super Smash Bros. Melee (Slippi G-SYNC HDR Streaming)",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "MouseSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "CpuAffinityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler",
+      "DolphinConfigHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "G-SYNC profile",
+        "reason": "Melee runs a fixed 59.94 fps, well inside the VRR range. Each frame starts a full-speed scanout as soon as it is presented, so average scanout latency matches the no-sync lane while removing the crawling tear line and its per-frame timing jitter. Confirm G-SYNC engages (monitor refresh readout should sit near 60 Hz in-game).",
+        "setting": "Overview",
+        "value": "G-SYNC On, driver VSync On, no FPS cap"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "Dolphin/Slippi renders SDR. With Windows HDR on, the OS tone-maps Dolphin's SDR output through the HDR pipeline, which is what gives the preferred look. Leave HDR enabled at the OS level before launching Slippi.",
+        "setting": "Use HDR (Settings > System > Display)",
+        "value": "On"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "ABSO sets the SDR-in-HDR paper-white slider to 200 nits as a starting point. Move it up or down until the Dolphin window looks right for your panel and ambient light. This is the slider that controls how bright Dolphin appears inside the HDR desktop.",
+        "setting": "SDR content brightness",
+        "value": "Tune until Dolphin matches your preferred SDR brightness"
+      },
+      {
+        "category": "Windows HDR",
+        "reason": "Auto HDR forces a fake HDR expansion on SDR content. Dolphin already runs fine through native SDR-in-HDR tone-mapping; leaving Auto HDR off keeps color accurate.",
+        "setting": "Auto HDR",
+        "value": "Off"
+      },
+      {
+        "category": "Display",
+        "reason": "SDR output is displayed within the Windows HDR desktop. ABSO has not measured a latency penalty or benefit on this path. Compare the SDR sibling on the same OS, driver, and display when choosing between visual preference and performance.",
+        "setting": "Borderless Streaming vs SDR-in-HDR latency",
+        "value": "Use Borderless Fullscreen"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "HAGS is adapted to Dolphin backend: disable for DX11/OpenGL paths, enable for DX12/Vulkan paths.",
+        "setting": "Hardware Accelerated GPU Scheduling (HAGS)",
+        "value": "Backend-aware (DX11/OpenGL: Off, DX12/Vulkan: On)"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "Borderless G-SYNC lane: Windows' windowed-game optimizations move Dolphin onto a flip-model path so windowed VRR can engage.",
+        "setting": "VRR Optimize",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
+        "setting": "G-SYNC",
+        "value": "On (fullscreen and windowed)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
+        "setting": "V-SYNC (global/per-game)",
+        "value": "On"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
+        "setting": "Low Latency Mode",
+        "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Reduces driver threading overhead for emulation workloads.",
+        "setting": "Threaded Optimization",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Only works with VSync and adds latency.",
+        "setting": "Triple Buffering",
+        "value": "Off"
+      },
+      {
+        "category": "Nvidia Control Panel",
+        "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
+        "setting": "Max Frame Rate",
+        "value": "Off"
+      },
+      {
+        "category": "Graphics",
+        "reason": "The Slippi netplay build is Ishiiruka-derived and its Windows backend order starts with D3D11 \u2014 the compatibility baseline (2026-08-12 audit). Mainline Dolphin's Vulkan-first advice does not transfer to the older fork backends; Vulkan/D3D12 are A/B benchmark candidates, not automatic upgrades. computa preserves whatever backend you have configured.",
+        "setting": "Backend",
+        "value": "Keep your current backend (D3D11 baseline on Ishiiruka builds)"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Borderless lane: Dolphin VSync supplies the windowed flip presentation path that windowed G-SYNC needs.",
+        "setting": "VSync",
+        "value": "On"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Streaming lane: borderless windowed G-SYNC so OBS and overlays can stay running.",
+        "setting": "Fullscreen Mode",
+        "value": "Borderless Fullscreen"
+      },
+      {
+        "category": "Graphics",
+        "reason": "Lower resolution reduces GPU work and can reduce render time. Melee is a 2001 game; native or modest scaling is the safer latency-focused default.",
+        "setting": "Internal Resolution",
+        "value": "Native (1x) or 2x max"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Native resolution keeps GPU work low. Higher EFB scales add render work.",
+        "setting": "EFBScale",
+        "value": "1 (Native)"
+      },
+      {
+        "category": "GFX.ini [Settings]",
+        "reason": "Reduces driver threading overhead.",
+        "setting": "BackendMultithreading",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Scaling adds GPU overhead.",
+        "setting": "UseScalingFilter",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Post-processing adds GPU overhead.",
+        "setting": "UseDePosterize",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
+        "setting": "TextureScalingFactor",
+        "value": "2 (inert while TextureScalingType = 0)"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "EFB access is slow - disable for performance.",
+        "setting": "EFBAccessEnable",
+        "value": "False"
+      },
+      {
+        "category": "GFX.ini [Hacks]",
+        "reason": "Offloads texture decoding to GPU.",
+        "setting": "EnableGPUTextureDecoding",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "setting": "TimingVariance",
+        "value": "8"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Ishiiruka-specific: tighter frame timing.",
+        "setting": "ReduceTimingDispersion",
+        "value": "True"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "GPU sync adds latency - disable.",
+        "setting": "SyncGPU",
+        "value": "False"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
+        "setting": "ImmediateXFBEnable",
+        "value": "True (default for Melee)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
+        "setting": "RushPresentation",
+        "value": "Mainline Dolphin only - check your build first"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
+        "setting": "SmoothPresentation",
+        "value": "False (enforced)"
+      },
+      {
+        "category": "Dolphin.ini [Core]",
+        "reason": "Audio time stretching adds processing overhead.",
+        "setting": "TimeStretching",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Memory Management Unit emulation adds overhead - not needed for Melee.",
+        "setting": "MMU",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (GALE01.ini)",
+        "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
+        "setting": "FPRF",
+        "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
+      },
+      {
+        "category": "Audio",
+        "reason": "Exclusive mode bypasses the Windows audio mixer and can reduce audio path latency.",
+        "setting": "Backend",
+        "value": "Exclusive WASAPI (Ishiiruka) / Cubeb (Mainline)"
+      },
+      {
+        "category": "Audio",
+        "reason": "Lower is better, but too low causes crackling.",
+        "setting": "Latency",
+        "value": "Lowest stable setting"
+      },
+      {
+        "category": "Controller",
+        "reason": "Not PC mode. Native adapter support has lower latency.",
+        "setting": "Adapter Mode",
+        "value": "Wii U / Switch mode"
+      },
+      {
+        "category": "Controller",
+        "reason": "Allows input when alt-tabbed.",
+        "setting": "Background Input",
+        "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "With G-SYNC each 59.94 fps frame is scanned out at the panel's maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz.",
+        "setting": "High refresh benefit",
+        "value": "Fast scanout per frame (G-SYNC at full panel speed)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "Frames are presented on their own refresh cycle. Tearing returns only if VRR fails to engage - check the monitor refresh readout.",
+        "setting": "Tearing",
+        "value": "None while G-SYNC is engaged"
+      },
+      {
+        "category": "Important",
+        "reason": "Latency improvements depend on your specific GPU, CPU, drivers, and settings. Always test configurations rather than assuming one setting is universally best. The settings above are starting points - experiment to find what works for you.",
+        "setting": "System Variance Disclaimer",
+        "value": "Results vary by system"
+      },
+      {
+        "category": "Display",
+        "reason": "At a steady 59.94 fps VRR is stable. Frame-time spikes (loading, heavy rollback) change the refresh interval and can show as brief brightness flicker on OLED panels. If that bothers you, use the no-sync lane.",
+        "setting": "OLED VRR flicker",
+        "value": "Watch loading screens and rollback hitches"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": true,
+    "is_online_profile": false,
+    "is_sdr_only": false,
+    "network_scope": "none",
+    "optimization_target": "minimum_latency",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 50,
+        "game_type": "emulator",
+        "icc_profile": "native",
+        "show_osd_guidance": true
+      },
+      "CpuAffinityHandler": {
+        "strategy": null
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "DolphinConfigHandler": {
+        "backend_multithreading": "False",
+        "borderless_fullscreen": "True",
+        "efb_access_enable": "False",
+        "efb_scale": "1",
+        "enable_gpu_texture_decoding": "True",
+        "immediate_xfb_enable": "True",
+        "reduce_timing_dispersion": "True",
+        "rush_presentation": "False",
+        "smooth_presentation": "False",
+        "sync_gpu": "False",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
+        "time_stretching": "False",
+        "timing_variance": "8",
+        "use_deposterize": "False",
+        "use_scaling_filter": "False",
+        "vsync": "True"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_auto_color_management": true,
+        "disable_global_fso": false
+      },
+      "MouseSettingsHandler": {
+        "disable_acceleration": true,
+        "mouse_sensitivity": 10,
+        "set_linear_curve": true
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_and_windowed",
+        "low_latency_mode": "on",
+        "max_frame_rate": "off",
+        "power_management": "prefer_max_performance",
+        "profile_aliases": [
+          "Super Smash Bros. Melee (Slippi Universal)",
+          "Super Smash Bros. Melee (Slippi Console-Parity)"
+        ],
+        "profile_name": "Super Smash Bros. Melee (Slippi)",
+        "shader_cache": "on",
+        "threaded_optimization": "off",
+        "triple_buffering": "off",
+        "vrr_app_override": "allow",
+        "vsync": "on",
+        "vsync_tear_control": "disable"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_core_parking": true,
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true,
+        "processor_min_state": 100
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 2,
+        "io_priority": 2
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "Dolphin.exe": false,
+          "Slippi Dolphin.exe": false
+        },
+        "game_priority": {
+          "priority": 6,
+          "scheduling_category": "High"
+        },
+        "win32_priority_separation": 42
+      },
+      "WindowsSettingsHandler": {
+        "advanced_color": true,
+        "auto_hdr": false,
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "hdr": true,
+        "max_refresh_rate": true,
+        "sdr_white_level_nits": 200,
+        "vrr_optimize": true,
+        "windowed_optimizations": true
       }
     }
   },
@@ -8840,9 +10454,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -8894,12 +10514,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -8915,6 +10529,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -8939,6 +10559,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -8997,7 +10623,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -9216,9 +10843,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -9270,12 +10903,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -9291,6 +10918,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -9315,6 +10948,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -9373,7 +11012,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -9568,9 +11208,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -9622,12 +11268,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -9643,6 +11283,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -9667,6 +11313,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -9725,7 +11377,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
@@ -9941,9 +11594,15 @@
       },
       {
         "category": "GFX.ini [Enhancements]",
-        "reason": "Texture upscaling adds GPU overhead.",
+        "reason": "0 disables texture upscaling, which adds GPU overhead.",
+        "setting": "TextureScalingType",
+        "value": "0"
+      },
+      {
+        "category": "GFX.ini [Enhancements]",
+        "reason": "Ishiiruka accepts 2-5 and clamps lower values back to 2, so 2 is the stable floor. The factor does nothing while scaling is off.",
         "setting": "TextureScalingFactor",
-        "value": "1"
+        "value": "2 (inert while TextureScalingType = 0)"
       },
       {
         "category": "GFX.ini [Hacks]",
@@ -9995,12 +11654,6 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Keep smoothing off for the competitive no-sync path.",
-        "setting": "SmoothPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
         "reason": "Audio time stretching adds processing overhead.",
         "setting": "TimeStretching",
         "value": "False"
@@ -10016,6 +11669,12 @@
         "reason": "Floating point result flags add CPU overhead - not needed for Melee.",
         "setting": "FPRF",
         "value": "False"
+      },
+      {
+        "category": "Game Settings (Gecko Codes)",
+        "reason": "Slippi ships optional Lag Reduction Gecko codes for Melee. PD fixes controller polling drift; VB removes a frame of visual buffering (~16.7 ms), which outweighs every OS and driver setting here. VB makes timing differ from console. Online modes apply Slippi's own required code set, so this choice mainly matters for offline and local play. computa does not edit Gecko codes.",
+        "setting": "Slippi Lag Reduction",
+        "value": "Lag Reduction code: PD + VB (performance) for lowest latency"
       },
       {
         "category": "Audio",
@@ -10040,6 +11699,12 @@
         "reason": "Allows input when alt-tabbed.",
         "setting": "Background Input",
         "value": "On"
+      },
+      {
+        "category": "Controller",
+        "reason": "The official and Mayflash-style GameCube adapters poll at 125 Hz by default, so input can be up to ~8 ms stale before Dolphin reads it - more than any OS or driver setting in this profile. Overclocking the adapter to 1000 Hz is common competitive practice. It needs a third-party driver tool, some of which change driver-signing settings; computa does not install or verify it.",
+        "setting": "GameCube Adapter Polling Rate",
+        "value": "Consider a 1000 Hz adapter overclock (manual, third-party)"
       },
       {
         "category": "Display Info",
@@ -10098,7 +11763,8 @@
         "rush_presentation": "False",
         "smooth_presentation": "False",
         "sync_gpu": "False",
-        "texture_scaling_factor": "1",
+        "texture_scaling_factor": "2",
+        "texture_scaling_type": "0",
         "time_stretching": "False",
         "timing_variance": "8",
         "use_deposterize": "False",
