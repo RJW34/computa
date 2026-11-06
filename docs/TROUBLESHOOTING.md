@@ -844,3 +844,14 @@ python -m abso restore latest
 | Backups | `./backups/` |
 | Config (if enabled) | `./config.yaml` |
 | Logs | Console output (no file logging by default) |
+
+### Melee frame pacing
+
+Slippi's local `User/GameSettings/GALE01.ini` can override the general
+`Dolphin.ini` at game boot. Melee G-SYNC profiles enable dual-core emulation
+and correct existing local `CPUThread` and `SyncGPU` overrides; the prior
+values are backed up for restore. Profile verification checks these saved
+overrides as well as the general Dolphin settings. Verification cannot prove
+which settings a running game actually loaded or guarantee smooth gameplay.
+Compare the same offline scene and capture frame times to diagnose remaining
+stutters, including shader compilation, capture, and presentation issues.

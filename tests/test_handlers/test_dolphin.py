@@ -267,3 +267,32 @@ def test_texture_scaling_type_is_managed_and_disabled() -> None:
         "Enhancements",
     )
     assert DolphinConfigHandler.AUDIT_RULES["texture_scaling_type"].expected == "0"
+
+
+def test_game_overrides_are_fixed_verified_and_restored(tmp_path: Path, monkeypatch) -> None:
+    _prepare_slippi_config(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    handler = DolphinConfigHandler()
+    game = handler._game_ini_paths()[0]
+    _write_file(game, "[Gecko]\n$My code\n[Core]\nCPUThread = False\nSyncGPU = True\n")
+    settings = {"cpu_thread": "True", "sync_gpu": "False", "game_cpu_thread": "True", "game_sync_gpu": "False"}
+    backup = handler.backup()
+
+    assert handler.verify_active(settings)["all_active"] is False
+    assert handler.apply(settings)["success"] is True
+    assert handler.verify_active(settings)["all_active"] is True
+    assert "CPUThread = True" in game.read_text()
+    assert "SyncGPU = False" in game.read_text()
+    game.write_text(game.read_text() + "UserSetting = preserved\n")
+    assert handler.restore(backup) is True
+    content = game.read_text()
+    assert "CPUThread = False" in content and "SyncGPU = True" in content
+    assert "$My code" in content and "UserSetting = preserved" in content
+
+
+def test_missing_game_override_is_not_created(tmp_path: Path, monkeypatch) -> None:
+    _prepare_slippi_config(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    handler = DolphinConfigHandler()
+    assert handler.apply({"game_cpu_thread": "True", "game_sync_gpu": "False"})["success"]
+    assert not any(path.exists() for path in handler._game_ini_paths())

@@ -93,6 +93,9 @@ _GSYNC_OVERRIDES: dict[str, dict[str, Any]] = {
     "DolphinConfigHandler": {
         # The driver owns sync on the exclusive-fullscreen path.
         "vsync": "False",
+        "cpu_thread": "True",
+        "game_cpu_thread": "True",
+        "game_sync_gpu": "False",
     },
 }
 

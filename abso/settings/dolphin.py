@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from abso.core.config_safety import (
+    find_ini_section_bounds,
+    parse_ini_assignments,
     read_config_text,
     restore_managed_key_lines,
     write_config_text,
@@ -88,6 +90,7 @@ class DolphinConfigHandler(SettingsHandler):
     }
 
     DOLPHIN_KEY_MAP: dict[str, tuple[str, str]] = {
+        "cpu_thread": ("CPUThread", "Core"),
         "reduce_timing_dispersion": ("ReduceTimingDispersion", "Core"),
         "immediate_xfb_enable": ("ImmediateXFBEnable", "Core"),
         "rush_presentation": ("RushPresentation", "Core"),
@@ -96,6 +99,8 @@ class DolphinConfigHandler(SettingsHandler):
         "timing_variance": ("TimingVariance", "Core"),
         "time_stretching": ("TimeStretching", "Core"),
     }
+
+    GAME_KEY_MAP = {"game_cpu_thread": "CPUThread", "game_sync_gpu": "SyncGPU"}
 
     # Expected values for keys whose correct setting is identical across every
     # Slippi profile in the catalog. Keys that legitimately differ per profile
@@ -169,6 +174,7 @@ class DolphinConfigHandler(SettingsHandler):
     # by tests/test_handlers/test_dolphin.py so a new key map entry cannot be
     # added without an explicit audit decision.
     UNAUDITED_KEYS: dict[str, str] = {
+        "cpu_thread": "G-SYNC profiles manage dual-core emulation.",
         "vsync": (
             "Profile-dependent: the competitive no-sync lane targets False while "
             "slippi-melee-console-parity targets True."
@@ -334,6 +340,32 @@ class DolphinConfigHandler(SettingsHandler):
             except OSError as e:
                 errors.append(f"Dolphin.ini: {e}")
 
+        # Local Melee game INIs override Dolphin.ini at boot. Change only
+        # existing overrides; do not create game files or touch Gecko codes.
+        for path in self._game_ini_paths():
+            if not path.is_file():
+                continue
+            try:
+                content = read_config_text(path)
+                lines = content.splitlines(keepends=True)
+                bounds = find_ini_section_bounds(lines, "Core")
+                if bounds is None:
+                    continue
+                start, end = bounds
+                for index in range(start, end):
+                    for setting, key in self.GAME_KEY_MAP.items():
+                        if setting not in settings:
+                            continue
+                        match = re.match(rf"^(\s*{key}\s*=\s*)([^\r\n]*)(\r?\n)?$", lines[index], re.I)
+                        if match and match.group(2).strip().lower() != str(settings[setting]).lower():
+                            lines[index] = f"{match.group(1)}{settings[setting]}{match.group(3) or ''}"
+                            changes_made.append(f"{path.name}: {key} -> {settings[setting]}")
+                updated = "".join(lines)
+                if updated != content:
+                    write_config_text(path, updated)
+            except OSError as e:
+                errors.append(f"{path.name}: {e}")
+
         if errors:
             return {
                 "success": False,
@@ -391,6 +423,7 @@ class DolphinConfigHandler(SettingsHandler):
             "slippi_installed": self.slippi_base.exists(),
             "gfx_ini": None,
             "dolphin_ini": None,
+            "game_inis": {},
         }
 
         try:
@@ -405,6 +438,9 @@ class DolphinConfigHandler(SettingsHandler):
         except OSError as e:
             logger.warning(f"Failed to backup Dolphin.ini: {e}")
 
+        for path in self._game_ini_paths():
+            if path.is_file():
+                data["game_inis"][path.name] = read_config_text(path)
         return data
 
     def restore(self, data: dict[str, Any]) -> bool:
@@ -429,10 +465,53 @@ class DolphinConfigHandler(SettingsHandler):
                 key_map=self.DOLPHIN_KEY_MAP,
             )
 
+            for path in self._game_ini_paths():
+                if path.name in data.get("game_inis", {}):
+                    self._restore_managed_file(
+                        path=path,
+                        backup_content=data["game_inis"][path.name],
+                        key_map={key: (key, "Core") for key in self.GAME_KEY_MAP.values()},
+                    )
+
             return True
         except OSError as e:
             logger.error(f"Failed to restore Dolphin config: {e}")
             return False
+
+    def _game_ini_paths(self) -> list[Path]:
+        folder = self.slippi_base / "User" / "GameSettings"
+        return [folder / "GALE01.ini", folder / "GALE01r2.ini"]
+
+    def verify_active(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Verify saved config, including game-specific overrides loaded at boot."""
+        if not self.slippi_base.exists():
+            return {"all_active": False, "error": "Slippi Launcher not found"}
+        results = {}
+        for path, key_map in ((self.gfx_ini, self.GFX_KEY_MAP), (self.dolphin_ini, self.DOLPHIN_KEY_MAP)):
+            if not path.is_file():
+                return {"all_active": False, "error": f"{path.name} not found"}
+            content = read_config_text(path)
+            for setting, (key, section) in key_map.items():
+                if setting not in settings or settings[setting] is None:
+                    continue
+                lines = content.splitlines()
+                values = parse_ini_assignments(lines, section) if find_ini_section_bounds(lines, section) else {}
+                current = next((value for name, value in values.items() if name.casefold() == key.casefold()), None)
+                target = str(settings[setting])
+                results[f"{path.name}:{key}"] = {"target": target, "current": current, "active": current is not None and current.lower() == target.lower()}
+        for path in self._game_ini_paths():
+            if not path.is_file():
+                continue
+            lines = read_config_text(path).splitlines()
+            if not find_ini_section_bounds(lines, "Core"):
+                continue
+            values = {key.casefold(): value for key, value in parse_ini_assignments(lines, "Core").items()}
+            for setting, key in self.GAME_KEY_MAP.items():
+                if setting in settings and key.casefold() in values:
+                    current = values[key.casefold()]
+                    target = str(settings[setting])
+                    results[f"{path.name}:{key}"] = {"target": target, "current": current, "active": current.lower() == target.lower()}
+        return {"all_active": all(item["active"] for item in results.values()), "settings": results}
 
     def _restore_managed_file(
         self,
