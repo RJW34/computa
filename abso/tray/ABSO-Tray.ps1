@@ -484,6 +484,7 @@ function Format-TrayUserFacingText {
     $replacements = [ordered]@{
         "GraphicsSettingsHandler.mpo_disabled" = "Graphics settings (MPO)"
         "GraphicsSettingsHandler.disable_mpo" = "Graphics settings (MPO)"
+        "WindowsSettingsHandler.game_mode" = "Windows Game Mode"
         "WindowsSettingsHandler.windowed_optimizations" = "Windows windowed optimizations"
         "WindowsSettingsHandler.vrr_optimize" = "Windows VRR optimization"
         "WindowsSettingsHandler.hdr" = "Windows HDR"

@@ -863,6 +863,9 @@ class WindowsSettingsHandler(SettingsHandler):
             }
             if not is_active:
                 results["all_active"] = False
+                # Game Mode is a per-user toggle that Windows or the user can
+                # flip after apply; it is safe to repair without a full apply.
+                results.setdefault("pending_apply_settings", []).append("game_mode")
 
         if "game_bar" in settings:
             target = bool(settings["game_bar"])

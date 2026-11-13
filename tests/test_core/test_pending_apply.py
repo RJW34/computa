@@ -340,3 +340,87 @@ def test_pending_apply_success_allows_unrelated_mismatches_manual_steps_and_rebo
     assert result["verify_after"]["all_active"] is False
     assert result["pending_apply_settings_after"] == ["GraphicsSettingsHandler.disable_auto_color_management"]
     assert result["pending_reboot_gated_settings_after"] == ["GraphicsSettingsHandler.mpo_disabled"]
+
+
+def _pending_game_mode_verify(target: object = True) -> dict:
+    return {
+        "profile": "overwatch2-gsync-hdr-capture",
+        "all_active": False,
+        "pending_apply_settings": ["WindowsSettingsHandler.game_mode"],
+        "handlers": {
+            "WindowsSettingsHandler": {
+                "all_active": False,
+                "settings": {"game_mode": {"target": target, "current": False}},
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize("target", [True, False])
+def test_pending_game_mode_writes_only_game_mode_without_reboot(target: bool) -> None:
+    """Game Mode drift is repaired through the Windows handler alone."""
+    applier = MagicMock()
+    applier.verify_profile.side_effect = [
+        _pending_game_mode_verify(target),
+        {"profile": "overwatch2-gsync-hdr-capture", "all_active": True, "handlers": {}},
+    ]
+    windows_handler = MagicMock()
+    windows_handler.apply.return_value = {
+        "success": True,
+        "changed_keys": ["game_mode"],
+        "requires_reboot": False,
+    }
+    graphics_handler_factory = MagicMock()
+    set_current_profile = MagicMock()
+
+    result = apply_pending_profile_settings(
+        "overwatch2-gsync-hdr-capture",
+        applier=applier,
+        is_admin_func=lambda: True,
+        set_current_profile_func=set_current_profile,
+        graphics_handler_factory=graphics_handler_factory,
+        windows_handler_factory=lambda: windows_handler,
+    )
+
+    assert result["success"] is True
+    assert result["changed_settings"] == ["WindowsSettingsHandler.game_mode"]
+    assert result["requires_reboot"] is False
+    windows_handler.apply.assert_called_once_with({"game_mode": target})
+    graphics_handler_factory.assert_not_called()
+    set_current_profile.assert_not_called()
+
+
+def test_pending_game_mode_invalid_target_fails_closed() -> None:
+    """A non-boolean verifier target must not reach the Windows handler."""
+    applier = MagicMock()
+    applier.verify_profile.return_value = _pending_game_mode_verify("undetectable")
+    windows_handler_factory = MagicMock()
+
+    result = apply_pending_profile_settings(
+        "overwatch2-gsync-hdr-capture",
+        applier=applier,
+        is_admin_func=lambda: True,
+        windows_handler_factory=windows_handler_factory,
+    )
+
+    assert result["success"] is False
+    assert "Game Mode target" in result["error"]
+    windows_handler_factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("current", "expected_pending"),
+    [(False, ["game_mode"]), (True, None), (None, None)],
+)
+def test_windows_verify_reports_game_mode_drift_as_pending_apply(
+    current: bool | None, expected_pending: list[str] | None
+) -> None:
+    """Only a readable, wrong Game Mode value is offered for targeted repair."""
+    from abso.settings.windows import WindowsSettingsHandler
+
+    handler = WindowsSettingsHandler()
+    with patch.object(handler, "_detect_for_verify", return_value={"game_mode": current}):
+        result = handler.verify_active({"game_mode": True})
+
+    assert result.get("pending_apply_settings") == expected_pending
+    assert result["all_active"] is (expected_pending is None)

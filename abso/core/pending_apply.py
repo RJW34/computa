@@ -12,8 +12,12 @@ SUPPORTED_PENDING_APPLY_SETTINGS = frozenset(
     {
         "GraphicsSettingsHandler.mpo_disabled",
         "GraphicsSettingsHandler.disable_global_fso",
+        "WindowsSettingsHandler.game_mode",
     }
 )
+
+# Handlers are invoked in this order; each receives only its own actions.
+_PENDING_APPLY_HANDLER_ORDER = ("GraphicsSettingsHandler", "WindowsSettingsHandler")
 
 
 def build_pending_apply_actions(
@@ -75,6 +79,29 @@ def build_pending_apply_actions(
             }
         )
 
+    if "WindowsSettingsHandler.game_mode" in pending_apply:
+        windows_result = (verify_result.get("handlers") or {}).get("WindowsSettingsHandler") or {}
+        setting_info = (windows_result.get("settings") or {}).get("game_mode") or {}
+        target = setting_info.get("target")
+        if not isinstance(target, bool):
+            return (
+                [],
+                unsupported,
+                "Verifier did not provide a boolean Game Mode target for "
+                "WindowsSettingsHandler.game_mode",
+            )
+        actions.append(
+            {
+                "profile": profile_name,
+                "pending_setting": "WindowsSettingsHandler.game_mode",
+                "handler": "WindowsSettingsHandler",
+                "apply_setting": "game_mode",
+                "target": target,
+                "reboot_gated": False,
+                "description": "Write the per-user Windows Game Mode toggle only",
+            }
+        )
+
     return actions, unsupported, None
 
 
@@ -86,6 +113,7 @@ def apply_pending_profile_settings(
     is_admin_func: Callable[[], bool] = is_admin,
     set_current_profile_func: Callable[..., None] | None = None,
     graphics_handler_factory: Callable[[], Any] | None = None,
+    windows_handler_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Apply narrowly-supported pending verifier fixes without a full transaction."""
     profile_name = resolve_profile_id(profile_name) or profile_name
@@ -146,38 +174,55 @@ def apply_pending_profile_settings(
         result["error"] = "Admin privileges required to apply pending profile settings"
         return result
 
-    if graphics_handler_factory is None:
-        from abso.settings.graphics import GraphicsSettingsHandler
+    def _handler_factory(handler_name: str) -> Callable[[], Any]:
+        if handler_name == "GraphicsSettingsHandler":
+            if graphics_handler_factory is not None:
+                return graphics_handler_factory
+            from abso.settings.graphics import GraphicsSettingsHandler
 
-        graphics_handler_factory = GraphicsSettingsHandler
+            return GraphicsSettingsHandler
+        if windows_handler_factory is not None:
+            return windows_handler_factory
+        from abso.settings.windows import WindowsSettingsHandler
 
-    handler_result = graphics_handler_factory().apply(
-        {action["apply_setting"]: action["target"] for action in actions}
-    )
-    result["handler_results"]["GraphicsSettingsHandler"] = handler_result
+        return WindowsSettingsHandler
 
-    changed_keys = list(handler_result.get("changed_keys") or [])
-    changed_settings = [f"GraphicsSettingsHandler.{key}" for key in changed_keys]
-    result["changed"] = bool(changed_settings)
-    result["changed_settings"] = changed_settings
-    result["requires_reboot"] = bool(handler_result.get("requires_reboot", False))
-    result["notices"].extend(str(item) for item in (handler_result.get("notices") or []))
-    result["warnings"].extend(str(item) for item in (handler_result.get("warnings") or []))
+    failure: str | None = None
+    for handler_name in _PENDING_APPLY_HANDLER_ORDER:
+        handler_settings = {
+            action["apply_setting"]: action["target"]
+            for action in actions
+            if action["handler"] == handler_name
+        }
+        if not handler_settings:
+            continue
+        handler_result = _handler_factory(handler_name)().apply(handler_settings)
+        result["handler_results"][handler_name] = handler_result
 
-    # The handler can change MPO and then fail a later FSO write. Preserve
+        changed_keys = list(handler_result.get("changed_keys") or [])
+        result["changed_settings"].extend(f"{handler_name}.{key}" for key in changed_keys)
+        if handler_result.get("requires_reboot", False):
+            result["requires_reboot"] = True
+            result["reboot_reasons"].append(handler_name)
+        result["notices"].extend(str(item) for item in (handler_result.get("notices") or []))
+        result["warnings"].extend(str(item) for item in (handler_result.get("warnings") or []))
+        if not handler_result.get("success", False):
+            failure = handler_result.get("error") or f"{handler_name} failed"
+            break
+    result["changed"] = bool(result["changed_settings"])
+
+    # A handler can change MPO and then fail a later FSO write. Preserve
     # those effects and the reboot requirement even though the action failed.
     # Persist before readback so verification sees the new reboot gate.
-    if result["requires_reboot"]:
-        result["reboot_reasons"] = ["GraphicsSettingsHandler"]
-        if set_current_profile_func is not None:
-            set_current_profile_func(
-                profile_name,
-                requires_reboot=True,
-                reboot_reasons=result["reboot_reasons"],
-            )
+    if result["requires_reboot"] and set_current_profile_func is not None:
+        set_current_profile_func(
+            profile_name,
+            requires_reboot=True,
+            reboot_reasons=result["reboot_reasons"],
+        )
 
-    if not handler_result.get("success", False):
-        result["error"] = handler_result.get("error") or "GraphicsSettingsHandler failed"
+    if failure:
+        result["error"] = failure
         return result
 
     try:
@@ -200,9 +245,11 @@ def apply_pending_profile_settings(
     # requested pending keys cleared, without requiring unrelated settings,
     # manual steps, or reboot-gated activation to be resolved here.
     verification_error = verify_after.get("error")
-    graphics_verification = (verify_after.get("handlers") or {}).get("GraphicsSettingsHandler") or {}
-    if not verification_error:
-        verification_error = graphics_verification.get("error")
+    for handler_name in result["handler_results"]:
+        if verification_error:
+            break
+        handler_verification = (verify_after.get("handlers") or {}).get(handler_name) or {}
+        verification_error = handler_verification.get("error")
     if verification_error:
         result["error"] = f"Pending apply verification failed: {verification_error}"
         return result
