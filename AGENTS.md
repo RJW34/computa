@@ -28,36 +28,41 @@ snapshots as current state unless the active briefing explicitly tells you to.
 
 ## Current Live-PC Constraint
 
-As of 2026-05-30, this PC is on `overwatch2-gsync-hdr-capture` with
-`GraphicsSettingsHandler.mpo_disabled` reboot-gated by a local mixed-refresh
-stability override. The active topology currently detects a 2560x1440 300 Hz
-VRR-capable primary plus a 2560x1440 59.95 Hz secondary, so ABSO's expected
-static VRR cap for Overwatch is still `297` (`primary refresh - 3`). NVIDIA
-Reflex may dynamically pace the runtime FPS lower; do not replace the
-persisted cap with a Reflex-observed value such as `276`.
+The active profile, installed build hashes, tray PID, and reboot-pending state
+change often and live **only** in `docs/CURRENT_AGENT_BRIEFING.md` (machine-
+local, gitignored). Do not trust any profile name written here; read the
+briefing, then confirm with the read-only commands below.
 
-The Overwatch 2 G-SYNC HDR profiles now intentionally share the same optimized
-borderless/windowed VRR display path. `overwatch2-gsync-hdr` is the
-overlay-free lane and should still stop capture/overlay processes;
-`overwatch2-gsync-hdr-capture` keeps those processes alive. Do not treat
-windowed/borderless OW2 mode as drift for these G-SYNC HDR profiles. Do not run
-full profile apply, live display reset, HDR off/on cycling, DWM restart, or the
-graphics driver hotkey just because the monitor flickers unless the user
-explicitly asks.
+Durable rules that do not change per session:
+
+- The installed backend is `computa.exe` (there is no `abso.exe` any more);
+  the GUI is `abso-gui.exe`; both live in
+  `%LOCALAPPDATA%\AdaptiveBattleStationOptimizer`.
+- The primary display is a 2560x1440 300 Hz VRR-capable panel plus a
+  2560x1440 ~60 Hz secondary. Mixed-refresh topology warnings in `health` are
+  expected and are not an error.
+- Overwatch 2 G-SYNC lanes persist a static `refresh - 3` cap (`297` at
+  300 Hz) in `Settings_v0.ini`, with the NVIDIA driver limiter Off. NVIDIA Reflex may
+  pace runtime FPS lower (an observed `276` is Reflex pacing, not drift); do
+  not replace the persisted `297` with an observed value.
+- The OW2 G-SYNC HDR pair intentionally shares the borderless/windowed VRR
+  display path: `overwatch2-gsync-hdr` stops capture/overlay processes,
+  `overwatch2-gsync-hdr-capture` keeps them alive. Borderless/windowed OW2 is
+  not drift for these lanes.
+- Do not run full profile apply, live display reset, HDR off/on cycling, DWM
+  restart, or the graphics-driver hotkey just because the secondary monitor
+  flickers unless the user explicitly asks. Any remaining
+  `GraphicsSettingsHandler.mpo_disabled` warning is a reboot-gated local
+  mitigation, not an FPS-cap problem.
 
 Safe evidence commands:
 
 ```powershell
-& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\abso.exe" display-diagnostics --json
-& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\abso.exe" state --json --verify
-& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\abso.exe" health --json
-& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\abso.exe" verify overwatch2-gsync-hdr --json
+& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\computa.exe" display-diagnostics --json
+& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\computa.exe" state --json --verify
+& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\computa.exe" health --json
+& "$env:LOCALAPPDATA\AdaptiveBattleStationOptimizer\computa.exe" verify <active-profile> --json
 ```
-
-Expected current `verify overwatch2-gsync-hdr --json` behavior after deploy:
-the OW2 display-mode keys should target borderless/windowed fullscreen and
-`frame_rate_cap` should be `297` target/current. Any remaining MPO warning is
-the PC-local reboot-gated mitigation, not an OW2 FPS-cap problem.
 
 ## Deploy And Verify
 

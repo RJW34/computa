@@ -129,10 +129,11 @@ broken state.
 
 ### 3.1 Current monitor-flicker safety rule
 
-As of 2026-05-30, the live PC is on `overwatch2-gsync-hdr-capture` with the
-local mixed-refresh MPO mitigation still reboot-gated. Display diagnostics
-currently show a 2560x1440 300 Hz VRR-capable primary plus a 2560x1440
-59.95 Hz secondary. The built-in Overwatch G-SYNC static ceiling is `refresh - 3`: `297`
+The active profile changes often; read `docs/CURRENT_AGENT_BRIEFING.md` for
+it rather than this section (it was first written on 2026-05-30 while the PC
+was on `overwatch2-gsync-hdr-capture` with a reboot-gated MPO mitigation).
+Display diagnostics on this PC show a 2560x1440 300 Hz VRR-capable primary
+plus a 2560x1440 59.95 Hz secondary. The built-in Overwatch G-SYNC static ceiling is `refresh - 3`: `297`
 on a 300 Hz path. Reflex runtime pacing may be lower and is separate.
 
 The Overwatch 2 G-SYNC HDR profile pair now shares the optimized
@@ -436,10 +437,22 @@ must not bypass the same ownership boundary.
 
 ## 6. Backlog: what's actually open right now
 
-Updated 2026-05-30 after the OW2 strict/capture display-path fix. For live
-machine status, installed build timestamps, scheduled-task action state,
-installed config/backup state, local deploy command status, and the current
-Overwatch verification state, read `docs/CURRENT_AGENT_BRIEFING.md` first.
+Written 2026-05-30 after the OW2 strict/capture display-path fix; status notes
+added 2026-09-13. For live machine status, installed build timestamps,
+scheduled-task action state, installed config/backup state, local deploy
+command status, and the current Overwatch verification state, read
+`docs/CURRENT_AGENT_BRIEFING.md` first.
+
+Status as of 2026-09-13: most of §6.1 has landed as registered handlers
+(`interrupt_mode.py`, `nic_driver.py`, `defender_exclusions.py`,
+`audio_engine.py`, `game_dvr.py`, `pagefile.py`, `hypervisor.py`, `timer.py`,
+`vbs_optin.py`). Still open from §6.1: Focus Assist auto-set during a game
+session (item 3) and the memory-hygiene MMAgent toggles (item 8). Beyond §6.1,
+the 2026-08/09 venture added automatic CPU core partitioning
+(`cpu_sets.py`, `partition_steer.py`, `cpu_balancer.py`), the Counter-Strike 2
+profile family, WinUtil-parity debloat imports, and the Fortnite/NVAPI
+verification fixes; see `docs/research/end-to-end-audit-2026-09-06.md`.
+Benchmark artifacts remain absent, so no profile may be called `optimal`.
 
 ### Real open work
 
@@ -471,8 +484,8 @@ Overwatch verification state, read `docs/CURRENT_AGENT_BRIEFING.md` first.
 ### 6.0 Local Deploy Rule
 
 Use `.\.venv\Scripts\python.exe build.py deploy` for build+deploy and
-`.\.venv\Scripts\python.exe build.py deploy-existing` when `dist\abso.exe` is
-already current. Do not hand-copy the backend, installed GUI executable, tray
+`.\.venv\Scripts\python.exe build.py deploy-existing` when `dist\computa.exe`
+is already current. Do not hand-copy the backend, installed GUI executable, tray
 assets, GUI sidecars, config, or backups unless the deploy helper is broken and
 the repair is documented in `CURRENT_AGENT_BRIEFING.md`. If a different
 interpreter lacks PyInstaller, `build.py` now exits before cleaning `build/` or

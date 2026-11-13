@@ -38,10 +38,11 @@ Do not keep a hand-written profile list in sync here. Use:
 python -m abso profiles
 ```
 
-The current catalog includes Desktop/Productivity, Rivals 2, Slippi Melee,
-Ryujinx SSBU, Deadlock, Fortnite, Marvel Rivals, Overwatch 2, Diablo 4,
-Pokemon Auto Chess, and PACDeluxe families, with SDR/HDR, no-sync, G-SYNC, and
-capture-safe variants where supported.
+The current catalog (44 profiles as of 2026-09-13) includes Desktop/Productivity,
+Rivals 2, Slippi Melee, Ryujinx SSBU, Deadlock, Fortnite, Marvel Rivals,
+Overwatch 2, Counter-Strike 2, Diablo 4, Pokemon Auto Chess, and PACDeluxe
+families, with SDR/HDR, no-sync, G-SYNC, and capture-safe (streaming) variants
+where supported. User YAML profiles load through `abso/profiles/yaml_loader.py`.
 
 ## Build & Run Commands
 
@@ -65,17 +66,25 @@ python -m abso apply-pending <profile> --json
 python -m abso restore latest      # Restore last backup
 python -m abso profiles            # List available profiles
 
-# Local installed runtime deploy
+# Builds (build.py subcommands: cli | gui | all | installer | deploy | deploy-existing | dev)
+.\.venv\Scripts\python.exe build.py cli                # PyInstaller -> dist\computa.exe
+.\.venv\Scripts\python.exe build.py installer          # Inno Setup -> computa-setup.exe
 .\.venv\Scripts\python.exe build.py deploy             # Build CLI, then deploy to LocalAppData
-.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy current dist\abso.exe
+.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy current dist\computa.exe
 
-# Run tests
+# Installed runtime lives in %LOCALAPPDATA%\AdaptiveBattleStationOptimizer:
+#   computa.exe (backend CLI; abso.exe no longer exists), abso-gui.exe (Tauri GUI),
+#   abso\tray\*.ps1 (tray), .abso_state.json (active profile), tray-runtime.json (tray marker)
+
+# Run tests (default addopts deselect `-m integration`; the hermetic suite is safe to run)
 pytest tests/
 pytest tests/test_detector.py -v      # Single test file
 ruff check .
 
-# Tray app (PowerShell, requires admin)
+# Tray app (PowerShell 5.1 WinForms, requires admin; ABSO-Tray.vbs is the hidden launcher)
 powershell -File abso\tray\ABSO-Tray.ps1
+
+# GUI (Tauri + React, in gui/): see gui/README.md; gui\dev.bat for the dev loop
 ```
 
 ## Architecture
@@ -102,7 +111,16 @@ abso/
 │   ├── linter.py           # ProfileLinter - static validation
 │   ├── rollback_guard.py   # RollbackGuard - online netcode protection
 │   ├── stability_gate.py   # StabilityGate - gated aggressive settings
-│   └── ...                 # Other validation subsystems
+│   ├── cpu_sets.py         # CPU Sets topology (P/E cores, X3D LLC classify)
+│   ├── partition_steer.py  # Automatic core partitioning while a game runs
+│   ├── cpu_balancer.py     # ProBalance-style governor (tray spawns it per game)
+│   ├── process_janitor.py  # Launch-time process sweep / kill-set resolution
+│   ├── launch_sweep.py     # LaunchSanitizer policy shared with the tray
+│   ├── game_watcher.py     # WMI process start/stop watcher (tasklist fallback)
+│   ├── game_detector.py    # Installed-game discovery (Steam, Battle.net, registry)
+│   ├── health.py           # `health --json` checks (tray marker, display events)
+│   ├── display_diagnostics.py / display_stability.py / display_events.py
+│   └── ...                 # ~65 modules; see docs/API.md
 ├── data/
 │   ├── hardware_db.py      # OEM / chassis / G-Sync model lookup tables
 │   ├── monitor_osd.py      # Per-monitor OSD recommendations
@@ -110,6 +128,8 @@ abso/
 ├── profiles/
 │   ├── base.py             # BaseProfile (+ xbox_mode / ai_agents / min_os_build fields)
 │   ├── profile_bases.py    # ReflexShooter / EmulatorLatency / Rivals2 base classes
+│   ├── catalog.py          # Profile catalog / aliases (source of `profiles` output)
+│   ├── yaml_loader.py      # User YAML profiles (user_profile_template.py)
 │   └── <game>.py           # Game-specific profiles (data + logic)
 ├── settings/               # One module per settings domain
 │   ├── base.py             # SettingsHandler interface (+ is_critical_verify)
@@ -122,10 +142,20 @@ abso/
 │   ├── mouse.py            # Mouse acceleration settings
 │   ├── xbox_mode.py        # 25H2 Xbox Mode rollout (detect-only)
 │   ├── ai_agents.py        # 25H2 AI taskbar agents rollout (detect-only)
-│   └── ...                 # ~25 handlers total
+│   ├── nic_driver.py / interrupt_mode.py / audio_engine.py / game_dvr.py /
+│   │   pagefile.py / defender_exclusions.py / debloat.py / amd.py ...
+│   ├── <game>_config.py    # Per-game config handlers (ow2, rivals2, fortnite, d4, ...)
+│   └── ...                 # ~45 modules; 43 HandlerEntry rows in handler_registry.py
 ├── tray/
-│   ├── ABSO-Tray.ps1       # System tray app (PowerShell)
-│   └── ABSO-Watcher.ps1    # Game process monitor
+│   ├── ABSO-Tray.ps1       # System tray app (PowerShell 5.1 WinForms, ~11k lines)
+│   ├── ABSO-Tray.vbs       # Hidden launcher (wscript -> powershell -ExecutionPolicy Bypass)
+│   ├── ABSO-QuickPanel.ps1 / ABSO-Settings.ps1 / ABSO-Notifications.ps1 / ABSO-Icons.ps1
+│   ├── ABSO-Theme.ps1 / ABSO-ThemePack.ps1 + themes/   # Theme packs (only default/ ships)
+│   ├── ABSO-FirstRun.ps1   # Installer first-run survey window
+│   ├── ABSO-StartupState.ps1 / ABSO-StartupLaunch.ps1 / Install-Startup.ps1
+│   └── profile-catalog-cache.json
+├── builders/               # Auto-profile synthesis helpers
+├── interactive.py          # Interactive setup / menu flow
 └── utils/
     ├── admin.py            # UAC elevation handling
     ├── os_release.py       # OsRelease.at_least(build, ubr) — single source of truth
@@ -133,7 +163,14 @@ abso/
     ├── validation.py       # Input validation helpers
     ├── atomic_io.py        # Atomic JSON write helpers
     └── verify.py           # Post-apply verification helpers
+gui/                        # Tauri (Rust, src-tauri/) + React/Vite/Tailwind desktop GUI
+scripts/                    # install.ps1, Inno Setup .iss, release helpers
+tests/                      # pytest; default addopts deselect `-m integration`
 ```
+
+There is no separate watcher script. Game process watching runs inside
+`ABSO-Tray.ps1` (LaunchSanitizer sweep, ProcessGuard), which spawns the backend
+`cpu-balance` governor / core-partition steerer only while a game is alive.
 
 ### Key Design Patterns
 
@@ -216,7 +253,9 @@ when the active profile is already verified.
 ### Tray App
 - Requires admin elevation (auto-elevates via UAC; uses `-ExecutionPolicy Bypass` to re-launch under a single-user trust model)
 - Single instance enforced via named mutex (`Global\ABSO_Tray_SingleInstance_v2`)
-- Game watcher monitors for game start/exit and adapts process priorities (no fixed wall-clock timeout — runs until tray exits)
+- Game watching runs inside `ABSO-Tray.ps1` (LaunchSanitizer sweep on launch, ProcessGuard priority ceiling) and spawns the backend `cpu-balance` governor / core-partition steerer only while a game process is alive; no fixed wall-clock timeout, runs until the tray exits
+- The tray writes `tray-runtime.json` (PID + installed script/module hashes) at startup; `health --json` compares it. A marker whose PID no longer exists means the tray died or was closed, not that a profile apply failed
+- Startup is the `ABSO-Tray-Startup` scheduled task (installed by `Install-Startup.ps1`); the mutex plus a `-RestartToken` handshake handle self-restart
 
 ## Code Style
 

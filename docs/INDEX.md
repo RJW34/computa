@@ -41,6 +41,14 @@ actively working on that area.
   online-safety model, and the one-step enablement.
 - [Troubleshooting](./TROUBLESHOOTING.md)
 - [NVAPI Integration Plan](./NVAPI_INTEGRATION_PLAN.md)
+- [Releasing](./RELEASING.md) — version bump (`abso/__version__.py` is the
+  only source; `build.py` reads it), `computa.exe` / `computa-setup.exe` build
+  and tagging.
+- [Local-Only Files](./LOCAL_ONLY_FILES.md) — which files are intentionally
+  gitignored on a maintainer machine and how a fresh clone behaves without them.
+- [Project Roadmap](./PROJECT_ROADMAP.md) — 2026-06-24 publication-readiness
+  audit snapshot (publication stance, doc scaffold). Historical framing; the
+  public release has since shipped.
 
 ## Research Notes
 
@@ -49,6 +57,8 @@ actively working on that area.
 - [VRR Latency Research Notes](./research/vrr-latency-research-notes.md)
 - [Dolphin Latency Research Notes](./research/dolphin-latency-research-notes.md)
 - [Fortnite Streaming Audit and Corrections](./research/fortnite-streaming-audit-2026-09-06.md)
+- [Per-game profile optimization audit, 2026-08-12](./research/profile-optimization-audit-2026-08-12.md)
+- [Profile optimization 100%-state checkup, 2026-09-03](./research/profile-optimization-checkup-2026-09-03.md)
 
 ## Focused-Scope Notes
 
