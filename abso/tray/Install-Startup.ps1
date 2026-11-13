@@ -16,6 +16,9 @@ $StartupFolder = [Environment]::GetFolderPath("Startup")
 $ShortcutPath = Join-Path $StartupFolder "ABSO-Tray.lnk"
 $VBSPath = Join-Path $PSScriptRoot "ABSO-Tray.vbs"
 $StartupLauncherPath = Join-Path $PSScriptRoot "ABSO-StartupLaunch.ps1"
+# Console-free entry point: wscript.exe starts the launcher already hidden, so
+# no console exists at logon for Windows to tear down before PowerShell runs.
+$StartupVbsPath = Join-Path $PSScriptRoot "ABSO-StartupLaunch.vbs"
 $TaskName = "ABSO-Tray-Startup"
 $TaskDescription = "Start computa tray at user logon with highest privileges"
 $CurrentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -232,13 +235,29 @@ function Remove-Shortcut {
     }
 }
 
+function Get-StartupEntryPoint {
+    # Keep the launcher .ps1 path in the arguments so every startup-status
+    # check (installer, tray self-repair, Python health) still recognizes it.
+    if (Test-Path $StartupVbsPath) {
+        return [ordered]@{
+            Execute = "wscript.exe"
+            Arguments = "//B //NoLogo `"$StartupVbsPath`" `"$StartupLauncherPath`""
+        }
+    }
+    return [ordered]@{
+        Execute = "powershell.exe"
+        Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupLauncherPath`""
+    }
+}
+
 function Create-Shortcut {
     $WshShell = New-Object -ComObject WScript.Shell
     $Shortcut = $null
     try {
         $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-        $Shortcut.TargetPath = "powershell.exe"
-        $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupLauncherPath`""
+        $entryPoint = Get-StartupEntryPoint
+        $Shortcut.TargetPath = $entryPoint.Execute
+        $Shortcut.Arguments = $entryPoint.Arguments
         $Shortcut.WorkingDirectory = $PSScriptRoot
         $Shortcut.Description = "computa System Tray"
         $Shortcut.Save()
@@ -252,9 +271,10 @@ function Create-Shortcut {
 }
 
 function Register-StartupTask {
+    $entryPoint = Get-StartupEntryPoint
     $taskAction = New-ScheduledTaskAction `
-        -Execute "powershell.exe" `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupLauncherPath`""
+        -Execute $entryPoint.Execute `
+        -Argument $entryPoint.Arguments
 
     try {
         $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser -RandomDelay (New-TimeSpan -Seconds 20)
