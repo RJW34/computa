@@ -234,3 +234,27 @@ def test_is_process_running_uses_exact_tasklist_image_name(mock_subprocess_run) 
     janitor = ProcessJanitor()
 
     assert janitor._is_process_running("Medal.exe") is False
+
+
+@patch.object(ProcessJanitor, "_stop_process_image", return_value=True)
+@patch.object(ProcessJanitor, "_snapshot_running_images", return_value=frozenset({"slack.exe"}))
+def test_janitor_refuses_to_sweep_when_config_is_unreadable(
+    mock_snapshot, mock_stop, tmp_path, monkeypatch
+) -> None:
+    """An unreadable abso.yaml hides the protect list, so nothing may be stopped."""
+    config_file = tmp_path / "abso.yaml"
+    monkeypatch.setattr("abso.core.config.resolve_default_config_path", lambda: config_file)
+    protect = "process_overrides:\n  protect:\n    - Slack.exe\n"
+
+    config_file.write_text(protect, encoding="utf-8")
+    honored = ProcessJanitor().sweep(["Slack.exe"])
+    assert "refused to sweep protected image" in honored.warnings[0]
+
+    # One unrelated invalid value makes the whole file fail to load.
+    config_file.write_text('auto_backup: "yes"\n' + protect, encoding="utf-8")
+    refused = ProcessJanitor().sweep(["Slack.exe"])
+
+    mock_stop.assert_not_called()
+    assert refused.attempted == []
+    assert refused.stopped == []
+    assert "could not be read" in refused.warnings[0]

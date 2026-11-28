@@ -583,13 +583,17 @@ class BackupManager:
     def prune(self, max_backups: int = DEFAULT_MAX_BACKUPS) -> list[str]:
         """Delete oldest backups exceeding the retention limit.
 
+        Setup baselines are never pruned and do not count toward the limit:
+        they are the only record of the pre-computa system that `uninstall`
+        restores, and routine profile switching would otherwise age them out.
+
         Args:
-            max_backups: Maximum number of backups to keep.
+            max_backups: Maximum number of non-baseline backups to keep.
 
         Returns:
             List of backup IDs that were deleted.
         """
-        backups = self.list_backups()
+        backups = [b for b in self.list_backups() if b.get("backup_type") != "baseline"]
         if len(backups) <= max_backups:
             return []
 

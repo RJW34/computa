@@ -831,11 +831,12 @@ class ProfileApplier:
     ) -> list[str]:
         """Run handler preflight checks before any apply side effects."""
         failures: list[str] = []
+        config_manager = ConfigManager()
 
         for handler in profile.get_handlers():
             handler_name = handler.__class__.__name__
             settings = final_settings.get(handler_name, {})
-            if not settings:
+            if not settings or config_manager.is_handler_disabled(handler_name):
                 continue
 
             try:
@@ -1063,6 +1064,11 @@ class ProfileApplier:
 
             # Only check handlers that have verify_active method
             if not hasattr(handler, "verify_active"):
+                continue
+
+            # Apply skips handlers disabled in abso.yaml; verifying them here
+            # would report the skipped settings as a (critical) mismatch.
+            if config_manager.is_handler_disabled(handler_name):
                 continue
 
             settings = final_settings_map.get(handler_name, {})

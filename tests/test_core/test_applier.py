@@ -280,6 +280,7 @@ class TestApplyProfile:
                 patch("abso.core.applier.ConfigManager") as mock_config_cls,
             ):
                 mock_config = mock_config_cls.return_value
+                mock_config.is_handler_disabled.return_value = False
                 mock_config.get_profile_overrides.return_value = ProfileOverrides(
                     windows={"vbs": False}
                 )
@@ -408,6 +409,7 @@ class TestApplyProfile:
                 ),
             ),
         ):
+            mock_config_cls.return_value.is_handler_disabled.return_value = False
             mock_config_cls.return_value.get_profile_overrides.return_value = {}
             result = applier.verify_profile("verify-profile")
 
@@ -1192,6 +1194,46 @@ disabled_handlers:
                 assert "WindowsSettingsHandler" not in result.applied_settings
         finally:
             del ProfileApplier.PROFILES["test-profile"]
+
+    def test_verify_and_preflight_skip_disabled_handler(self):
+        """A handler apply skips must not block preflight or fail verification.
+
+        Verifying it reported the never-applied settings as a mismatch, which
+        for a critical handler rolled back every apply of the profile.
+        """
+        mock_handler = MagicMock()
+        mock_handler.__class__.__name__ = "PowerSettingsHandler"
+        mock_handler.preflight.return_value = {"success": False, "error": "would block"}
+        mock_handler.verify_active.return_value = {"all_active": False, "settings": {}}
+        settings = {"active_plan": "ultimate_performance"}
+
+        mock_profile = MagicMock()
+        mock_profile.get_handlers.return_value = [mock_handler]
+        mock_profile.get_settings.return_value = settings
+
+        applier = ProfileApplier(
+            skip_linting=True, skip_stability_gate=True, skip_network_scope=True
+        )
+        applier._profiles["test-profile"] = mock_profile
+        ProfileApplier.PROFILES["test-profile"] = type(mock_profile)
+
+        try:
+            with patch("abso.core.applier.ConfigManager") as mock_config_manager:
+                mock_config_manager.return_value.is_handler_disabled.return_value = True
+                mock_config_manager.return_value.get_profile_overrides.return_value = None
+
+                failures = applier._run_handler_preflight(
+                    "test-profile", mock_profile, {"PowerSettingsHandler": settings}
+                )
+                result = applier.verify_profile("test-profile", reboot_pending=False)
+        finally:
+            del ProfileApplier.PROFILES["test-profile"]
+
+        assert failures == []
+        mock_handler.preflight.assert_not_called()
+        mock_handler.verify_active.assert_not_called()
+        assert result["all_active"] is True
+        assert result["handlers"] == {}
 
     def test_apply_with_profile_overrides(self):
         """Test profile application applies overrides from config."""

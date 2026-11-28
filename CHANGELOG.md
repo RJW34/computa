@@ -8,6 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-11-27 - independent audit corrections)
+- `uninstall` could not find the setup baseline. The state reader dropped
+  `baseline_backup_id`, a profile apply rewrote the state file without it, and
+  routine pruning deleted the baseline snapshot after ten profile switches.
+  The state keys now survive reads and applies, and `baseline` backups are
+  exempt from pruning and from the retention count.
+- A handler listed in `disabled_handlers` was skipped by apply but still
+  verified and pre-checked, so disabling a critical handler rolled back every
+  apply. Verify and preflight now skip it too.
+- `launch --restore-on-exit` reported failure on every NVIDIA machine because
+  the never-restorable NVIDIA component counted as an incomplete restore. It
+  now fails only on handlers computa promises to restore and lists the rest
+  as a warning.
+- The launch-time process sweep ran with an empty protect list when
+  `abso.yaml` could not be loaded. It now stops nothing and reports why.
+- Tests: the suite errored on every test in a fresh clone (missing
+  `.pytest-runtime/`), picked up the developer's `~/.abso/profiles`, and had
+  one disk-speed-dependent timing assertion.
+- CI: the matrix job ran on Linux where pywin32 cannot install, lint required
+  Black formatting the project does not use, and mypy's existing backlog
+  failed every run (now reported without failing the run).
+
 ### Added (2026-05 — Win11 25H2 26200.8457 cumulative adaptation)
 - `abso/utils/os_release.py` — `OsRelease` snapshot with
   `at_least(build, ubr)` build-floor comparisons; cached per-process.

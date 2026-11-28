@@ -114,3 +114,26 @@ def test_write_state_snapshot_returns_mirror_warnings(tmp_path: Path) -> None:
     assert warnings == [{"path": str(mirror), "error": "mirror denied"}]
     assert json.loads(primary.read_text(encoding="utf-8")) == state
     assert not mirror.exists()
+
+
+def test_read_state_snapshot_keeps_setup_keys(tmp_path: Path) -> None:
+    """Setup's baseline pointer is what `uninstall` restores; reads must not drop it."""
+    state_file = tmp_path / ".abso_state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "current_profile": "overwatch2-gsync-hdr-capture",
+                "applied_at": "2026-05-26T02:00:00",
+                "setup_completed": True,
+                "baseline_backup_id": "2026-07-20_010101",
+                "unrelated": "dropped",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    state = read_state_snapshot([state_file])
+
+    assert state["baseline_backup_id"] == "2026-07-20_010101"
+    assert state["setup_completed"] is True
+    assert "unrelated" not in state

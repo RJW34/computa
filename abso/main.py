@@ -141,6 +141,10 @@ def set_current_profile(
         "reboot_pending": requires_reboot,
         "reboot_reasons": reboot_reasons or [],
     }
+    previous = _read_state_snapshot()
+    for key in state_store.SETUP_STATE_KEYS:
+        if key in previous:
+            state[key] = previous[key]
     _write_state_snapshot(state)
 
 
@@ -2424,6 +2428,7 @@ def prune(keep: int, json_output: bool) -> None:
     """Remove old backups, keeping the most recent N.
 
     By default keeps the 20 most recent backups and deletes the rest.
+    Setup baselines are always kept and do not count toward the limit.
     """
     existing = list_backup_payloads(BACKUPS_DIR)
 

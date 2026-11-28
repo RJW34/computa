@@ -376,11 +376,19 @@ def _restore_launch_backup(result: LaunchResult, backup_dir: Path, backup_id: st
 
     try:
         restore_summary = BackupManager(backup_dir).restore_backup(backup_id)
-        if restore_summary.complete:
-            result.restored = True
-        else:
-            incomplete = restore_summary.failed_components + restore_summary.skipped_components
-            handlers = ", ".join(item["handler"] for item in incomplete)
-            result.restore_error = f"Restore incomplete for handlers: {handlers}"
+        incomplete = restore_summary.failed_components + restore_summary.skipped_components
+        blocking = [item["handler"] for item in incomplete if item.get("blocking", True)]
+        if blocking:
+            result.restore_error = f"Restore incomplete for handlers: {', '.join(blocking)}"
+            return
+        # Handlers with no automatic restore (NVIDIA driver settings on every
+        # NVIDIA machine) are always skipped. Treating that as failure made
+        # restore-on-exit unable to succeed and left the profile marked active.
+        result.restored = True
+        if incomplete:
+            result.warnings.append(
+                "Restored, except settings computa cannot restore automatically: "
+                + ", ".join(item["handler"] for item in incomplete)
+            )
     except Exception as e:
         result.restore_error = str(e)

@@ -11,6 +11,9 @@ from abso.core.state_reconcile import parse_state_timestamp
 from abso.profiles.catalog import resolve_profile_id
 from abso.utils.atomic_io import atomic_write_json
 
+# Written once by `computa setup`; carried across profile applies.
+SETUP_STATE_KEYS = ("setup_completed", "baseline_backup_id")
+
 
 def default_state_snapshot() -> dict[str, Any]:
     """Return the empty active-profile state shape."""
@@ -30,8 +33,11 @@ def sanitize_state_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "reboot_pending": bool(state.get("reboot_pending", False)),
         "reboot_reasons": list(state.get("reboot_reasons") or []),
     }
-    if "reboot_required_at" in state:
-        snapshot["reboot_required_at"] = state["reboot_required_at"]
+    # reboot_required_at is transient; the setup keys record the pre-computa
+    # baseline that `uninstall` restores and must survive every later rewrite.
+    for key in ("reboot_required_at", *SETUP_STATE_KEYS):
+        if key in state:
+            snapshot[key] = state[key]
     return snapshot
 
 

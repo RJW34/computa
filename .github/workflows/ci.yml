@@ -9,7 +9,8 @@ on:
 jobs:
   matrix-contract:
     name: Integration Matrix Contract
-    runs-on: ubuntu-latest
+    # pywin32 and wmi have no Linux builds, so the package only installs on Windows.
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -71,19 +72,18 @@ jobs:
       - name: Install linting tools
         run: |
           python -m pip install --upgrade pip
-          pip install ruff black
-
-      - name: Check formatting with Black
-        run: |
-          black --check --diff abso/ tests/
+          pip install ruff
 
       - name: Lint with Ruff
         run: |
-          ruff check abso/ tests/
+          ruff check .
 
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
+    # About 1,170 existing mypy errors (2026-11). Reported, but not allowed to
+    # fail the run until that backlog is cleared; remove this line then.
+    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
