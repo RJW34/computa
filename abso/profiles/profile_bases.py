@@ -782,6 +782,11 @@ class ReflexShooterBaseProfile(BaseProfile):
         return "low_latency_high_fps"
 
     @property
+    def is_online_profile(self) -> bool:
+        # Every game on this base is an online, anti-cheat-protected shooter.
+        return True
+
+    @property
     def requires_reflex(self) -> bool:
         return True
 

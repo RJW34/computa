@@ -638,6 +638,11 @@ class Overwatch2GSyncProfile(_Overwatch2BaseProfile):
         return "overwatch2-gsync"
 
     @property
+    def is_sdr_only(self) -> bool:
+        # Explicit SDR variant, labelled like every other SDR lane.
+        return True
+
+    @property
     def display_name(self) -> str:
         return "Overwatch 2 - GSYNC SDR"
 
@@ -912,6 +917,11 @@ class Overwatch2GSyncCaptureProfile(_Overwatch2BaseProfile):
     @property
     def profile_id(self) -> str:
         return "overwatch2-gsync-capture"
+
+    @property
+    def is_sdr_only(self) -> bool:
+        # Explicit SDR variant, labelled like every other SDR lane.
+        return True
 
     @property
     def display_name(self) -> str:

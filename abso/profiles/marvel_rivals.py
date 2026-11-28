@@ -99,7 +99,7 @@ class _MarvelRivalsBaseProfile(ReflexShooterBaseProfile):
                 "category": "Display",
                 "setting": "VSync",
                 "value": "Off (in-game)",
-                "reason": "Leave VSync to NVIDIA Control Panel as the VRR safety net; keep the in-game toggle off.",
+                "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
             },
             {
                 "category": "Display",
@@ -111,7 +111,7 @@ class _MarvelRivalsBaseProfile(ReflexShooterBaseProfile):
                 "category": "Display",
                 "setting": "Frame Rate Limit",
                 "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)",
-                "reason": "Set by ABSO to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps G-SYNC active and prevents NVCP V-SYNC from engaging while preserving tear-free latency.",
+                "reason": "ABSO writes this in-game limit and also sets the NVIDIA driver cap to the same refresh - 3 value (Blur Busters G-SYNC 101 convention). The in-game limit is the one in charge; the driver cap is a backstop in case the game rewrites its settings file. Both keep driver V-SYNC from engaging.",
             },
             {
                 "category": "Display",
@@ -165,7 +165,11 @@ class MarvelRivalsSDRProfile(_MarvelRivalsBaseProfile):
 
     @property
     def description(self) -> str:
-        return "Best-performance SDR profile for 1440p high-refresh competitive play"
+        return (
+            "Fullscreen G-SYNC SDR Marvel Rivals profile: driver V-SYNC, a refresh - 3 cap "
+            "in the game and in the driver, frame generation off, and Reflex written to "
+            "the game's settings file (confirm it in-game)."
+        )
 
     @property
     def is_sdr_only(self) -> bool:
@@ -228,7 +232,11 @@ class MarvelRivalsHDRProfile(_MarvelRivalsBaseProfile):
 
     @property
     def description(self) -> str:
-        return "Best-performance HDR profile for OLED / high-refresh competitive play"
+        return (
+            "Fullscreen G-SYNC Marvel Rivals profile with native HDR output: driver V-SYNC, "
+            "a refresh - 3 cap in the game and in the driver, frame generation off, and "
+            "Reflex written to the game's settings file (confirm it in-game)."
+        )
 
     @property
     def is_sdr_only(self) -> bool:
@@ -252,7 +260,7 @@ class MarvelRivalsHDRProfile(_MarvelRivalsBaseProfile):
             },
             "ColorProfileSettingsHandler": {
                 # HDR path: native ICC (no clamp) and neutral vibrance (50).
-                # Windows HDR composition owns gamut mapping; an extra NVCP
+                # Windows HDR composition owns gamut mapping; an extra driver
                 # vibrance pull-down would fight it. The SDR sibling uses 45
                 # because the wide-gamut OLED needs a -5 compensation for sRGB
                 # content; HDR doesn't.

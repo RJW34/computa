@@ -8,6 +8,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-11-28 - profile accuracy audit)
+- Slippi profiles wrote four `Dolphin.ini` keys that no Dolphin build reads.
+  `ReduceTimingDispersion` does not exist; `ImmediateXFBEnable` is a `GFX.ini`
+  setting on mainline and absent on Ishiiruka; `RushPresentation` and
+  `SmoothPresentation` are really `RushFramePresentation` and
+  `SmoothEarlyPresentation`. The first two were described as latency settings
+  and reported by `audit`. They are no longer written or claimed. The
+  smooth-presentation key now uses its real name (mainline only), and Rush
+  Frame Presentation is left to the user instead of being forced off. Names
+  were checked against Dolphin's source and an installed Ishiiruka binary.
+  Keys already written to an existing `Dolphin.ini` are left in place; they
+  are inert.
+- The "online game" label is now set for Slippi, Overwatch 2, Counter-Strike 2,
+  Fortnite, Deadlock, Marvel Rivals and Diablo 4 (37 profiles), which only
+  Rivals 2 and Rocket League carried. For these profiles the online-play guard
+  now refuses driver LLM Ultra and Fast Sync, including as `abso.yaml`
+  overrides, and watchdog rules are limited to "demote". No shipped profile
+  uses either setting.
+- Deadlock no longer states Reflex On + Boost as the setting (Boost is
+  optional, as in the other shooters). Marvel Rivals descriptions say what the
+  profile sets instead of "Best-performance", and its guidance now says that
+  both the in-game and the driver frame-rate cap are set.
+- Guidance in 24 profiles no longer points at the NVIDIA Control Panel, which
+  current drivers do not have; it says "NVIDIA driver settings".
+- The two Overwatch 2 SDR G-SYNC profiles carry the same "SDR" label as every
+  other SDR profile.
+
 ### Added (2026-11-28 - Game Mode stays on)
 - The tray now notices when Windows Game Mode has been switched off under an
   active profile and puts it back. Recording software (Medal is the observed

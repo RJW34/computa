@@ -1,24 +1,37 @@
 """Dolphin emulator configuration handler for Slippi.
 
-Manages latency-critical Dolphin settings including:
-- Immediately Present XFB (ImmediateXFBEnable) - skips frame buffer queue
-- Rush Frame Presentation (RushPresentation) - mainline-only, see BUILD LINEAGE
-- Smooth Frame Presentation (SmoothPresentation) - VRR pacing aid, costs latency
+Manages latency-relevant Dolphin settings including:
+- Smooth Early Presentation (SmoothEarlyPresentation) - mainline-only pacing
+  aid that costs latency, see BUILD LINEAGE
 - Backend Multithreading (BackendMultithreading) - driver threading overhead
 - GPU Sync (SyncGPU) - adds latency when enabled
 
 BUILD LINEAGE
 -------------
 Slippi Launcher's ``netplay`` Dolphin is historically **Ishiiruka**-based, while
-Rush Frame Presentation shipped in **mainline** Dolphin 2512 (December 2025).
-An Ishiiruka build silently ignores ``RushPresentation``; ``_upsert_value`` will
-still write the key, so its presence in Dolphin.ini proves nothing about whether
-the running build honours it. ``detect()`` reports a best-effort lineage guess
-from Ishiiruka-exclusive GFX.ini keys so callers can gate guidance instead of
+Rush Frame Presentation and Smooth Early Presentation shipped in **mainline**
+Dolphin 2512 (December 2025). An Ishiiruka build has neither setting and
+silently ignores unknown keys; ``_upsert_value`` still writes whatever it is
+given, so a key's presence in Dolphin.ini proves nothing about whether the
+running build reads it. ``detect()`` reports a best-effort lineage guess from
+Ishiiruka-exclusive GFX.ini keys so callers can gate guidance instead of
 assuming the mainline feature set.
 
+Key names are taken from Dolphin's own ``Core/Config/MainSettings.cpp``, not
+from the option labels. Four keys this handler used to write were removed or
+renamed in November 2026 after being checked against that source and against
+an installed Ishiiruka binary:
+- ``ReduceTimingDispersion``: exists in neither lineage.
+- ``ImmediateXFBEnable`` in Dolphin.ini [Core]: mainline keeps it in GFX.ini
+  [Hacks] and enables it for Melee through the bundled game INI; Ishiiruka has
+  ``UseXFB`` / ``UseRealXFB`` instead.
+- ``RushPresentation``: the real key is ``RushFramePresentation``. It is no
+  longer managed at all, so a user's own choice of that latency option stands.
+- ``SmoothPresentation``: the real key is ``SmoothEarlyPresentation``.
+
 Sources:
-- Dolphin Progress Report December 2025 (Rush/Smooth Frame Presentation)
+- Dolphin source, Core/Config/MainSettings.cpp and GraphicsSettings.cpp
+- Dolphin Progress Report December 2025
 - Dolphin Performance Guide
 - melee.tv competitive optimization
 """
@@ -91,10 +104,7 @@ class DolphinConfigHandler(SettingsHandler):
 
     DOLPHIN_KEY_MAP: dict[str, tuple[str, str]] = {
         "cpu_thread": ("CPUThread", "Core"),
-        "reduce_timing_dispersion": ("ReduceTimingDispersion", "Core"),
-        "immediate_xfb_enable": ("ImmediateXFBEnable", "Core"),
-        "rush_presentation": ("RushPresentation", "Core"),
-        "smooth_presentation": ("SmoothPresentation", "Core"),
+        "smooth_early_presentation": ("SmoothEarlyPresentation", "Core"),
         "sync_gpu": ("SyncGPU", "Core"),
         "timing_variance": ("TimingVariance", "Core"),
         "time_stretching": ("TimeStretching", "Core"),
@@ -144,26 +154,18 @@ class DolphinConfigHandler(SettingsHandler):
             "Borderless routes Dolphin through the desktop compositor; "
             "exclusive fullscreen is the lower-latency scanout path",
         ),
-        "reduce_timing_dispersion": AuditRule(
-            "True", "medium", "Ishiiruka-specific setting for tighter frame timing"
-        ),
-        "immediate_xfb_enable": AuditRule(
-            "True",
-            "medium",
-            "Immediately Present XFB skips the frame buffer queue for lower latency",
-        ),
-        "smooth_presentation": AuditRule(
+        "smooth_early_presentation": AuditRule(
             "False",
             "medium",
-            "Smooth Frame Presentation deliberately delays presentation ~1-2ms to "
-            "regularise pacing. It is a VRR range-holding aid, not a latency feature, "
-            "and every Slippi profile targets it off",
+            "Smooth Early Presentation (mainline Dolphin only) delays presentation "
+            "slightly to regularise pacing. It is a pacing aid, not a latency "
+            "feature, and every Slippi profile targets it off",
         ),
         "sync_gpu": AuditRule(
             "False", "medium", "GPU sync adds latency - disable for competitive play"
         ),
         "timing_variance": AuditRule(
-            "8", "low", "Ishiiruka-specific frame timing variance target"
+            "8", "low", "Tighter timing-drift allowance than Dolphin's default of 40 ms"
         ),
         "time_stretching": AuditRule(
             "False", "low", "Audio time stretching adds processing overhead"
@@ -178,10 +180,6 @@ class DolphinConfigHandler(SettingsHandler):
         "vsync": (
             "Profile-dependent: the competitive no-sync lane targets False while "
             "slippi-melee-console-parity targets True."
-        ),
-        "rush_presentation": (
-            "Mainline-only (Dolphin 2512) and an explicit A/B setting. Ishiiruka "
-            "netplay builds ignore the key, so a mismatch is not actionable."
         ),
     }
 
@@ -388,8 +386,8 @@ class DolphinConfigHandler(SettingsHandler):
 
         Driven off ``AUDIT_RULES`` so every managed key is either checked or
         explicitly waived in ``UNAUDITED_KEYS``. The previous hand-written form
-        silently skipped SmoothPresentation, letting a Slippi Launcher rewrite
-        re-enable a ~1-2ms presentation delay without the audit noticing.
+        silently skipped the smooth-presentation key, so a changed value went
+        unnoticed by the audit.
         """
         issues: list[dict[str, Any]] = []
         detection = self.detect()

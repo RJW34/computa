@@ -99,10 +99,13 @@ class BaseProfile(ABC):
 
     @property
     def is_online_profile(self) -> bool:
-        """Whether this profile is for online/rollback gameplay.
+        """Whether the game is played online against other people.
 
-        When True, RollbackGuard will enforce stricter settings.
-        Default: Inferred from optimization_target.
+        Two things read it. RollbackGuard refuses driver LLM Ultra and Fast
+        Sync on these profiles, and the session governor is started with
+        ``--online``, which limits watchdog rules to the reversible "demote"
+        action. Declare it explicitly per game family; the default below only
+        infers it from optimization_target and misses most online games.
         """
         return self.optimization_target in {
             "stable_online",
@@ -115,8 +118,9 @@ class BaseProfile(ABC):
     def is_emulator_profile(self) -> bool:
         """Whether this is an emulator profile (fixed framerate).
 
-        Emulator profiles running at fixed framerates (e.g., 60fps)
-        don't benefit from VRR and should disable G-Sync.
+        At a fixed 60 fps on a high-refresh panel VRR is latency-neutral: it
+        trades a slow-moving tear line for nothing measurable, so emulator
+        families ship both no-sync and G-SYNC variants.
         Default: Inferred from executable hints.
         """
         emulator_exes = {

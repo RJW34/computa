@@ -97,7 +97,7 @@ class _FortniteBaseProfile(ReflexShooterBaseProfile):
                 # Honor the "No Sync" label at the driver level. The inherited
                 # ReflexShooter base preset is reflex_game, which sets no
                 # vrr_app_override and therefore leaves G-SYNC/VRR to the user's
-                # global NVCP toggle. reflex_no_sync explicitly forces VRR off
+                # global driver toggle. reflex_no_sync explicitly forces VRR off
                 # (vrr_app_override=force_off + vsync_tear_control=disable) like
                 # the OW2/Deadlock no-sync siblings, while still keeping driver
                 # LLM off so in-game Reflex owns the render queue.
@@ -337,7 +337,7 @@ class FortniteGSyncHDRProfile(_FortniteBaseProfile):
     def _shared_overrides(self) -> dict[str, dict[str, Any]]:
         # Replace the no-sync base contract (reflex_no_sync / uncapped) with the
         # G-SYNC one. Reflex still owns the render queue (driver LLM off), but
-        # VRR is enabled with NVCP VSync as the safety net and a refresh - 3 cap.
+        # VRR is enabled with driver VSync as the safety net and a refresh - 3 cap.
         return {
             "NvidiaSettingsHandler": {
                 "preset": "reflex_gsync",

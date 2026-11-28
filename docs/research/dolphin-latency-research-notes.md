@@ -14,10 +14,11 @@ A major latency feature added to **mainline** Dolphin in late 2025, developed in
 > Presentation shipped in *mainline* Dolphin 2512. Slippi Launcher's `netplay`
 > Dolphin is historically **Ishiiruka**-based and does not have this option.
 > Fizzi collaborating on the mainline feature does not mean the Slippi netplay
-> build carries it. ABSO's `DolphinConfigHandler` upserts the `RushPresentation`
-> key whether or not the build understands it, so **the key's presence in
-> `Dolphin.ini` is not evidence the feature exists**. Confirm it appears in
-> Graphics > Advanced before expecting any of the gains below.
+> build carries it. A key's presence in `Dolphin.ini` is not evidence the
+> feature exists: until November 2026 ABSO wrote a `RushPresentation` key that
+> no Dolphin build reads (the real key is `RushFramePresentation`). ABSO no
+> longer manages this option at all. Confirm it appears in Graphics > Advanced
+> before expecting any of the gains below.
 >
 > Quick lineage check: if `GFX.ini` contains `SimBumpEnabled`,
 > `ForcePhongShading`, `PredictiveFifo`, `TextureScalingType`, `EnableOpenCL`,
@@ -55,8 +56,9 @@ Skips the frame buffer queue and presents frames as soon as they're ready.
 - Already active for most Slippi users
 - No configuration needed
 
-### Smooth Frame Presentation
-Frame pacing optimization designed for VRR displays.
+### Smooth Early Presentation
+Frame pacing optimization designed for VRR displays (mainline Dolphin only;
+saved as `SmoothEarlyPresentation` in `Dolphin.ini [Core]`).
 
 **Mechanism:** Dolphin deliberately **delays presentation by ~1-2ms**, using
 previous frame times as a heuristic, so frames come out more evenly. It exists
@@ -68,9 +70,11 @@ to stop badly paced games from falling out of a VRR monitor's operating range.
 - Only when paired with G-SYNC/VRR *and* you are seeing range dropouts or flicker
 - Never for no-sync competitive setups — you are paying 1-2ms for nothing
 
-**Known drift:** Slippi Launcher has been observed with `SmoothPresentation =
-True` against an ABSO target of `False`. Every Slippi profile targets it off and
-`DolphinConfigHandler.audit()` now checks it.
+**Correction (2026-11-28):** earlier versions of this note and of ABSO used the
+key name `SmoothPresentation`, which no Dolphin build reads, so the "observed
+drift" recorded here was only ABSO's own inert key changing. Every Slippi
+profile now targets the real key, `SmoothEarlyPresentation`, off, and
+`DolphinConfigHandler.audit()` checks it. Ishiiruka netplay builds ignore it.
 
 ---
 
@@ -145,26 +149,32 @@ HAGS results are highly system-dependent:
 ## Dolphin.ini Settings
 
 ### Core Section
+Key names below were checked on 2026-11-28 against Dolphin's
+`Source/Core/Core/Config/MainSettings.cpp` and `GraphicsSettings.cpp`, and
+against the strings in an installed Ishiiruka-based `Slippi Dolphin.exe`.
+
 ```ini
 [Core]
-; Immediately Present XFB - skip frame buffer queue
-ImmediateXFBEnable = True
+; Mainline Dolphin only. Ishiiruka netplay builds have neither key.
+; Rush Frame Presentation - test both True and False for your system
+RushFramePresentation = False
 
-; Rush Frame Presentation - experimental latency reduction
-; Test both True and False for your system
-RushPresentation = False
-
-; Smooth Frame Presentation - for VRR displays
+; Smooth Early Presentation - for VRR displays
 ; OFF for no-sync competitive setups
-SmoothPresentation = False
+SmoothEarlyPresentation = False
 
-; GPU Sync - adds latency, disable
+; GPU Sync - adds latency, disable (both lineages)
 SyncGPU = False
 
-; Timing variance reduction (Ishiiruka-specific)
-ReduceTimingDispersion = True
+; Allowed timing drift before a resync, in ms (both lineages; default 40)
 TimingVariance = 8
 ```
+
+Not Dolphin.ini settings, despite earlier versions of this note:
+- `ImmediateXFBEnable` lives in `GFX.ini [Hacks]` on mainline, where Melee's
+  bundled game INI already turns it on. Ishiiruka builds have `UseXFB` /
+  `UseRealXFB` instead.
+- `ReduceTimingDispersion` exists in neither lineage.
 
 ### GFX.ini Settings
 ```ini

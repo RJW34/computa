@@ -86,7 +86,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -262,7 +262,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -439,7 +439,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -616,7 +616,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -796,7 +796,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -970,7 +970,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -1106,9 +1106,9 @@
       },
       {
         "category": "Display",
-        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
         "setting": "NVIDIA Reflex Low Latency",
-        "value": "On + Boost \u2014 set the in-game toggle manually; profile requests driver LLM Off"
+        "value": "On; On + Boost is optional \u2014 set the in-game toggle manually; profile requests driver LLM Off"
       },
       {
         "category": "Display",
@@ -1137,7 +1137,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -1277,19 +1277,19 @@
       },
       {
         "category": "Display",
-        "reason": "Use NVCP VSync as the VRR safety net; keep the in-game toggle off.",
+        "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
         "setting": "VSync",
         "value": "Off (in-game)"
       },
       {
         "category": "Display",
-        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
         "setting": "NVIDIA Reflex Low Latency",
-        "value": "On + Boost \u2014 set the in-game toggle manually; profile requests driver LLM Off"
+        "value": "On; On + Boost is optional \u2014 set the in-game toggle manually; profile requests driver LLM Off"
       },
       {
         "category": "Display",
-        "reason": "Set by ABSO via NVCP to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps NVCP V-SYNC from engaging while preserving VRR.",
+        "reason": "ABSO sets the NVIDIA driver frame-rate cap to refresh - 3 (Blur Busters G-SYNC 101 convention), which keeps driver V-SYNC from engaging while preserving VRR.",
         "setting": "Frame Rate Cap",
         "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)"
       },
@@ -1314,7 +1314,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -1455,19 +1455,19 @@
       },
       {
         "category": "Display",
-        "reason": "Use NVCP VSync as the VRR safety net; keep the in-game toggle off.",
+        "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
         "setting": "VSync",
         "value": "Off (in-game)"
       },
       {
         "category": "Display",
-        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
         "setting": "NVIDIA Reflex Low Latency",
-        "value": "On + Boost \u2014 set the in-game toggle manually; profile requests driver LLM Off"
+        "value": "On; On + Boost is optional \u2014 set the in-game toggle manually; profile requests driver LLM Off"
       },
       {
         "category": "Display",
-        "reason": "Set by ABSO via NVCP to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps NVCP V-SYNC from engaging while preserving VRR.",
+        "reason": "ABSO sets the NVIDIA driver frame-rate cap to refresh - 3 (Blur Busters G-SYNC 101 convention), which keeps driver V-SYNC from engaging while preserving VRR.",
         "setting": "Frame Rate Cap",
         "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)"
       },
@@ -1492,7 +1492,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -1642,9 +1642,9 @@
       },
       {
         "category": "Display",
-        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+        "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
         "setting": "NVIDIA Reflex Low Latency",
-        "value": "On + Boost \u2014 set the in-game toggle manually; profile requests driver LLM Off"
+        "value": "On; On + Boost is optional \u2014 set the in-game toggle manually; profile requests driver LLM Off"
       },
       {
         "category": "Display",
@@ -1673,7 +1673,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -1849,7 +1849,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "balanced",
@@ -2013,7 +2013,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "balanced",
@@ -2194,7 +2194,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -2420,7 +2420,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -2608,7 +2608,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -2841,7 +2841,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -3032,7 +3032,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -3170,7 +3170,7 @@
       },
       {
         "category": "Display",
-        "reason": "Leave VSync to NVIDIA Control Panel as the VRR safety net; keep the in-game toggle off.",
+        "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
         "setting": "VSync",
         "value": "Off (in-game)"
       },
@@ -3182,7 +3182,7 @@
       },
       {
         "category": "Display",
-        "reason": "Set by ABSO to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps G-SYNC active and prevents NVCP V-SYNC from engaging while preserving tear-free latency.",
+        "reason": "ABSO writes this in-game limit and also sets the NVIDIA driver cap to the same refresh - 3 value (Blur Busters G-SYNC 101 convention). The in-game limit is the one in charge; the driver cap is a backstop in case the game rewrites its settings file. Both keep driver V-SYNC from engaging.",
         "setting": "Frame Rate Limit",
         "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)"
       },
@@ -3225,7 +3225,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -3377,7 +3377,7 @@
       },
       {
         "category": "Display",
-        "reason": "Leave VSync to NVIDIA Control Panel as the VRR safety net; keep the in-game toggle off.",
+        "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
         "setting": "VSync",
         "value": "Off (in-game)"
       },
@@ -3389,7 +3389,7 @@
       },
       {
         "category": "Display",
-        "reason": "Set by ABSO to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps G-SYNC active and prevents NVCP V-SYNC from engaging while preserving tear-free latency.",
+        "reason": "ABSO writes this in-game limit and also sets the NVIDIA driver cap to the same refresh - 3 value (Blur Busters G-SYNC 101 convention). The in-game limit is the one in charge; the driver cap is a backstop in case the game rewrites its settings file. Both keep driver V-SYNC from engaging.",
         "setting": "Frame Rate Limit",
         "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)"
       },
@@ -3432,7 +3432,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -3629,7 +3629,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -3829,8 +3829,8 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
-    "is_sdr_only": false,
+    "is_online_profile": true,
+    "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
     "requires_reflex": true,
@@ -4032,8 +4032,8 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
-    "is_sdr_only": false,
+    "is_online_profile": true,
+    "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
     "requires_reflex": true,
@@ -4247,7 +4247,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -4464,7 +4464,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -4681,7 +4681,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": false,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "low_latency_high_fps",
@@ -4833,31 +4833,31 @@
         "value": "PACDeluxe handles this internally"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Ensure WebView2 uses discrete GPU, not integrated graphics.",
         "setting": "Preferred GPU",
         "value": "High-performance NVIDIA processor"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Prevents GPU clock throttling during gameplay.",
         "setting": "Power Management Mode",
         "value": "Prefer Maximum Performance"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Allows compiled shaders to be reused; preserves the global cache-size limit.",
         "setting": "Shader Cache",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "G-SYNC + VSync On is the canonical tear-free pairing. Latency is irrelevant for an auto-battler, so prefer guaranteed smoothness. Do not use Adaptive here - it is the alternative to G-SYNC, not a companion.",
         "setting": "Vertical Sync",
         "value": "On (paired with windowed G-SYNC)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Pre-render limit of 1. 'Ultra' is overkill for auto-battlers and may cause inconsistent frame pacing.",
         "setting": "Low Latency Mode",
         "value": "On"
@@ -5371,31 +5371,31 @@
         "value": "G-SYNC On, VSync On, native FPS cap below refresh"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable fullscreen G-SYNC for this lane; verify engagement during gameplay.",
         "setting": "Set up G-SYNC",
         "value": "Enable G-SYNC / G-SYNC Compatible"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Provides tear prevention with G-SYNC; the cap reduces refresh-ceiling backpressure.",
         "setting": "Vertical sync",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Restores automatic policy for this OpenGL control; no DX11 performance gain is claimed.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for the published DX11 path. Compare frame times and latency before choosing another mode; neither On nor Ultra is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "The native limiter owns the cap; adding another limiter has no measured benefit here.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -5577,31 +5577,31 @@
         "value": "G-SYNC On, VSync On, native FPS cap below refresh"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC for windowed and fullscreen mode for this borderless lane.",
         "setting": "Set up G-SYNC",
         "value": "Enable G-SYNC / G-SYNC Compatible"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Provides tear prevention with G-SYNC; the cap reduces refresh-ceiling backpressure.",
         "setting": "Vertical sync",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Restores automatic policy for this OpenGL control; no DX11 performance gain is claimed.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for the published DX11 path. Compare frame times and latency before choosing another mode; neither On nor Ultra is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "The native limiter owns the cap; adding another limiter has no measured benefit here.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -5813,31 +5813,31 @@
         "value": "G-SYNC On, VSync On, native FPS cap below refresh"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable fullscreen G-SYNC for this lane; verify engagement during gameplay.",
         "setting": "Set up G-SYNC",
         "value": "Enable G-SYNC / G-SYNC Compatible"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Provides tear prevention with G-SYNC; the cap reduces refresh-ceiling backpressure.",
         "setting": "Vertical sync",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Restores automatic policy for this OpenGL control; no DX11 performance gain is claimed.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for the published DX11 path. Compare frame times and latency before choosing another mode; neither On nor Ultra is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "The native limiter owns the cap; adding another limiter has no measured benefit here.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -6052,31 +6052,31 @@
         "value": "G-SYNC On, VSync On, native FPS cap below refresh"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC for windowed and fullscreen mode for this borderless lane.",
         "setting": "Set up G-SYNC",
         "value": "Enable G-SYNC / G-SYNC Compatible"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Provides tear prevention with G-SYNC; the cap reduces refresh-ceiling backpressure.",
         "setting": "Vertical sync",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Restores automatic policy for this OpenGL control; no DX11 performance gain is claimed.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for the published DX11 path. Compare frame times and latency before choosing another mode; neither On nor Ultra is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "The native limiter owns the cap; adding another limiter has no measured benefit here.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -6267,31 +6267,31 @@
         "value": "One native cap; no VRR or VSync"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This lane disables VRR and accepts tearing. Use a G-SYNC lane if you prefer synchronized variable-refresh presentation.",
         "setting": "G-SYNC / VRR",
         "value": "OFF"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This lane accepts tearing. Visibility of tearing depends on the display, frame rate, and scene.",
         "setting": "Vertical Sync",
         "value": "OFF"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This NVIDIA setting is exposed as OGL_THREAD_CONTROL. A frame-time benefit on Rivals 2's DX11 path has not been established.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for DX11. Compare frame times and latency; no mode is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No driver-level cap \u2014 the in-game limiter owns pacing.",
         "setting": "Max Frame Rate",
         "value": "DISABLED"
@@ -6509,31 +6509,31 @@
         "value": "One native cap; no VRR or VSync"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This lane disables VRR and accepts tearing. Use a G-SYNC lane if you prefer synchronized variable-refresh presentation.",
         "setting": "G-SYNC / VRR",
         "value": "OFF"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This lane accepts tearing. Visibility of tearing depends on the display, frame rate, and scene.",
         "setting": "Vertical Sync",
         "value": "OFF"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This NVIDIA setting is exposed as OGL_THREAD_CONTROL. A frame-time benefit on Rivals 2's DX11 path has not been established.",
         "setting": "Threaded Optimization",
         "value": "Auto"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver queue-control starting point for DX11. Compare frame times and latency; no mode is proven best on this PC.",
         "setting": "Low Latency Mode",
         "value": "On"
       },
       {
-        "category": "NVIDIA Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No driver-level cap \u2014 the in-game limiter owns pacing.",
         "setting": "Max Frame Rate",
         "value": "DISABLED"
@@ -7362,31 +7362,31 @@
         "value": "Off"
       },
       {
-        "category": "NVCP",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC",
         "value": "Off"
       },
       {
-        "category": "NVCP",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is not the controlling queue path for Vulkan. Ryujinx manages its own frame pacing.",
         "setting": "Low Latency Mode",
         "value": "Off"
       },
       {
-        "category": "NVCP",
+        "category": "NVIDIA driver settings",
         "reason": "Keeps driver shader caching enabled; preserves the global cache-size limit. It does not prevent first-use compilation or replace the emulator's own shader cache.",
         "setting": "Shader Cache",
         "value": "On"
       },
       {
-        "category": "NVCP",
+        "category": "NVIDIA driver settings",
         "reason": "Prevents GPU downclocking during gameplay.",
         "setting": "Power Management Mode",
         "value": "Prefer Maximum Performance"
       },
       {
-        "category": "NVCP",
+        "category": "NVIDIA driver settings",
         "reason": "Ryujinx benefits from driver threading for shader compilation.",
         "setting": "Threaded Optimization",
         "value": "On"
@@ -7399,7 +7399,7 @@
       },
       {
         "category": "Ryujinx Graphics",
-        "reason": "Disable VSync in Ryujinx for the no-sync path; NVCP sync is disabled too.",
+        "reason": "Disable VSync in Ryujinx for the no-sync path; driver V-SYNC is off too.",
         "setting": "Enable VSync",
         "value": "Off"
       },
@@ -7644,37 +7644,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -7753,15 +7753,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -7770,22 +7764,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -7862,7 +7850,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -7893,10 +7881,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -8006,37 +7991,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -8115,15 +8100,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -8132,22 +8111,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -8224,7 +8197,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -8255,10 +8228,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -8362,13 +8332,13 @@
         "value": "Console-like pacing and feel (offline)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Keeps presentation cadence stable and tear-free for practice sessions where feel consistency is preferred over the no-sync latency-focused path.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Caps the driver render queue if VSync back-pressure ever builds. It does not change the 60 Hz cadence this profile targets, so it costs nothing.",
         "setting": "Low Latency Mode",
         "value": "On"
@@ -8386,16 +8356,10 @@
         "value": "On"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Disables aggressive latency-cutting presentation path to preserve a more console-like feel.",
-        "setting": "RushPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Keep Slippi defaults unless you are running controlled local tests and explicitly understand the compatibility/latency tradeoff.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (Slippi default)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "For a console-like feel, leave the latency-cutting presentation path off. Only mainline Dolphin has the option; computa does not set it.",
+        "setting": "Rush Frame Presentation",
+        "value": "Off - set manually if your build has it"
       },
       {
         "category": "Display",
@@ -8424,7 +8388,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "balanced",
@@ -8455,10 +8419,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -8586,13 +8547,13 @@
         "value": "Console-like pacing and feel (offline)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Keeps presentation cadence stable and tear-free for practice sessions where feel consistency is preferred over the no-sync latency-focused path.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Caps the driver render queue if VSync back-pressure ever builds. It does not change the 60 Hz cadence this profile targets, so it costs nothing.",
         "setting": "Low Latency Mode",
         "value": "On"
@@ -8610,16 +8571,10 @@
         "value": "On"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Disables aggressive latency-cutting presentation path to preserve a more console-like feel.",
-        "setting": "RushPresentation",
-        "value": "False"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Keep Slippi defaults unless you are running controlled local tests and explicitly understand the compatibility/latency tradeoff.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (Slippi default)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "For a console-like feel, leave the latency-cutting presentation path off. Only mainline Dolphin has the option; computa does not set it.",
+        "setting": "Rush Frame Presentation",
+        "value": "Off - set manually if your build has it"
       },
       {
         "category": "Display",
@@ -8648,7 +8603,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "balanced",
@@ -8679,10 +8634,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -8801,37 +8753,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
         "setting": "G-SYNC",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -8910,15 +8862,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -8927,22 +8873,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -9025,7 +8965,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -9059,10 +8999,7 @@
         "enable_gpu_texture_decoding": "True",
         "game_cpu_thread": "True",
         "game_sync_gpu": "False",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -9178,37 +9115,37 @@
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
         "setting": "G-SYNC",
         "value": "On (fullscreen and windowed)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -9287,15 +9224,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -9304,22 +9235,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -9402,7 +9327,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -9436,10 +9361,7 @@
         "enable_gpu_texture_decoding": "True",
         "game_cpu_thread": "True",
         "game_sync_gpu": "False",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -9579,37 +9501,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
         "setting": "G-SYNC",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -9688,15 +9610,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -9705,22 +9621,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -9803,7 +9713,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -9837,10 +9747,7 @@
         "enable_gpu_texture_decoding": "True",
         "game_cpu_thread": "True",
         "game_sync_gpu": "False",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -9983,37 +9890,37 @@
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Enable G-SYNC / G-SYNC Compatible. computa sets the global VRR mode and an explicit per-app allow for Slippi Dolphin.",
         "setting": "G-SYNC",
         "value": "On (fullscreen and windowed)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Ceiling safety net only. Dolphin presents at 59.94 fps, far below the refresh ceiling, so driver VSync never adds a wait here.",
         "setting": "V-SYNC (global/per-game)",
         "value": "On"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Dolphin's emulation clock already paces frames at 59.94 fps; a second limiter adds nothing.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -10092,15 +9999,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10109,22 +10010,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10207,7 +10102,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -10241,10 +10136,7 @@
         "enable_gpu_texture_decoding": "True",
         "game_cpu_thread": "True",
         "game_sync_gpu": "False",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -10381,37 +10273,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -10490,15 +10382,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10507,22 +10393,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10599,7 +10479,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -10630,10 +10510,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -10770,37 +10647,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -10879,15 +10756,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10896,22 +10767,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -10988,7 +10853,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -11019,10 +10884,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -11135,37 +10997,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -11244,15 +11106,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -11261,22 +11117,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -11353,7 +11203,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": true,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -11384,10 +11234,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",
@@ -11521,37 +11368,37 @@
         "value": "Off (critical!)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "This profile disables VRR so the no-sync presentation path stays a single untouched pipeline. Be clear on why: at ~59.94fps on a high-refresh panel, G-SYNC is latency-NEUTRAL versus VSync-off, not worse. The 'VRR adds lag' result comes from running at or near the refresh ceiling where the driver's VSync-on fallback engages, which fixed-60 content never reaches. What you trade by leaving it off is tearing: 59.94fps against a non-integer-multiple refresh makes the tear line crawl the panel on a slow cycle. If tearing bothers you more than a ~1ms timing difference, enabling G-SYNC costs you essentially nothing here.",
         "setting": "G-SYNC",
         "value": "Off (a tearing tradeoff, not a latency one)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
         "setting": "V-SYNC (global/per-game)",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Driver LLM is most predictable on DX11. DX12 behavior is more driver/game dependent; Vulkan/OpenGL paths do not expose the same queue-control benefit.",
         "setting": "Low Latency Mode",
         "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Reduces driver threading overhead for emulation workloads.",
         "setting": "Threaded Optimization",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "Only works with VSync and adds latency.",
         "setting": "Triple Buffering",
         "value": "Off"
       },
       {
-        "category": "Nvidia Control Panel",
+        "category": "NVIDIA driver settings",
         "reason": "No artificial frame limiting.",
         "setting": "Max Frame Rate",
         "value": "Off"
@@ -11630,15 +11477,9 @@
       },
       {
         "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: reduces frame timing variance.",
+        "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
         "setting": "TimingVariance",
         "value": "8"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Ishiiruka-specific: tighter frame timing.",
-        "setting": "ReduceTimingDispersion",
-        "value": "True"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -11647,22 +11488,16 @@
         "value": "False"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-        "setting": "ImmediateXFBEnable",
-        "value": "True (default for Melee)"
+        "category": "Graphics > Advanced (mainline Dolphin only)",
+        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it; check for the option under Graphics > Advanced. Where it exists it is worth an A/B test, and computa leaves your setting alone.",
+        "setting": "Rush Frame Presentation",
+        "value": "Your choice - computa does not set it"
       },
       {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and does NOT have it. ABSO writes the RushPresentation key regardless, so seeing it in Dolphin.ini proves nothing - confirm the option actually exists under Graphics > Advanced before expecting any effect. Where it IS available it is a real latency win worth A/B testing; this profile keeps it off by default so the no-sync path stays deterministic.",
-        "setting": "RushPresentation",
-        "value": "Mainline Dolphin only - check your build first"
-      },
-      {
-        "category": "Dolphin.ini [Core]",
-        "reason": "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, using previous frame times to even out pacing. It exists to stop poorly paced games falling out of a VRR window - it is a pacing aid that COSTS latency, not a latency feature. Wrong choice for a no-sync profile. Slippi Launcher has been observed re-enabling this, so ABSO now audits it.",
-        "setting": "SmoothPresentation",
-        "value": "False (enforced)"
+        "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+        "reason": "Smooth Early Presentation delays presentation slightly, using previous frame times to even out pacing. It is a pacing aid that costs latency, not a latency feature, so this profile keeps it off. Ishiiruka netplay builds have no such setting and ignore the key.",
+        "setting": "SmoothEarlyPresentation",
+        "value": "False (written by computa; ignored by Ishiiruka builds)"
       },
       {
         "category": "Dolphin.ini [Core]",
@@ -11739,7 +11574,7 @@
     ],
     "include_legacy_tweaks": false,
     "is_emulator_profile": true,
-    "is_online_profile": false,
+    "is_online_profile": true,
     "is_sdr_only": false,
     "network_scope": "none",
     "optimization_target": "minimum_latency",
@@ -11770,10 +11605,7 @@
         "efb_access_enable": "False",
         "efb_scale": "1",
         "enable_gpu_texture_decoding": "True",
-        "immediate_xfb_enable": "True",
-        "reduce_timing_dispersion": "True",
-        "rush_presentation": "False",
-        "smooth_presentation": "False",
+        "smooth_early_presentation": "False",
         "sync_gpu": "False",
         "texture_scaling_factor": "2",
         "texture_scaling_type": "0",

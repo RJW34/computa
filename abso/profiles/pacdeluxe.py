@@ -124,25 +124,25 @@ class PACDeluxeProfile(WebGLBaseProfile):
 
             # === NVIDIA CONTROL PANEL (for WebView2) ===
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Preferred GPU",
                 "value": "High-performance NVIDIA processor",
                 "reason": "Ensure WebView2 uses discrete GPU, not integrated graphics.",
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Power Management Mode",
                 "value": "Prefer Maximum Performance",
                 "reason": "Prevents GPU clock throttling during gameplay.",
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Shader Cache",
                 "value": "On",
                 "reason": "Allows compiled shaders to be reused; preserves the global cache-size limit.",
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Vertical Sync",
                 "value": "On (paired with windowed G-SYNC)",
                 "reason": (
@@ -153,7 +153,7 @@ class PACDeluxeProfile(WebGLBaseProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "On",
                 "reason": (
