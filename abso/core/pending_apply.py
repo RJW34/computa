@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from abso.profiles.catalog import resolve_profile_id
+from abso.core.config import ConfigManager, merge_profile_override_settings
+from abso.profiles.catalog import get_profile_instances, resolve_profile_id
 from abso.utils.admin import is_admin
 
 SUPPORTED_PENDING_APPLY_SETTINGS = frozenset(
@@ -367,4 +368,61 @@ def apply_pending_profile_settings(
         return result
 
     result["success"] = True
+    return result
+
+
+def repair_game_mode(
+    profile_name: str,
+    *,
+    config_manager: Any | None = None,
+    windows_handler_factory: Callable[[], Any] | None = None,
+) -> dict[str, Any]:
+    """Set Windows Game Mode back to what the profile asks for, and nothing else.
+
+    Recording software switches Game Mode off when it starts, so the setting
+    drifts after every sign-in. Unlike ``apply_pending_profile_settings`` this
+    runs no profile verification: that read-back queries display and driver
+    state, which an unattended tray check must not do. The only system access
+    here is one registry read and, on a mismatch, one registry write.
+    """
+    canonical = resolve_profile_id(profile_name) or profile_name
+    result: dict[str, Any] = {
+        "success": False,
+        "profile": canonical,
+        "target": None,
+        "changed": False,
+        "detail": None,
+        "error": None,
+    }
+
+    profile = get_profile_instances().get(canonical)
+    if profile is None:
+        result["error"] = f"Unknown profile: {profile_name}"
+        return result
+
+    handler_name = "WindowsSettingsHandler"
+    if config_manager is None:
+        config_manager = ConfigManager()
+    settings = profile.get_settings(handler_name) or {}
+    overrides = config_manager.get_profile_overrides(canonical)
+    if overrides:
+        settings = merge_profile_override_settings(settings, handler_name, overrides)
+
+    target = settings.get("game_mode")
+    if not isinstance(target, bool) or config_manager.is_handler_disabled(handler_name):
+        result["success"] = True
+        result["detail"] = "This profile does not manage Game Mode."
+        return result
+    result["target"] = target
+
+    if windows_handler_factory is None:
+        from abso.settings.windows import WindowsSettingsHandler
+
+        windows_handler_factory = WindowsSettingsHandler
+    handler_result = windows_handler_factory().apply({"game_mode": target})
+
+    result["success"] = bool(handler_result.get("success"))
+    result["changed"] = "game_mode" in (handler_result.get("changed_keys") or [])
+    result["detail"] = "; ".join(handler_result.get("applied") or []) or None
+    result["error"] = handler_result.get("error")
     return result

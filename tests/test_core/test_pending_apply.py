@@ -6,9 +6,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from abso.core.config import ProfileOverrides
 from abso.core.pending_apply import (
     apply_pending_profile_settings,
     build_pending_apply_actions,
+    repair_game_mode,
 )
 from abso.settings.graphics import GraphicsSettingsHandler
 
@@ -656,3 +658,168 @@ def test_pending_msi_requires_a_verifier_target_of_one(target: object) -> None:
     assert result["success"] is False
     assert "MSI target of 1" in result["error"]
     interrupt_factory.assert_not_called()
+
+
+def _game_mode_config(*, overrides: object = None, disabled: bool = False) -> MagicMock:
+    config = MagicMock()
+    config.get_profile_overrides.return_value = overrides
+    config.is_handler_disabled.return_value = disabled
+    return config
+
+
+def _game_mode_handler(*, changed: bool) -> MagicMock:
+    handler = MagicMock()
+    handler.apply.return_value = {
+        "success": True,
+        "error": None,
+        "applied": ["Game Mode: enabled" if changed else "Game Mode: already enabled"],
+        "changed_keys": ["game_mode"] if changed else [],
+    }
+    return handler
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_repair_game_mode_writes_only_game_mode_and_never_verifies(changed: bool) -> None:
+    """The unattended repair asks the Windows handler for Game Mode alone.
+
+    It must not build a ProfileApplier: profile verification reads display and
+    driver state, which the tray is not allowed to trigger by itself.
+    """
+    handler = _game_mode_handler(changed=changed)
+
+    with patch("abso.core.applier.ProfileApplier") as applier_class:
+        result = repair_game_mode(
+            "overwatch2-gsync-hdr-capture",
+            config_manager=_game_mode_config(),
+            windows_handler_factory=lambda: handler,
+        )
+
+    applier_class.assert_not_called()
+    handler.apply.assert_called_once_with({"game_mode": True})
+    assert result["success"] is True
+    assert result["profile"] == "overwatch2-gsync-hdr-capture"
+    assert result["target"] is True
+    assert result["changed"] is changed
+    assert result["error"] is None
+
+
+def test_repair_game_mode_follows_a_profile_override() -> None:
+    """A Game Mode override in abso.yaml wins, as it does for a full apply."""
+    handler = _game_mode_handler(changed=False)
+
+    result = repair_game_mode(
+        "overwatch2-gsync-hdr-capture",
+        config_manager=_game_mode_config(overrides=ProfileOverrides(windows={"game_mode": False})),
+        windows_handler_factory=lambda: handler,
+    )
+
+    handler.apply.assert_called_once_with({"game_mode": False})
+    assert result["target"] is False
+
+
+def test_repair_game_mode_leaves_a_disabled_handler_alone() -> None:
+    """Apply skips handlers disabled in abso.yaml, so the repair must too."""
+    handler_factory = MagicMock()
+
+    result = repair_game_mode(
+        "overwatch2-gsync-hdr-capture",
+        config_manager=_game_mode_config(disabled=True),
+        windows_handler_factory=handler_factory,
+    )
+
+    handler_factory.assert_not_called()
+    assert result["success"] is True
+    assert result["target"] is None
+    assert result["changed"] is False
+
+
+def test_repair_game_mode_leaves_a_profile_without_a_target_alone() -> None:
+    profile = MagicMock()
+    profile.get_settings.return_value = {"hags": True}
+    handler_factory = MagicMock()
+
+    with patch(
+        "abso.core.pending_apply.get_profile_instances",
+        return_value={"overwatch2-gsync-hdr-capture": profile},
+    ):
+        result = repair_game_mode(
+            "overwatch2-gsync-hdr-capture",
+            config_manager=_game_mode_config(),
+            windows_handler_factory=handler_factory,
+        )
+
+    handler_factory.assert_not_called()
+    assert result["success"] is True
+    assert result["target"] is None
+
+
+def test_repair_game_mode_reports_an_unknown_profile_without_writing() -> None:
+    handler_factory = MagicMock()
+
+    result = repair_game_mode(
+        "no-such-profile",
+        config_manager=_game_mode_config(),
+        windows_handler_factory=handler_factory,
+    )
+
+    handler_factory.assert_not_called()
+    assert result["success"] is False
+    assert "no-such-profile" in result["error"]
+
+
+def test_repair_game_mode_reports_a_failed_write() -> None:
+    handler = MagicMock()
+    handler.apply.return_value = {
+        "success": False,
+        "error": "Game Mode: access denied",
+        "applied": [],
+        "changed_keys": [],
+    }
+
+    result = repair_game_mode(
+        "overwatch2-gsync-hdr-capture",
+        config_manager=_game_mode_config(),
+        windows_handler_factory=lambda: handler,
+    )
+
+    assert result["success"] is False
+    assert result["changed"] is False
+    assert result["error"] == "Game Mode: access denied"
+
+
+def test_repair_game_mode_reaches_nothing_but_the_game_mode_registry_value() -> None:
+    """With the real Windows handler, the repair is one read and one write.
+
+    Every display-facing read is replaced with a failure, so this test breaks
+    if the Game Mode path ever starts querying HDR, refresh rate or the full
+    detect() sweep.
+    """
+    from abso.settings.windows import WindowsSettingsHandler
+
+    display_reads = (
+        "detect",
+        "_get_advanced_color",
+        "_get_hdr_state_summary",
+        "_get_sdr_white_level",
+        "_get_refresh_rate_info",
+    )
+    with (
+        patch.object(WindowsSettingsHandler, "_get_game_mode", return_value=False) as read,
+        patch.object(WindowsSettingsHandler, "_set_game_mode") as write,
+    ):
+        for name in display_reads:
+            patch.object(
+                WindowsSettingsHandler, name, side_effect=AssertionError(f"{name} was called")
+            ).start()
+        try:
+            result = repair_game_mode(
+                "overwatch2-gsync-hdr-capture",
+                config_manager=_game_mode_config(),
+            )
+        finally:
+            patch.stopall()
+
+    read.assert_called_once_with()
+    write.assert_called_once_with(True)
+    assert result["success"] is True
+    assert result["changed"] is True

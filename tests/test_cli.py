@@ -276,6 +276,45 @@ class TestCLILaunchKillset:
         assert payload["data"]["result"]["stopped"] == []
 
 
+class TestCLIRepairGameMode:
+    """The tray's unattended Game Mode repair command."""
+
+    def test_repair_game_mode_reports_the_backend_result_as_json(self):
+        repaired = {
+            "success": True,
+            "profile": "overwatch2-gsync-hdr",
+            "target": True,
+            "changed": True,
+            "detail": "Game Mode: enabled",
+            "error": None,
+        }
+        runner = CliRunner()
+        with patch("abso.main.repair_game_mode", return_value=repaired) as mock_repair:
+            result = runner.invoke(cli, ["repair-game-mode", "overwatch2-gsync-hdr", "--json"])
+
+        assert result.exit_code == 0, result.output
+        mock_repair.assert_called_once_with("overwatch2-gsync-hdr")
+        assert json.loads(result.output) == {"success": True, "data": repaired}
+
+    def test_repair_game_mode_failure_exits_nonzero_and_keeps_the_error(self):
+        failed = {
+            "success": False,
+            "profile": "no-such-profile",
+            "target": None,
+            "changed": False,
+            "detail": None,
+            "error": "Unknown profile: no-such-profile",
+        }
+        runner = CliRunner()
+        with patch("abso.main.repair_game_mode", return_value=failed):
+            result = runner.invoke(cli, ["repair-game-mode", "no-such-profile", "--json"])
+
+        assert result.exit_code == 1
+        payload = json.loads(result.output)
+        assert payload["success"] is False
+        assert payload["data"]["error"] == "Unknown profile: no-such-profile"
+
+
 class TestApplySummaryLevel:
     """Test shared apply summary severity classification."""
 

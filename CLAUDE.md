@@ -63,6 +63,7 @@ python -m abso health --json
 python -m abso health --json --full-verify
 python -m abso health --json --full-backups
 python -m abso apply-pending <profile> --json
+python -m abso repair-game-mode <profile> --json   # Game Mode only; no verification (tray calls it)
 python -m abso restore latest      # Restore last backup
 python -m abso profiles            # List available profiles
 

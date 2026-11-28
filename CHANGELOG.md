@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added (2026-11-28 - Game Mode stays on)
+- The tray now notices when Windows Game Mode has been switched off under an
+  active profile and puts it back. Recording software (Medal is the observed
+  case) turns Game Mode off every time it starts, so on a PC that runs one the
+  setting was off after every restart until the next profile apply. The check
+  is one registry read on the tray's existing 10-30 second tick; the repair is
+  the new `repair-game-mode <profile>` command, which writes that one setting
+  and runs no profile verification. It acts once per change and leaves at
+  least ten minutes between repairs, so a tool that keeps switching Game Mode
+  off cannot make the tray start a backend process on every tick.
+
 ### Fixed (2026-11-27 - tray profile list)
 - The tray could not update its profile catalog cache once one existed, so a
   profile added after install (a user YAML profile, for example) never

@@ -468,6 +468,7 @@ function Get-ActiveProfileGamePid { return 123 }
 function Set-AbsoKeepAwake { $script:awake = $true }
 function Start-CpuBalancerForGame { param($ProfileId, $GamePid) $script:governorGame = $GamePid; return $true }
 function Start-LaunchSweepCliProcess { throw 'Empty killset must not launch a backend process' }
+function Invoke-GameModeWatch { param($ProfileId) $script:gameModeWatched = $ProfileId }
 $script:activeProfile = 'mock-game'
 $script:Profiles = @{ 'mock-game' = @{ Exes = @('game.exe'); KillsetAlwaysSafe = @(); KillsetOptIn = @(); KeepAwakeWhileGaming = $true; CpuPartitionPolicy = 'PARTITION_POLICY' } }
 $script:TrayConfig = @{ cpuBalancer = RESTRAINT }
@@ -476,10 +477,17 @@ $script:LaunchSanitizerActiveIntervalMs = 10000
 Invoke-LaunchSanitizerTick
 @{ awake = $script:awake; governorGame = $script:governorGame
    gameAlive = $script:LaunchSanitizerGameWasAlive; interval = $script:LaunchSanitizerTimer.Interval
+   gameModeWatched = $script:gameModeWatched
 } | ConvertTo-Json -Compress
 """.replace("PARTITION_POLICY", partition_policy).replace("RESTRAINT", "$true" if restraint else "$false"),
     )
-    assert result == {"awake": True, "governorGame": 123, "gameAlive": True, "interval": 10000}
+    assert result == {
+        "awake": True,
+        "governorGame": 123,
+        "gameAlive": True,
+        "interval": 10000,
+        "gameModeWatched": "mock-game",
+    }
 
 
 def test_backend_adoption_pauses_during_mutating_transaction(tmp_path: Path) -> None:
@@ -871,3 +879,203 @@ $text = Get-QuickPanelCardTooltipText -Kind active -ProfileId ow2 -ActiveManualS
     assert "Check in-game settings: Reflex: not confirmed" in result["tooltip"]
     assert "without changing manual settings" in result["tooltip"]
     assert "Click applies pending profile fixes" not in result["tooltip"]
+
+
+def test_game_mode_watch_repairs_once_per_change_and_spaces_repairs_apart(tmp_path: Path) -> None:
+    """A recording tool switching Game Mode off gets one repair, not one per tick."""
+    result = _run_functions(
+        tmp_path,
+        ["Invoke-GameModeWatch"],
+        """
+$script:starts = New-Object System.Collections.ArrayList
+$script:logs = New-Object System.Collections.ArrayList
+function Write-TrayLog { param($Message, $Level) $null = $script:logs.Add("$Message") }
+function Get-WindowsGameModeEnabled { return $script:gameMode }
+function Start-GameModeRepairCliProcess { param($ProfileId) $null = $script:starts.Add($ProfileId) }
+function Complete-GameModeRepair { throw 'No repair process exists in this test' }
+$script:GameModeRepairProc = $null
+$script:GameModeWatchHandledKey = $null
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+$script:GameModeRepairCooldownMs = 600000
+$steps = [ordered]@{}
+
+$script:gameMode = $true
+Invoke-GameModeWatch -ProfileId 'game'; Invoke-GameModeWatch -ProfileId 'game'
+$steps.on = $script:starts.Count
+
+$script:gameMode = $false
+1..3 | ForEach-Object { Invoke-GameModeWatch -ProfileId 'game' }
+$steps.switchedOff = $script:starts.Count
+
+# The backend changed nothing (the profile wants it off): never ask again.
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+Invoke-GameModeWatch -ProfileId 'game'
+$steps.stillOffAfterRepair = $script:starts.Count
+
+$script:gameMode = $true
+Invoke-GameModeWatch -ProfileId 'game'
+$steps.loggedBackOn = [bool](@($script:logs) -match 'reads on again')
+
+# Switched off again straight away: wait out the gap between repairs.
+$script:GameModeWatchNextRepairAt = [DateTime]::UtcNow.AddMinutes(5)
+$script:gameMode = $false
+Invoke-GameModeWatch -ProfileId 'game'
+$steps.insideGap = $script:starts.Count
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+Invoke-GameModeWatch -ProfileId 'game'
+$steps.afterGap = $script:starts.Count
+$steps.gapRestarted = $script:GameModeWatchNextRepairAt -gt [DateTime]::UtcNow.AddMinutes(9)
+
+# A different profile may want something else, so it is asked about once.
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+Invoke-GameModeWatch -ProfileId 'other'
+$steps.otherProfile = @($script:starts)[-1]
+
+# No stored value is the Windows default, which is on.
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+$script:gameMode = $null
+Invoke-GameModeWatch -ProfileId 'other'
+$steps.total = $script:starts.Count
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "on": 0,
+        "switchedOff": 1,
+        "stillOffAfterRepair": 1,
+        "loggedBackOn": True,
+        "insideGap": 1,
+        "afterGap": 2,
+        "gapRestarted": True,
+        "otherProfile": "other",
+        "total": 3,
+    }
+
+
+def test_game_mode_watch_pauses_with_the_tick_during_a_profile_change(tmp_path: Path) -> None:
+    """An apply or restore owns Game Mode while it runs; the watch must wait."""
+    result = _run_functions(
+        tmp_path,
+        ["Sync-TrayBackendProfileState", "Invoke-LaunchSanitizerTick"],
+        """
+$script:MutatingOperationInProgress = $true
+$script:activeProfile = 'game'
+$script:watched = 0
+function Invoke-GameModeWatch { param($ProfileId) $script:watched++ }
+Invoke-LaunchSanitizerTick
+@{ watched = $script:watched } | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {"watched": 0}
+
+
+def test_game_mode_watch_failure_does_not_escape_into_the_sanitizer_tick(tmp_path: Path) -> None:
+    result = _run_functions(
+        tmp_path,
+        ["Invoke-GameModeWatch"],
+        """
+$script:logs = New-Object System.Collections.ArrayList
+function Write-TrayLog { param($Message, $Level) $null = $script:logs.Add("$Level $Message") }
+function Get-WindowsGameModeEnabled { throw 'registry unavailable' }
+$script:GameModeRepairProc = $null
+Invoke-GameModeWatch -ProfileId 'game'
+@{ logs = @($script:logs) } | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {"logs": ["WARN GameModeWatch error: registry unavailable"]}
+
+
+@pytest.mark.parametrize(
+    "stdout,expected_log",
+    [
+        (
+            '{"success": true, "data": {"profile": "game", "changed": true, "error": null}}',
+            " GameModeWatch: backend switched Game Mode back on for 'game'",
+        ),
+        (
+            '{"success": true, "data": {"profile": "game", "changed": false,'
+            ' "detail": "Game Mode: already disabled", "error": null}}',
+            " GameModeWatch: backend changed nothing (Game Mode: already disabled)",
+        ),
+        (
+            '{"success": false, "data": {"profile": "game", "changed": false,'
+            ' "error": "Game Mode: access denied"}}',
+            "WARN GameModeWatch: repair failed: Game Mode: access denied",
+        ),
+        ("", "WARN GameModeWatch: repair returned no result"),
+    ],
+)
+def test_game_mode_repair_result_is_logged_and_its_files_removed(
+    tmp_path: Path, stdout: str, expected_log: str
+) -> None:
+    """The backend wraps results in {success, data}; the log must read inside it."""
+    (tmp_path / "repair.out").write_text(stdout, encoding="utf-8")
+    (tmp_path / "repair.out.err").write_text("", encoding="utf-8")
+    result = _run_functions(
+        tmp_path,
+        ["Invoke-JsonSafe", "Complete-GameModeRepair"],
+        """
+$script:logs = New-Object System.Collections.ArrayList
+function Write-TrayLog { param($Message, $Level) $null = $script:logs.Add("$Level $Message") }
+$proc = [pscustomobject]@{ HasExited = $true }
+$proc | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $script:disposed = $true }
+$script:GameModeRepairProc = $proc
+$script:GameModeRepairOutputFile = Join-Path $PSScriptRoot 'repair.out'
+Complete-GameModeRepair
+@{ log = @($script:logs)[-1]; disposed = [bool]$script:disposed
+   cleared = ($null -eq $script:GameModeRepairProc) -and ($null -eq $script:GameModeRepairOutputFile)
+   leftovers = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'repair.out*').Count
+} | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {"log": expected_log, "disposed": True, "cleared": True, "leftovers": 0}
+
+
+def test_game_mode_repair_runs_the_narrow_backend_command_and_reads_it_back(tmp_path: Path) -> None:
+    """Start and completion against a real child process (a stand-in for the backend)."""
+    result = _run_functions(
+        tmp_path,
+        ["Invoke-JsonSafe", "Start-GameModeRepairCliProcess", "Complete-GameModeRepair"],
+        """
+$script:logs = New-Object System.Collections.ArrayList
+function Write-TrayLog { param($Message, $Level) $null = $script:logs.Add("$Message") }
+function Get-AbsoBackendArgs {
+    param($CommandArgs)
+    $script:commandArgs = $CommandArgs
+    return @('/c', 'echo', '{"success":true,"data":{"profile":"game","changed":true}}')
+}
+$script:PythonExe = $env:ComSpec
+$script:ProjectRoot = $PSScriptRoot
+$script:GameModeRepairProc = $null
+Start-GameModeRepairCliProcess -ProfileId 'game'
+$outputFile = $script:GameModeRepairOutputFile
+$null = $script:GameModeRepairProc.WaitForExit(10000)
+Complete-GameModeRepair
+@{ commandArgs = @($script:commandArgs); log = @($script:logs)[-1]
+   cleaned = -not (Test-Path -LiteralPath $outputFile) -and -not (Test-Path -LiteralPath "$outputFile.err")
+} | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "commandArgs": ["repair-game-mode", "game", "--json"],
+        "log": "GameModeWatch: backend switched Game Mode back on for 'game'",
+        "cleaned": True,
+    }
+
+
+def test_game_mode_watch_stays_off_the_verification_paths() -> None:
+    """The watch may read one registry value and call one narrow command.
+
+    Unattended profile verification reads display and driver state, which the
+    tray startup path deliberately avoids.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    section = script.split("function Get-WindowsGameModeEnabled", 1)[1].split(
+        "function Invoke-LaunchSanitizerTick", 1
+    )[0]
+
+    assert "[Microsoft.Win32.Registry]::GetValue(" in section
+    assert '"AutoGameModeEnabled"' in section
+    for forbidden in ("--verify", "apply-pending", "Start-ActiveProfileVerificationProcess",
+                      "Apply-PendingProfileFixes", "Get-ItemProperty"):
+        assert forbidden not in section, forbidden

@@ -182,6 +182,18 @@ Backend `launch <current-profile>` must keep the same behavior when
 active state, route supported pending settings through `apply-pending`, and
 fail closed for unsupported pending settings.
 
+Windows Game Mode is the one setting the tray repairs without being asked.
+Recording software (Medal is the observed case) switches Game Mode off each
+time it starts, so it drifts after every sign-in. The tray reads that single
+registry value on its existing sanitizer tick and, when it is off under an
+active profile, runs `repair-game-mode <profile> --json`. That command resolves
+the profile's Game Mode target (with `abso.yaml` overrides and
+`disabled_handlers`) and performs one registry read and at most one write. It
+must never grow into verification: it runs no `verify_profile`, and the tray
+watch must not call `state --verify` or `apply-pending`, because that read-back
+queries display and driver state. The watch acts once per change of
+(profile, value) and leaves at least ten minutes between repairs.
+
 `display-diagnostics --json` is the narrowest read-only flicker evidence path:
 it samples display/driver/power event logs, active monitor topology, and
 read-only active-profile reboot context without profile verification, profile
