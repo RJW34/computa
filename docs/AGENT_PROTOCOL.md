@@ -491,7 +491,7 @@ Benchmark artifacts remain absent, so no profile may be called `optimal`.
 ### 6.0 Local Deploy Rule
 
 Use `.\.venv\Scripts\python.exe build.py deploy` for build+deploy and
-`.\.venv\Scripts\python.exe build.py deploy-existing` when `dist\computa.exe`
+`.\.venv\Scripts\python.exe build.py deploy-existing` when `dist\computa\`
 is already current. Do not hand-copy the backend, installed GUI executable, tray
 assets, GUI sidecars, config, or backups unless the deploy helper is broken and
 the repair is documented in `CURRENT_AGENT_BRIEFING.md`. If a different

@@ -67,10 +67,10 @@ python -m abso restore latest      # Restore last backup
 python -m abso profiles            # List available profiles
 
 # Builds (build.py subcommands: cli | gui | all | installer | deploy | deploy-existing | dev)
-.\.venv\Scripts\python.exe build.py cli                # PyInstaller -> dist\computa.exe
+.\.venv\Scripts\python.exe build.py cli                # PyInstaller -> dist\computa\ (one-dir) + dist\computa-portable.exe
 .\.venv\Scripts\python.exe build.py installer          # Inno Setup -> computa-setup.exe
 .\.venv\Scripts\python.exe build.py deploy             # Build CLI, then deploy to LocalAppData
-.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy current dist\computa.exe
+.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy the current dist\computa\ build
 
 # Installed runtime lives in %LOCALAPPDATA%\AdaptiveBattleStationOptimizer:
 #   computa.exe (backend CLI; abso.exe no longer exists), abso-gui.exe (Tauri GUI),

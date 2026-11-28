@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-11-27 - lower load while a game runs)
+- The backend is a one-directory build again (`dist/computa/computa.exe` plus
+  `_internal/`), re-applying the August change that was left out of the
+  v1.1.0 merge. A one-file build unpacks its whole archive on every call;
+  measured start-up of `computa.exe --version` went from about 790 ms to about
+  210 ms. `dist/computa-portable.exe` is the same backend as one file, used
+  for the GUI sidecars and as the portable download. Deploy mirrors the
+  payload, prunes stale `_internal` files, and replaces the launcher last.
+
 ### Changed (2026-11-27 - audit follow-up)
 - `apply-pending` now repairs three more drifted settings with single-key
   writes: `GraphicsSettingsHandler.game_dvr_behavior`,
