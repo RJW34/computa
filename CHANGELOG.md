@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   210 ms. `dist/computa-portable.exe` is the same backend as one file, used
   for the GUI sidecars and as the portable download. Deploy mirrors the
   payload, prunes stale `_internal` files, and replaces the launcher last.
+- The session governor (`cpu-balance`) now re-asserts the game's process
+  priority every five minutes itself. The tray no longer launches a backend
+  process for that mid-match while the governor is running; it still sweeps
+  when a killset target respawns, and keeps the periodic sweep for sessions
+  without a governor.
 
 ### Changed (2026-11-27 - audit follow-up)
 - `apply-pending` now repairs three more drifted settings with single-key

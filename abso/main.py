@@ -68,6 +68,7 @@ from abso.core.profile_status import (
 from abso.core.transaction import ProfileTransactionManager
 from abso.profiles.catalog import (
     get_profile_aliases,
+    get_profile_instances,
     get_profile_manifest,
     is_valid_profile_id,
     is_valid_tray_category,
@@ -3772,6 +3773,17 @@ def cpu_balance(
     partition_kwargs["enable_cpu_sets"] = (
         enable_cpu_sets or partition_kwargs["enable_cpu_sets"]
     )
+
+    # Keep the game's process priority asserted for the whole session. The
+    # tray skips its own five-minute backend launch while this governor runs.
+    session_upkeep = None
+    profile = get_profile_instances().get(resolve_profile_id(profile_id) or "")
+    if profile is not None:
+        from abso.core.apply_hooks import enforce_running_process_priority
+
+        def session_upkeep() -> None:
+            enforce_running_process_priority(profile)
+
     balancer = CpuBalancer(
         pid,
         config,
@@ -3784,6 +3796,7 @@ def cpu_balance(
         is_online=online,
         watchdog_keep_cores=watchdog_keep_cores,
         enable_restraint=not no_restraint,
+        session_upkeep=session_upkeep,
         **partition_kwargs,
     )
 

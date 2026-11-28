@@ -18,7 +18,7 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -201,9 +201,18 @@ class CpuBalancer:
         smt_avoid: bool = False,
         allow_x3d: bool = True,
         steer_journal_path: os.PathLike[str] | str | None = None,
+        session_upkeep: Callable[[], object] | None = None,
+        session_upkeep_interval_s: float = 300.0,
     ) -> None:
         self._game_pid = game_pid
         self._config = config or CpuBalancerConfig()
+
+        # Work that must repeat for the life of the session, e.g. re-asserting
+        # the game's process priority. The governor is already resident, so
+        # running it here costs nothing; the tray used to launch a whole
+        # backend process every five minutes mid-match to do the same.
+        self._session_upkeep = session_upkeep
+        self._session_upkeep_interval_s = float(session_upkeep_interval_s)
 
         # Optional Tier B session behaviors (default OFF -> keystone unchanged).
         self._enable_cpu_sets = bool(enable_cpu_sets)
@@ -296,12 +305,17 @@ class CpuBalancer:
         """Run the balancer loop (blocking). Call from main thread or a thread."""
         logger.info("CPU Balancer started for game PID %d", self._game_pid)
         self._start_session_extras()
+        # The tray's launch sweep has just done this once at game start.
+        upkeep_due = time.monotonic() + self._session_upkeep_interval_s
         try:
             while not self._stop_requested():
                 if not self._is_game_running():
                     logger.info("Game PID %d exited, stopping balancer", self._game_pid)
                     break
                 self._poll_once()
+                if self._session_upkeep is not None and time.monotonic() >= upkeep_due:
+                    upkeep_due = time.monotonic() + self._session_upkeep_interval_s
+                    self._session_upkeep()
                 self._stop_event.wait(self._config.poll_interval_ms / 1000.0)
         finally:
             self._release_all()

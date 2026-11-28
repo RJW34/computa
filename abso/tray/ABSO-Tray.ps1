@@ -8960,6 +8960,11 @@ function Get-LaunchSweepReason {
     if ($IsFirstDetection) { return "first-detection" }
     if (Test-LaunchKillsetTargetsAlive) { return "killset-target-alive" }
 
+    # The session governor re-asserts the game's priority itself every five
+    # minutes, so a periodic backend launch mid-match would only repeat that
+    # work. The periodic sweep remains for sessions that run without one.
+    if (Test-CpuBalancerRunning) { return $null }
+
     if (-not $script:LaunchSanitizerLastSweepAt) { return "maintenance" }
     $elapsedMs = ([DateTime]::UtcNow - $script:LaunchSanitizerLastSweepAt).TotalMilliseconds
     if ($elapsedMs -ge $script:LaunchSanitizerMaintenanceIntervalMs) { return "maintenance" }
