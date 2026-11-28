@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-11-27 - tray profile list)
+- The tray could not update its profile catalog cache once one existed, so a
+  profile added after install (a user YAML profile, for example) never
+  appeared in the tray menu. The swap of the staged file passed `$null` as the
+  backup path, which PowerShell hands to .NET as an empty string and Windows
+  rejects as an illegal path. A test now runs the tray's own function in
+  Windows PowerShell against a temp cache.
+
 ### Changed (2026-11-27 - lower load while a game runs)
 - The backend is a one-directory build again (`dist/computa/computa.exe` plus
   `_internal/`), re-applying the August change that was left out of the

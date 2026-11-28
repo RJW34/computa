@@ -3275,7 +3275,10 @@ function Write-ProfileCatalogCache {
         $pendingCachePath = "$($script:ProfileCatalogCacheFile).$([Guid]::NewGuid().ToString('N')).tmp"
         [System.IO.File]::WriteAllText($pendingCachePath, $jsonText, [System.Text.UTF8Encoding]::new($false))
         if ([System.IO.File]::Exists($script:ProfileCatalogCacheFile)) {
-            [System.IO.File]::Replace($pendingCachePath, $script:ProfileCatalogCacheFile, $null)
+            # No backup file. PowerShell passes $null to a .NET string
+            # parameter as an empty string, which Replace rejects as an
+            # illegal path; [NullString]::Value passes a real null.
+            [System.IO.File]::Replace($pendingCachePath, $script:ProfileCatalogCacheFile, [NullString]::Value)
         }
         else {
             [System.IO.File]::Move($pendingCachePath, $script:ProfileCatalogCacheFile)
