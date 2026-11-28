@@ -618,6 +618,7 @@ class TestCLIApply:
             profile_id="slippi-melee",
             create_backup=False,
             allow_capability_fallback=True,
+            snapshot_only=False,
         )
 
     @patch("abso.main.ProfileTransactionManager")
@@ -1078,6 +1079,7 @@ class TestCLIApply:
             profile_id="overwatch2-gsync-hdr",
             create_backup=False,
             allow_capability_fallback=False,
+            snapshot_only=False,
         )
         payload = json.loads(result.output)
         assert payload["success"] is False
@@ -1559,6 +1561,155 @@ class TestCLIApply:
             abso_main.clear_current_profile()
             assert not primary.exists()
             assert not mirror.exists()
+
+
+class TestCLIUnverifiedHandlers:
+    """state/verify must say which applied handlers were never read back."""
+
+    def test_state_verify_prints_unverified_handlers(self, tmp_path):
+        state_file = tmp_path / ".abso_state.json"
+        state_file.write_text(
+            json.dumps({"current_profile": "overwatch2-gsync-hdr"}), encoding="utf-8"
+        )
+        summary = {
+            "status": "active",
+            "all_active": True,
+            "unverified_handlers": ["ColorProfileSettingsHandler", "CpuAffinityHandler"],
+        }
+        with patch("abso.main._build_state_verification_summary", return_value=summary):
+            plain = CliRunner().invoke(cli, ["state", "--verify"])
+            as_json = CliRunner().invoke(cli, ["state", "--verify", "--json"])
+
+        assert plain.exit_code == 0
+        assert "Verified state: active" in plain.output
+        assert "Applied without a readback (not verified)" in plain.output
+        assert "CpuAffinityHandler" in plain.output
+        payload = json.loads(as_json.output)
+        assert payload["data"]["verification"]["unverified_handlers"] == [
+            "ColorProfileSettingsHandler",
+            "CpuAffinityHandler",
+        ]
+
+    def test_verify_command_prints_unverified_handlers(self):
+        verify_result = {
+            "profile": "overwatch2-gsync-hdr",
+            "all_active": True,
+            "handlers": {},
+            "unverified_handlers": ["DisplayColorRangeHandler"],
+        }
+        with patch("abso.main.ProfileApplier") as applier_cls:
+            applier_cls.return_value.verify_profile.return_value = verify_result
+            result = CliRunner().invoke(cli, ["verify", "overwatch2-gsync-hdr"])
+
+        assert result.exit_code == 0
+        assert "All verifiable settings are active." in result.output
+        assert "not verified): DisplayColorRangeHandler" in result.output
+
+
+class TestCLIConfigShow:
+    """`config --show` lists only keys that do something."""
+
+    def test_show_omits_retired_keys(self, tmp_path, monkeypatch):
+        config_file = tmp_path / "abso.yaml"
+        config_file.write_text(
+            "backup_dir: backups\nauto_backup: true\nlog_level: INFO\nmax_backups: 7\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("abso.core.config.resolve_default_config_path", lambda: config_file)
+
+        result = CliRunner().invoke(cli, ["config", "--show"])
+
+        assert result.exit_code == 0
+        assert "max_backups: 7" in result.output
+        for retired in ("backup_dir", "auto_backup", "log_level", "confirm_destructive"):
+            assert retired not in result.output
+
+
+class TestCLISameProfileSnapshot:
+    """A same-profile apply repairs drift: snapshot first, no baseline restore."""
+
+    @staticmethod
+    def _invoke(tmp_path, args):
+        tx_result = MagicMock()
+        tx_result.success = True
+        tx_result.profile_id = "overwatch2-gsync-hdr"
+        tx_result.fallback_chain = []
+        tx_result.backup_id = "2026-11-27_120000"
+        tx_result.error = None
+        tx_result.verify_result = {"all_active": True, "handlers": {}}
+        tx_result.to_dict.return_value = {"state": "committed"}
+        tx_result.compliance_report = None
+        tx_result.apply_result = MagicMock(
+            success=True,
+            requires_reboot=False,
+            reboot_reasons=[],
+            in_game_settings=False,
+            applied_settings=[],
+            failed_settings=[],
+            changed_settings=[],
+            warnings=[],
+            notices=[],
+            handler_applied_details={},
+            monitor_adaptive_sync_state=None,
+            capability_report=None,
+        )
+        state_file = tmp_path / ".abso_state.json"
+        state_file.write_text(
+            json.dumps({"current_profile": "overwatch2-gsync-hdr"}), encoding="utf-8"
+        )
+        with (
+            patch("abso.main.is_admin", return_value=True),
+            patch("abso.main.ProfileTransactionManager") as manager_cls,
+            patch("abso.main.run_post_apply_sweep", return_value=None),
+            patch("abso.main.run_post_apply_display_reset", return_value=None),
+            patch("abso.main._collect_post_apply_notes", return_value=[]),
+            patch(
+                "abso.main._build_state_verification_summary",
+                return_value={"status": "mismatch", "all_active": False},
+            ),
+        ):
+            manager_cls.return_value.execute.return_value = tx_result
+            result = CliRunner().invoke(cli, args)
+        return result, manager_cls.return_value.execute
+
+    def test_same_profile_apply_takes_a_snapshot_without_baseline_restore(self, tmp_path):
+        result, execute = self._invoke(tmp_path, ["apply", "overwatch2-gsync-hdr", "--json"])
+
+        assert result.exit_code == 0
+        execute.assert_called_once_with(
+            profile_id="overwatch2-gsync-hdr",
+            create_backup=False,
+            allow_capability_fallback=True,
+            snapshot_only=True,
+        )
+        payload = json.loads(result.output)
+        assert payload["data"]["backup_id"] == "2026-11-27_120000"
+        assert any("took a snapshot" in notice for notice in payload["data"]["notices"])
+
+    def test_same_profile_apply_no_backup_still_skips_the_snapshot(self, tmp_path):
+        result, execute = self._invoke(
+            tmp_path, ["apply", "overwatch2-gsync-hdr", "--json", "--no-backup"]
+        )
+
+        assert result.exit_code == 0
+        execute.assert_called_once_with(
+            profile_id="overwatch2-gsync-hdr",
+            create_backup=False,
+            allow_capability_fallback=True,
+            snapshot_only=False,
+        )
+
+    def test_reapply_console_reports_the_snapshot(self, tmp_path):
+        result, execute = self._invoke(tmp_path, ["reapply"])
+
+        assert result.exit_code == 0
+        execute.assert_called_once_with(
+            profile_id="overwatch2-gsync-hdr",
+            create_backup=False,
+            snapshot_only=True,
+        )
+        assert "Snapshot created: 2026-11-27_120000" in result.output
+        assert "Skipping backup" not in result.output
 
 
 class TestCLIApplyPending:
@@ -2324,6 +2475,7 @@ class TestCLIReapply:
         tx_result.profile_id = "overwatch2-gsync-hdr-capture"
         tx_result.requested_profile_id = "overwatch2-gsync-hdr"
         tx_result.fallback_chain = fallback_chain
+        tx_result.backup_id = "2026-11-27_120000"
         tx_result.error = None
         tx_result.checkpoints = []
         tx_result.apply_result = ApplyResult(success=True, requires_reboot=False)
@@ -2355,12 +2507,15 @@ class TestCLIReapply:
             result = runner.invoke(cli, ["reapply", "--json"])
 
         assert result.exit_code == 0
+        # Same-profile repair: one snapshot, no baseline restore.
         mock_manager.execute.assert_called_once_with(
             profile_id="overwatch2-gsync-hdr",
             create_backup=False,
+            snapshot_only=True,
         )
         payload = json.loads(result.output)
         assert payload["success"] is True
+        assert payload["data"]["backup_id"] == tx_result.backup_id
         assert payload["data"]["profile"] == "overwatch2-gsync-hdr-capture"
         assert payload["data"]["requested_profile"] == "overwatch2-gsync-hdr"
         assert payload["data"]["fallback_applied"] is True

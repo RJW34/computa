@@ -592,6 +592,9 @@ def build_health_report(
                 "pending_reboot_gated_settings": list(
                     verification_summary.get("pending_reboot_gated_settings") or []
                 ),
+                "unverified_handlers": list(
+                    verification_summary.get("unverified_handlers") or []
+                ),
                 "verification_summary": verification_summary,
                 "verify_detail_included": include_verify_details,
                 "verify_detail_command": "abso state --json --verify",

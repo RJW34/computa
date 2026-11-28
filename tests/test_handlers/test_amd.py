@@ -259,3 +259,16 @@ def test_vrr_promotion_only_upgrades_edid_hardware_state(amd_present) -> None:
         _promote_vrr_via_amd_driver(vrr_info)
         assert vrr_info["vrr_supported"] == state
         assert vrr_info["vrr_type"] is None
+
+
+def test_amd_handler_is_not_applicable_without_a_radeon_gpu() -> None:
+    """Lets verification skip it instead of listing it as applied-but-unverified."""
+    from unittest.mock import patch as _patch
+
+    from abso.settings.amd import AmdSettingsHandler
+
+    handler = AmdSettingsHandler()
+    with _patch.object(AmdSettingsHandler, "is_amd_gpu_present", return_value=False):
+        assert handler.is_applicable() is False
+    with _patch.object(AmdSettingsHandler, "is_amd_gpu_present", return_value=True):
+        assert handler.is_applicable() is True

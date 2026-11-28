@@ -5,12 +5,24 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STARTUP_STATE_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-StartupState.ps1"
+
+
+def _local_offset(day: str) -> str:
+    """This machine's UTC offset on ``day``, in the form the tray writes (e.g. -04:00).
+
+    The tray stamps its history with the local offset while the backend writes
+    naive local time, and the resolver compares the two. Both are produced on
+    one machine, so the fixtures must share that machine's zone: a hardcoded
+    offset only orders the timestamps correctly in the zone it was written in.
+    """
+    return datetime.fromisoformat(f"{day}T12:00:00").astimezone().isoformat()[-6:]
 
 
 def _resolve_startup_profile(
@@ -187,7 +199,7 @@ def test_startup_resolution_prefers_corroborated_tray_state_over_conflicting_old
                 "status": "active",
                 "id": "overwatch2-gsync",
                 "name": "Overwatch 2 - GSYNC",
-                "timestamp": "2026-04-08T00:20:17.5404388-04:00",
+                "timestamp": f"2026-04-08T00:20:17.5404388{_local_offset('2026-04-08')}",
                 "source": "tray_apply",
             },
             "recentProfiles": [
@@ -195,7 +207,7 @@ def test_startup_resolution_prefers_corroborated_tray_state_over_conflicting_old
                     "id": "overwatch2-gsync",
                     "name": "Overwatch 2 - GSYNC",
                     "timestamp": "2026-04-08 00:20:17",
-                    "recorded_at": "2026-04-08T00:20:17.5404388-04:00",
+                    "recorded_at": f"2026-04-08T00:20:17.5404388{_local_offset('2026-04-08')}",
                 }
             ],
         },
@@ -223,7 +235,7 @@ def test_startup_resolution_honors_newer_cli_state_file_over_stale_corroborated_
                 "status": "active",
                 "id": "overwatch2-gsync-hdr-capture",
                 "name": "Overwatch 2 - GSYNC HDR Capture",
-                "timestamp": "2026-05-26T22:27:32.9327018-04:00",
+                "timestamp": f"2026-05-26T22:27:32.9327018{_local_offset('2026-05-26')}",
                 "source": "tray_apply",
             },
             "recentProfiles": [
@@ -231,7 +243,7 @@ def test_startup_resolution_honors_newer_cli_state_file_over_stale_corroborated_
                     "id": "overwatch2-gsync-hdr-capture",
                     "name": "Overwatch 2 - GSYNC HDR Capture",
                     "timestamp": "2026-05-26 22:27:32",
-                    "recorded_at": "2026-05-26T22:27:32.9327018-04:00",
+                    "recorded_at": f"2026-05-26T22:27:32.9327018{_local_offset('2026-05-26')}",
                 }
             ],
         },
@@ -257,14 +269,14 @@ def test_startup_resolution_honors_corroborated_newer_cli_state_files(tmp_path: 
                 "status": "active",
                 "id": "deadlock-hdr",
                 "name": "Deadlock - No Sync HDR",
-                "timestamp": "2026-05-26T00:54:37.1862377-04:00",
+                "timestamp": f"2026-05-26T00:54:37.1862377{_local_offset('2026-05-26')}",
                 "source": "tray_apply",
             },
             "recentProfiles": [
                 {
                     "id": "deadlock-hdr",
                     "name": "Deadlock - No Sync HDR",
-                    "recorded_at": "2026-05-26T00:54:37.1862377-04:00",
+                    "recorded_at": f"2026-05-26T00:54:37.1862377{_local_offset('2026-05-26')}",
                 }
             ],
         },

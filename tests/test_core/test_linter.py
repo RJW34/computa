@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from abso.core.linter import ProfileLinter
+from abso.core.linter import LintSeverity, ProfileLinter
 from abso.profiles.catalog import get_profile_classes
 
 
@@ -363,3 +363,101 @@ def test_other_windowed_paths_retain_existing_windows_vrr_requirement(graphics_a
     result = ProfileLinter().lint(profile)
     issue = next(e for e in result.errors if e.code == "VRR_DISPLAY_MODE_GUIDANCE_MISMATCH")
     assert "vrr_optimize=True" in issue.details
+
+
+# ---------------------------------------------------------------------------
+# Authoring rules: how a profile is written, enforced for user YAML too
+# ---------------------------------------------------------------------------
+
+_STRICT_YAML_PROFILE = """
+profile_id: "my-game-gsync-hdr"
+display_name: "My Game - G-SYNC HDR"
+description: "My Game at 300 Hz with G-SYNC, Reflex and HDR"
+optimization_target: "low_latency_high_fps"
+executable_hints:
+  - "my_game.exe"
+base: "reflex_shooter"
+settings:
+  WindowsSettingsHandler:
+    windowed_optimizations: true
+    vrr_optimize: true
+  NvidiaSettingsHandler:
+    preset: "reflex_gsync"
+    global_vrr_mode: "fullscreen_and_windowed"
+tray_category: "Fighting"
+sync_mode: "on"
+in_game_settings:
+  - category: "Video"
+    setting: "NVIDIA Reflex Low Latency"
+    value: "{reflex_value}"
+    reason: "{reflex_reason}"
+"""
+
+
+def _lint_yaml(tmp_path, *, reflex_value: str, reflex_reason: str, windows: str = ""):
+    from abso.profiles.yaml_loader import YAMLProfileLoader
+
+    text = _STRICT_YAML_PROFILE.format(reflex_value=reflex_value, reflex_reason=reflex_reason)
+    if windows:
+        text = text.replace(
+            "    windowed_optimizations: true\n    vrr_optimize: true\n", windows
+        )
+    path = tmp_path / "my-game.yaml"
+    path.write_text(text, encoding="utf-8")
+    _profile_id, entry = YAMLProfileLoader().load_file(path)
+    return ProfileLinter().lint(entry.profile_class())
+
+
+def test_user_yaml_profile_gets_both_authoring_warnings_and_still_passes(tmp_path) -> None:
+    """A strict YAML lane that forces the windowed path and implies Reflex is applied."""
+    from abso.core.linter import AUTHORING_WARNING_CODES
+
+    result = _lint_yaml(
+        tmp_path,
+        reflex_value="On + Boost",
+        reflex_reason="Reflex's limiter paces the frames",
+    )
+
+    authoring = [w for w in result.warnings if w.code in AUTHORING_WARNING_CODES]
+    assert sorted(w.code for w in authoring) == [
+        "REFLEX_GUIDANCE_NOT_MANUAL",
+        "STRICT_PROFILE_WINDOWED_COMPOSITOR_FLAGS",
+    ]
+    assert all(w.severity == LintSeverity.WARNING for w in authoring)
+    compositor = next(w for w in authoring if w.code.startswith("STRICT"))
+    assert "windowed_optimizations and vrr_optimize" in compositor.message
+    # Warnings never block: the profile still lints clean of errors.
+    assert result.passed is True
+    assert result.errors == []
+
+
+def test_user_yaml_profile_written_to_the_rules_gets_no_authoring_warning(tmp_path) -> None:
+    from abso.core.linter import AUTHORING_WARNING_CODES
+
+    result = _lint_yaml(
+        tmp_path,
+        reflex_value="On + Boost (set manually)",
+        reflex_reason="computa does not write this setting",
+        windows="    windowed_optimizations: false\n    vrr_optimize: false\n",
+    )
+
+    assert [w.code for w in result.warnings if w.code in AUTHORING_WARNING_CODES] == []
+
+
+def test_built_in_profiles_have_no_authoring_warnings() -> None:
+    """The rules moved here from the profile tests; built-ins must already satisfy them."""
+    from abso.core.linter import AUTHORING_WARNING_CODES
+    from abso.profiles.catalog import PROFILE_CATALOG
+
+    linter = ProfileLinter()
+    offenders = {}
+    for profile_id, entry in PROFILE_CATALOG.items():
+        codes = [
+            w.code
+            for w in linter.lint(entry.profile_class()).warnings
+            if w.code in AUTHORING_WARNING_CODES
+        ]
+        if codes:
+            offenders[profile_id] = codes
+
+    assert offenders == {}

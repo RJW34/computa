@@ -62,6 +62,7 @@ from abso.core.pending_apply import apply_pending_profile_settings
 from abso.core.profile_status import (
     build_profile_verification_summary,
     format_manual_step,
+    format_unverified_handlers,
     get_pending_manual_steps,
 )
 from abso.core.transaction import ProfileTransactionManager
@@ -441,6 +442,20 @@ def _print_manual_setup_steps(manual_steps: Any) -> None:
         console.print("[yellow]Manual setup still needed:[/yellow]")
         for step in steps:
             console.print(f"  - {format_manual_step(step)}", markup=False)
+
+
+def _print_pending_reboot_notice(payload: dict[str, Any]) -> None:
+    """Say what a reboot commits after a narrow pending-apply write."""
+    if not payload.get("requires_reboot"):
+        return
+    reasons = [str(reason) for reason in payload.get("reboot_reasons") or []]
+    msi = [reason for reason in reasons if reason.startswith("InterruptModeHandler")]
+    if msi:
+        console.print("[yellow]Reboot required before GPU MSI mode takes effect.[/yellow]")
+    if len(msi) < len(reasons) or not reasons:
+        console.print(
+            "[yellow]Reboot required before judging the live display compositor path.[/yellow]"
+        )
 
 
 def _collect_manual_actions(manual_steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -989,6 +1004,9 @@ def state(json_output: bool, verify_state: bool) -> None:
         if verification.get("error"):
             console.print(f"[yellow]Verification error: {verification['error']}[/yellow]")
         _print_manual_setup_steps(verification.get("manual_steps"))
+        unverified_line = format_unverified_handlers(verification.get("unverified_handlers"))
+        if unverified_line:
+            console.print(f"[dim]{unverified_line}[/dim]")
 
 
 @cli.command("apply-pending")
@@ -1054,10 +1072,7 @@ def apply_pending(profile_name: str | None, dry_run: bool, json_output: bool) ->
     else:
         console.print("[green]No pending setting write was needed.[/green]")
 
-    if result.get("requires_reboot"):
-        console.print(
-            "[yellow]Reboot required before judging the live display compositor path.[/yellow]"
-        )
+    _print_pending_reboot_notice(result)
     verification = result.get("verify_after")
     if not isinstance(verification, dict):
         verification = result.get("verify_before")
@@ -1222,10 +1237,7 @@ def apply(
                 )
             else:
                 console.print("[green]No pending setting write was needed.[/green]")
-            if pending_payload.get("requires_reboot"):
-                console.print(
-                    "[yellow]Reboot required before judging the live display compositor path.[/yellow]"
-                )
+            _print_pending_reboot_notice(pending_payload)
             _print_manual_setup_steps(pending_payload.get("manual_steps"))
             return
 
@@ -1237,6 +1249,9 @@ def apply(
         sys.exit(1)
 
     create_backup = not no_backup and not same_current_profile
+    # Repairing the current profile: keep a restore point, skip the baseline
+    # restore, and leave partial repairs in place.
+    snapshot_only = same_current_profile and not no_backup
 
     if not json_output:
         console.print(Panel(f"Applying Profile: {profile_name}", style="bold blue"))
@@ -1244,7 +1259,8 @@ def apply(
             console.print("[yellow]Warning: Skipping backup as requested.[/yellow]\n")
         elif same_current_profile:
             console.print(
-                "[dim]Profile is already current; skipping backup/baseline restore.[/dim]\n"
+                "[dim]Profile is already current; taking a snapshot and skipping "
+                "the baseline restore.[/dim]\n"
             )
         else:
             console.print("[yellow]Creating backup...[/yellow]")
@@ -1295,6 +1311,7 @@ def apply(
             profile_id=profile_name,
             create_backup=create_backup,
             allow_capability_fallback=not no_fallback,
+            snapshot_only=snapshot_only,
         )
         result = tx.apply_result
         requested_profile_name = profile_name
@@ -1316,8 +1333,8 @@ def apply(
             append_unique_message(
                 apply_notices,
                 (
-                    "Profile was already current; skipped backup and baseline "
-                    "restore to avoid redundant display/color resets."
+                    "Profile was already current; took a snapshot and skipped the "
+                    "baseline restore to avoid redundant display/color resets."
                 ),
             )
         if fallback_applied:
@@ -1855,10 +1872,12 @@ def launch(
 @cli.command()
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON for GUI integration")
 def reapply(json_output: bool) -> None:
-    """Re-apply the current profile without creating a backup.
+    """Re-apply the current profile to repair drifted settings.
 
     Use this when Windows reverts settings (e.g., after display mode change).
-    Faster than 'apply' since it skips backup creation.
+    Takes a snapshot first, which 'computa restore latest' can undo, but skips
+    the baseline restore of a profile switch. If one handler fails, the ones
+    already repaired stay repaired; nothing is rolled back automatically.
     """
     current_profile = get_current_profile()
     if not current_profile:
@@ -1960,10 +1979,7 @@ def reapply(json_output: bool) -> None:
                 )
             else:
                 console.print("[green]No pending setting write was needed.[/green]")
-            if pending_payload.get("requires_reboot"):
-                console.print(
-                    "[yellow]Reboot required before judging the live display compositor path.[/yellow]"
-                )
+            _print_pending_reboot_notice(pending_payload)
             _print_manual_setup_steps(pending_payload.get("manual_steps"))
             return
 
@@ -1976,11 +1992,15 @@ def reapply(json_output: bool) -> None:
 
     if not json_output:
         console.print(Panel(f"Re-applying Profile: {current_profile}", style="bold blue"))
-        console.print("[dim]Skipping backup (use 'apply' for full backup)[/dim]\n")
+        console.print("[dim]Taking a snapshot; skipping the baseline restore.[/dim]\n")
 
     try:
         tx_manager = ProfileTransactionManager(BACKUPS_DIR)
-        tx = tx_manager.execute(profile_id=current_profile, create_backup=False)
+        tx = tx_manager.execute(
+            profile_id=current_profile,
+            create_backup=False,
+            snapshot_only=True,
+        )
         result = tx.apply_result
         tx_profile_id = getattr(tx, "profile_id", None)
         actual_profile = (
@@ -2027,6 +2047,7 @@ def reapply(json_output: bool) -> None:
                     "requested_profile": current_profile,
                     "fallback_applied": fallback_applied,
                     "fallback_chain": fallback_chain,
+                    "backup_id": tx.backup_id,
                     "warnings": warnings,
                     "notices": notices,
                     "post_apply_notes": post_apply_notes,
@@ -2039,6 +2060,9 @@ def reapply(json_output: bool) -> None:
                 success=tx.success,
             )
             return
+
+        if tx.backup_id:
+            console.print(f"[green]Snapshot created: {tx.backup_id}[/green]")
 
         if reapply_succeeded:
             set_current_profile(
@@ -2160,6 +2184,9 @@ def verify(profile_name: str, json_output: bool) -> None:
                     )
 
         _print_manual_setup_steps(result.get("manual_steps"))
+        unverified_line = format_unverified_handlers(result.get("unverified_handlers"))
+        if unverified_line:
+            console.print(f"\n[dim]{unverified_line}[/dim]")
 
     except ValueError as e:
         if json_output:
@@ -2821,7 +2848,7 @@ def config(init: bool, show: bool) -> None:
         console.print("\nEdit this file to:")
         console.print("  - Override profile settings (profile_overrides)")
         console.print("  - Disable specific handlers (disabled_handlers)")
-        console.print("  - Set logging verbosity (log_level)")
+        console.print("  - Protect or add processes for the launch sweep (process_overrides)")
         return
 
     if show:
@@ -2832,11 +2859,7 @@ def config(init: bool, show: bool) -> None:
 
         console.print(Panel("Current Configuration", style="bold blue"))
         cfg = config_manager.config
-        console.print(f"  backup_dir: {cfg.backup_dir}")
-        console.print(f"  auto_backup: {cfg.auto_backup}")
-        console.print(f"  log_level: {cfg.log_level}")
-        console.print(f"  default_profile: {cfg.default_profile or '(none)'}")
-        console.print(f"  confirm_destructive: {cfg.confirm_destructive}")
+        console.print(f"  max_backups: {cfg.max_backups}")
 
         if cfg.disabled_handlers:
             console.print(f"  disabled_handlers: {', '.join(cfg.disabled_handlers)}")

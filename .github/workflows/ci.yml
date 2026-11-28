@@ -81,9 +81,6 @@ jobs:
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
-    # About 1,170 existing mypy errors (2026-11). Reported, but not allowed to
-    # fail the run until that backlog is cleared; remove this line then.
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
@@ -100,5 +97,9 @@ jobs:
           pip install mypy types-PyYAML
 
       - name: Run mypy
+        # About 1,170 existing mypy errors (2026-11). The step reports them in
+        # its log without turning the check red; remove this line once the
+        # backlog is cleared so new type errors fail the job again.
+        continue-on-error: true
         run: |
           mypy abso/ --ignore-missing-imports --no-error-summary

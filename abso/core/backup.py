@@ -551,10 +551,11 @@ class BackupManager:
 
         Scans backups newest-first and returns the first with backup_type
         "pre_apply" or None (old backups without metadata). Falls back to
-        latest if no typed backups exist.
+        the newest other backup if none exists. A "pre_reapply" snapshot holds
+        a profile's applied state and is never returned.
 
         Returns:
-            Path to baseline backup or None if no backups exist.
+            Path to baseline backup or None if no usable backup exists.
         """
         backups = self.list_backups()
         if not backups:
@@ -565,8 +566,11 @@ class BackupManager:
             if backup_type in ("pre_apply", None):
                 return self.backup_dir / backup["id"]
 
-        # All backups have non-pre_apply types; fall back to latest
-        return self.backup_dir / backups[0]["id"]
+        # No pre_apply snapshot exists; fall back to the newest other one.
+        for backup in backups:
+            if backup.get("backup_type") != "pre_reapply":
+                return self.backup_dir / backup["id"]
+        return None
 
     def _get_latest_backup(self) -> Path | None:
         """Get the path to the latest backup.

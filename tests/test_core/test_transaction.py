@@ -677,3 +677,85 @@ def test_transaction_can_fail_capability_blocker_without_fallback(tmp_path: Path
     assert tx.apply_result is not None
     assert tx.apply_result.error == blocker
     assert any(cp.phase == "validate" and cp.status == "failed" for cp in tx.checkpoints)
+
+
+def test_snapshot_only_captures_one_restore_point_and_skips_baseline(tmp_path: Path) -> None:
+    """Same-profile repair: a pre_reapply snapshot, no anchor, no baseline restore."""
+    applier = _make_applier()
+    applier.apply_profile.return_value = ApplyResult(
+        success=True, changed_settings=["RegistrySettingsHandler.game_priority"]
+    )
+    applier.verify_profile.return_value = {"all_active": True, "handlers": {}}
+    compliance = MagicMock()
+    compliance.evaluate.return_value = _non_critical_compliance_report()
+
+    with (
+        patch("abso.core.transaction.BackupManager") as mock_backup_cls,
+        patch("abso.core.transaction.get_config") as mock_get_config,
+    ):
+        mock_get_config.return_value.max_backups = 20
+        snapshot_manager = mock_backup_cls.return_value
+        snapshot_manager.create_backup.return_value = "reapply-123"
+        snapshot_manager.prune.return_value = []
+        tx = ProfileTransactionManager(
+            tmp_path, applier=applier, compliance_engine=compliance
+        ).execute("test-profile", create_backup=False, snapshot_only=True)
+
+    mock_backup_cls.assert_called_once_with(tmp_path)
+    snapshot_manager.create_backup.assert_called_once_with(
+        profile_id="test-profile", backup_type="pre_reapply"
+    )
+    snapshot_manager.get_baseline_backup.assert_not_called()
+    snapshot_manager.restore_backup.assert_not_called()
+    assert tx.success is True
+    assert tx.backup_id == "reapply-123"
+    assert tx.rollback_backup_id is None
+
+
+@pytest.mark.parametrize("critical", [False, True])
+def test_snapshot_only_never_rolls_back_a_partial_repair(tmp_path: Path, critical: bool) -> None:
+    """Handlers that were repaired stay repaired when another one fails."""
+    applier = _make_applier()
+    applier.apply_profile.return_value = ApplyResult(
+        success=False,
+        error="late handler failure",
+        changed_settings=["RegistrySettingsHandler.game_priority"],
+        failed_settings=["NvidiaSettingsHandler: failed"],
+    )
+    applier.verify_profile.return_value = {"all_active": False, "handlers": {}}
+    report = _non_critical_compliance_report()
+    report.has_critical = critical
+    compliance = MagicMock()
+    compliance.evaluate.return_value = report
+
+    with (
+        patch("abso.core.transaction.BackupManager") as mock_backup_cls,
+        patch("abso.core.transaction.get_config") as mock_get_config,
+    ):
+        mock_get_config.return_value.max_backups = 20
+        snapshot_manager = mock_backup_cls.return_value
+        snapshot_manager.create_backup.return_value = "reapply-123"
+        snapshot_manager.prune.return_value = []
+        tx = ProfileTransactionManager(
+            tmp_path, applier=applier, compliance_engine=compliance
+        ).execute("test-profile", create_backup=False, snapshot_only=True)
+
+    snapshot_manager.restore_backup.assert_not_called()
+    assert tx.rollback_attempted is False
+    assert tx.state == "failed"
+    assert tx.error == "late handler failure"
+    assert tx.backup_id == "reapply-123"
+
+
+def test_snapshot_only_fails_before_any_write_when_the_snapshot_fails(tmp_path: Path) -> None:
+    applier = _make_applier()
+
+    with patch("abso.core.transaction.BackupManager") as mock_backup_cls:
+        mock_backup_cls.return_value.create_backup.side_effect = OSError("disk full")
+        tx = ProfileTransactionManager(tmp_path, applier=applier).execute(
+            "test-profile", create_backup=False, snapshot_only=True
+        )
+
+    applier.apply_profile.assert_not_called()
+    assert tx.success is False
+    assert "disk full" in (tx.error or "")

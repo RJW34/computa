@@ -692,3 +692,25 @@ def test_prune_never_deletes_setup_baseline(tmp_path):
         "2026-01-04_000000",
         "2026-01-05_000000",
     }
+
+
+def test_baseline_selection_never_returns_a_reapply_snapshot(tmp_path):
+    """A pre_reapply snapshot holds a profile's applied state, not a baseline."""
+
+    def write(backup_id: str, backup_type: str) -> None:
+        folder = tmp_path / backup_id
+        folder.mkdir()
+        (folder / "manifest.json").write_text(
+            json.dumps({"timestamp": backup_id, "backup_type": backup_type, "components": {}}),
+            encoding="utf-8",
+        )
+
+    manager = BackupManager(tmp_path)
+    write("2026-01-03_000000", "pre_reapply")
+    assert manager.get_baseline_backup() is None  # nothing usable to fall back to
+
+    write("2026-01-02_000000", "manual")
+    assert manager.get_baseline_backup() == tmp_path / "2026-01-02_000000"
+
+    write("2026-01-01_000000", "pre_apply")
+    assert manager.get_baseline_backup() == tmp_path / "2026-01-01_000000"

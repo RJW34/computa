@@ -423,25 +423,15 @@ class ABSOConfig:
     """ABSO configuration settings.
 
     Attributes:
-        backup_dir: Directory for storing backups
-        auto_backup: Whether to automatically create backups before applying
-        log_level: Logging verbosity (DEBUG, INFO, WARNING, ERROR)
-        default_profile: Default profile to apply if none specified
+        max_backups: Backups kept by automatic pruning (setup baselines are
+            always kept and do not count)
         profile_overrides: Custom settings overrides per profile
-        custom_profiles: User-defined custom profiles
         disabled_handlers: List of handler names to skip during apply
-        confirm_destructive: Whether to prompt before destructive operations
     """
 
-    backup_dir: str = "backups"
-    auto_backup: bool = True
     max_backups: int = 20
-    log_level: str = "INFO"
-    default_profile: str | None = None
     profile_overrides: dict[str, ProfileOverrides] = field(default_factory=dict)
-    custom_profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
     disabled_handlers: list[str] = field(default_factory=list)
-    confirm_destructive: bool = True
     ddci: DDCIConfig = field(default_factory=DDCIConfig)
     color: ColorConfig = field(default_factory=ColorConfig)
     standby_list: StandbyListConfig = field(default_factory=StandbyListConfig)
@@ -479,12 +469,26 @@ class ABSOConfig:
 # Adding a new field to ABSOConfig automatically makes it a known config key.
 _ABSO_CONFIG_KNOWN_KEYS: frozenset[str] = frozenset(f.name for f in dataclasses.fields(ABSOConfig))
 
+# Keys older config files (and the old default template) set that nothing ever
+# read. They are still accepted so existing files keep loading, but ignored.
+_RETIRED_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "backup_dir",
+        "auto_backup",
+        "log_level",
+        "default_profile",
+        "custom_profiles",
+        "confirm_destructive",
+    }
+)
+
+# Config files already warned about in this process; the config is loaded many
+# times per command and one line is enough.
+_retired_key_warnings: set[Path] = set()
+
 
 class ConfigManager:
     """Manages ABSO configuration files."""
-
-    # Valid log levels
-    VALID_LOG_LEVELS: set[str] = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
     # Known handler names
     KNOWN_HANDLERS: set[str] = {
@@ -624,20 +628,9 @@ class ConfigManager:
 # Per-game Windows optimization
 # See docs/API.md for configuration options
 
-# Directory for storing backups (relative to working directory)
-backup_dir: backups
-
-# Automatically create backup before applying profiles
-auto_backup: true
-
-# Logging verbosity: DEBUG, INFO, WARNING, ERROR, CRITICAL
-log_level: INFO
-
-# Default profile to use if none specified (optional)
-# default_profile: slippi-melee
-
-# Prompt before destructive operations
-confirm_destructive: true
+# How many backups automatic pruning keeps. The setup baseline is always
+# kept and does not count toward this number.
+# max_backups: 20
 
 # Handlers to disable (skip during apply)
 # disabled_handlers:
@@ -659,18 +652,8 @@ confirm_destructive: true
 #     cpu_affinity:
 #       strategy: p_cores_only
 
-# Custom profiles (advanced) — see also ~/.abso/profiles/ for YAML profiles
-# custom_profiles:
-#   my-game:
-#     display_name: "My Custom Game"
-#     description: "Custom profile for my game"
-#     optimization_target: "latency-focused no-sync"
-#     handlers:
-#       WindowsSettingsHandler:
-#         game_mode: true
-#         game_bar: false
-#       NvidiaSettingsHandler:
-#         preset: minimum_latency
+# Your own game profiles are YAML files in ~/.abso/profiles/
+# (create one with `computa profile-create`).
 
 # DDC/CI monitor Adaptive Sync control (OFF by default)
 # Only enable if your monitor's controller board is supported.
@@ -725,33 +708,10 @@ confirm_destructive: true
 
         warnings: list[str] = []
 
-        # Validate log level
-        if config.log_level.upper() not in self.VALID_LOG_LEVELS:
-            raise ConfigValidationError(
-                f"Invalid log_level: {config.log_level}",
-                details=f"Must be one of: {', '.join(self.VALID_LOG_LEVELS)}",
-            )
-
-        # Validate backup directory
-        backup_path = Path(config.backup_dir)
-        if backup_path.exists() and not backup_path.is_dir():
-            raise ConfigValidationError(
-                f"backup_dir exists but is not a directory: {config.backup_dir}"
-            )
-
         # Validate disabled handlers
         for handler in config.disabled_handlers:
             if handler not in self.KNOWN_HANDLERS:
                 warnings.append(f"Unknown handler in disabled_handlers: {handler}")
-
-        # Validate default profile
-        if config.default_profile:
-            from abso.core.applier import ProfileApplier
-            from abso.profiles.catalog import resolve_profile_id
-
-            canonical_default_profile = resolve_profile_id(config.default_profile)
-            if canonical_default_profile not in ProfileApplier.PROFILES:
-                warnings.append(f"Unknown default_profile: {config.default_profile}")
 
         # Validate profile overrides reference existing profiles
         if config.profile_overrides:
@@ -816,16 +776,20 @@ confirm_destructive: true
         # Check for unknown keys. The known-key set is derived from ABSOConfig
         # fields so config validation cannot drift when new top-level options
         # are added.
-        unknown_keys = set(data.keys()) - _ABSO_CONFIG_KNOWN_KEYS
+        retired_keys = sorted(set(data.keys()) & _RETIRED_CONFIG_KEYS)
+        if retired_keys and self.config_path not in _retired_key_warnings:
+            _retired_key_warnings.add(self.config_path)
+            logger.warning(
+                "%s sets %s, which no longer has any effect; remove it from the file.",
+                self.config_path,
+                ", ".join(retired_keys),
+            )
+
+        unknown_keys = set(data.keys()) - _ABSO_CONFIG_KNOWN_KEYS - _RETIRED_CONFIG_KEYS
         if unknown_keys:
             logger.warning(f"Unknown configuration keys: {unknown_keys}")
 
         # Validate types
-        if "auto_backup" in data and not isinstance(data["auto_backup"], bool):
-            raise ConfigValidationError(
-                "Invalid type for auto_backup", details="Must be a boolean (true/false)"
-            )
-
         if "disabled_handlers" in data and not isinstance(data["disabled_handlers"], list):
             raise ConfigValidationError(
                 "Invalid type for disabled_handlers", details="Must be a list of handler names"

@@ -1235,6 +1235,127 @@ disabled_handlers:
         assert result["all_active"] is True
         assert result["handlers"] == {}
 
+    def test_verify_names_handlers_that_have_settings_but_no_readback(self):
+        """all_active cannot vouch for a handler with no verify_active; name it instead."""
+
+        class _NoReadback:
+            def __init__(self, applicable: bool = True) -> None:
+                self._applicable = applicable
+
+            def is_applicable(self) -> bool:
+                return self._applicable
+
+        class ColorProfileSettingsHandler(_NoReadback):
+            pass
+
+        class AmdSettingsHandler(_NoReadback):  # no Radeon GPU on this machine
+            pass
+
+        class CpuAffinityHandler(_NoReadback):  # disabled in abso.yaml
+            pass
+
+        class TimerSettingsHandler(_NoReadback):  # the profile gives it no settings
+            pass
+
+        verified = MagicMock()
+        verified.__class__.__name__ = "WindowsSettingsHandler"
+        verified.verify_active.return_value = {"all_active": True, "settings": {}}
+        handlers = [
+            verified,
+            ColorProfileSettingsHandler(),
+            AmdSettingsHandler(applicable=False),
+            CpuAffinityHandler(),
+            TimerSettingsHandler(),
+        ]
+        settings_by_handler = {
+            "WindowsSettingsHandler": {"game_mode": True},
+            "ColorProfileSettingsHandler": {"digital_vibrance": 50},
+            "AmdSettingsHandler": {"anti_lag": True},
+            "CpuAffinityHandler": {"strategy": "p_cores_only"},
+            "TimerSettingsHandler": {},
+        }
+
+        mock_profile = MagicMock()
+        mock_profile.get_handlers.return_value = handlers
+        mock_profile.get_settings.side_effect = lambda name: settings_by_handler[name]
+
+        applier = ProfileApplier(
+            skip_linting=True, skip_stability_gate=True, skip_network_scope=True
+        )
+        applier._profiles["test-profile"] = mock_profile
+        ProfileApplier.PROFILES["test-profile"] = type(mock_profile)
+
+        try:
+            with patch("abso.core.applier.ConfigManager") as mock_config_manager:
+                config = mock_config_manager.return_value
+                config.is_handler_disabled.side_effect = lambda name: name == "CpuAffinityHandler"
+                config.get_profile_overrides.return_value = None
+
+                result = applier.verify_profile("test-profile", reboot_pending=False)
+        finally:
+            del ProfileApplier.PROFILES["test-profile"]
+
+        assert result["unverified_handlers"] == ["ColorProfileSettingsHandler"]
+        assert result["all_active"] is True
+        assert list(result["handlers"]) == ["WindowsSettingsHandler"]
+
+    def test_apply_surfaces_authoring_lint_warnings_without_blocking(self):
+        """The profile's author must see these; other lint warnings stay counted only."""
+        from abso.core.linter import LintIssue, LintResult, LintSeverity
+
+        mock_handler = MagicMock()
+        mock_handler.__class__.__name__ = "WindowsSettingsHandler"
+        mock_handler.apply.return_value = {"success": True}
+        mock_handler.preflight.return_value = {"success": True}
+
+        mock_profile = MagicMock()
+        mock_profile.get_handlers.return_value = [mock_handler]
+        mock_profile.get_settings.return_value = {"game_mode": True}
+        mock_profile.has_in_game_settings.return_value = False
+        mock_profile.validate_settings.return_value = []
+        mock_profile.executable_hints = []
+
+        lint_result = LintResult(profile_id="test-profile", passed=True)
+        lint_result.add_issue(LintIssue(
+            code="REFLEX_GUIDANCE_NOT_MANUAL",
+            severity=LintSeverity.WARNING,
+            message="In-game setting reads as if Reflex is applied for you",
+        ))
+        lint_result.add_issue(LintIssue(
+            code="NVIDIA_LLM_ULTRA_DX12",
+            severity=LintSeverity.WARNING,
+            message="an existing settings-combination warning",
+        ))
+
+        applier = ProfileApplier(
+            skip_rollback_guard=True,
+            skip_stability_gate=True,
+            skip_network_scope=True,
+            skip_multimon_detection=True,
+            skip_capability_checks=True,
+        )
+        applier._profiles["test-profile"] = mock_profile
+        ProfileApplier.PROFILES["test-profile"] = type(mock_profile)
+
+        try:
+            with (
+                patch("abso.core.applier.ConfigManager") as mock_config_manager,
+                patch.object(applier._linter, "lint", return_value=lint_result),
+            ):
+                mock_config_manager.return_value.is_handler_disabled.return_value = False
+                mock_config_manager.return_value.get_profile_overrides.return_value = None
+
+                result = applier.apply_profile("test-profile")
+        finally:
+            del ProfileApplier.PROFILES["test-profile"]
+
+        assert result.success is True
+        mock_handler.apply.assert_called_once()
+        assert result.lint_warnings == 2
+        assert result.warnings == [
+            "Profile lint: In-game setting reads as if Reflex is applied for you"
+        ]
+
     def test_apply_with_profile_overrides(self):
         """Test profile application applies overrides from config."""
         from abso.core.config import ProfileOverrides

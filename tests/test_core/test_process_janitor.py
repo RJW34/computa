@@ -251,7 +251,7 @@ def test_janitor_refuses_to_sweep_when_config_is_unreadable(
     assert "refused to sweep protected image" in honored.warnings[0]
 
     # One unrelated invalid value makes the whole file fail to load.
-    config_file.write_text('auto_backup: "yes"\n' + protect, encoding="utf-8")
+    config_file.write_text("disabled_handlers: not_a_list\n" + protect, encoding="utf-8")
     refused = ProcessJanitor().sweep(["Slack.exe"])
 
     mock_stop.assert_not_called()

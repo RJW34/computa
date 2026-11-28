@@ -12,12 +12,24 @@ SUPPORTED_PENDING_APPLY_SETTINGS = frozenset(
     {
         "GraphicsSettingsHandler.mpo_disabled",
         "GraphicsSettingsHandler.disable_global_fso",
+        "GraphicsSettingsHandler.game_dvr_behavior",
+        "GraphicsSettingsHandler.disable_auto_color_management",
         "WindowsSettingsHandler.game_mode",
     }
 )
 
+# GPU MSI keys carry the device id (``msi:VEN_...``), so they match by prefix.
+_MSI_DEVICE_PREFIX = "InterruptModeHandler.msi:"
+# Reported instead of a device key when no GPU PCI instance could be resolved.
+# There is nothing to write in that state, so it is never a supported action.
+_MSI_UNRESOLVED = "InterruptModeHandler.msi_mode"
+
 # Handlers are invoked in this order; each receives only its own actions.
-_PENDING_APPLY_HANDLER_ORDER = ("GraphicsSettingsHandler", "WindowsSettingsHandler")
+_PENDING_APPLY_HANDLER_ORDER = (
+    "GraphicsSettingsHandler",
+    "WindowsSettingsHandler",
+    "InterruptModeHandler",
+)
 
 
 def build_pending_apply_actions(
@@ -30,6 +42,7 @@ def build_pending_apply_actions(
         str(setting)
         for setting in pending_apply
         if str(setting) not in SUPPORTED_PENDING_APPLY_SETTINGS
+        and not str(setting).startswith(_MSI_DEVICE_PREFIX)
     ]
 
     actions: list[dict[str, Any]] = []
@@ -79,6 +92,52 @@ def build_pending_apply_actions(
             }
         )
 
+    if "GraphicsSettingsHandler.game_dvr_behavior" in pending_apply:
+        setting_info = (handler_result.get("settings") or {}).get("game_dvr_behavior") or {}
+        target = setting_info.get("target")
+        if isinstance(target, bool) or not isinstance(target, int):
+            return (
+                [],
+                unsupported,
+                "Verifier did not provide an integer Game DVR behavior target for "
+                "GraphicsSettingsHandler.game_dvr_behavior",
+            )
+        actions.append(
+            {
+                "profile": profile_name,
+                "pending_setting": "GraphicsSettingsHandler.game_dvr_behavior",
+                "handler": "GraphicsSettingsHandler",
+                "apply_setting": "game_dvr_behavior",
+                "target": target,
+                "reboot_gated": False,
+                "description": "Write the Windows Game DVR fullscreen behavior value only",
+            }
+        )
+
+    if "GraphicsSettingsHandler.disable_auto_color_management" in pending_apply:
+        # The readback is reported as auto_color_management/target_enabled;
+        # the apply key is its inverse.
+        setting_info = (handler_result.get("settings") or {}).get("auto_color_management") or {}
+        target_enabled = setting_info.get("target_enabled")
+        if not isinstance(target_enabled, bool):
+            return (
+                [],
+                unsupported,
+                "Verifier did not provide a boolean Auto Color Management target for "
+                "GraphicsSettingsHandler.disable_auto_color_management",
+            )
+        actions.append(
+            {
+                "profile": profile_name,
+                "pending_setting": "GraphicsSettingsHandler.disable_auto_color_management",
+                "handler": "GraphicsSettingsHandler",
+                "apply_setting": "disable_auto_color_management",
+                "target": not target_enabled,
+                "reboot_gated": False,
+                "description": "Write the Windows Auto Color Management state only",
+            }
+        )
+
     if "WindowsSettingsHandler.game_mode" in pending_apply:
         windows_result = (verify_result.get("handlers") or {}).get("WindowsSettingsHandler") or {}
         setting_info = (windows_result.get("settings") or {}).get("game_mode") or {}
@@ -102,6 +161,40 @@ def build_pending_apply_actions(
             }
         )
 
+    if _MSI_UNRESOLVED in pending_apply:
+        return (
+            [],
+            unsupported,
+            "GPU MSI mode cannot be repaired by a write: no GPU PCI instance was "
+            "resolved (WMI unavailable?). Fix device detection, then verify again.",
+        )
+
+    interrupt_settings = (
+        (verify_result.get("handlers") or {}).get("InterruptModeHandler") or {}
+    ).get("settings") or {}
+    for setting in pending_apply:
+        if not str(setting).startswith(_MSI_DEVICE_PREFIX):
+            continue
+        target = (interrupt_settings.get(str(setting).split(".", 1)[1]) or {}).get("target")
+        if isinstance(target, bool) or target != 1:
+            return (
+                [],
+                unsupported,
+                f"Verifier did not provide an MSI target of 1 for {setting}",
+            )
+        actions.append(
+            {
+                "profile": profile_name,
+                "pending_setting": str(setting),
+                "handler": "InterruptModeHandler",
+                # One handler write covers every GPU instance still not in MSI mode.
+                "apply_setting": "enable_msi",
+                "target": True,
+                "reboot_gated": True,
+                "description": "Write the GPU MSISupported registry value only",
+            }
+        )
+
     return actions, unsupported, None
 
 
@@ -114,6 +207,7 @@ def apply_pending_profile_settings(
     set_current_profile_func: Callable[..., None] | None = None,
     graphics_handler_factory: Callable[[], Any] | None = None,
     windows_handler_factory: Callable[[], Any] | None = None,
+    interrupt_handler_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Apply narrowly-supported pending verifier fixes without a full transaction."""
     profile_name = resolve_profile_id(profile_name) or profile_name
@@ -181,6 +275,12 @@ def apply_pending_profile_settings(
             from abso.settings.graphics import GraphicsSettingsHandler
 
             return GraphicsSettingsHandler
+        if handler_name == "InterruptModeHandler":
+            if interrupt_handler_factory is not None:
+                return interrupt_handler_factory
+            from abso.settings.interrupt_mode import InterruptModeHandler
+
+            return InterruptModeHandler
         if windows_handler_factory is not None:
             return windows_handler_factory
         from abso.settings.windows import WindowsSettingsHandler
@@ -203,7 +303,11 @@ def apply_pending_profile_settings(
         result["changed_settings"].extend(f"{handler_name}.{key}" for key in changed_keys)
         if handler_result.get("requires_reboot", False):
             result["requires_reboot"] = True
-            result["reboot_reasons"].append(handler_name)
+            # MSI verification looks for its own reason string, so prefer the
+            # handler's reasons over the bare handler name.
+            result["reboot_reasons"].extend(
+                handler_result.get("reboot_reasons") or [handler_name]
+            )
         result["notices"].extend(str(item) for item in (handler_result.get("notices") or []))
         result["warnings"].extend(str(item) for item in (handler_result.get("warnings") or []))
         if not handler_result.get("success", False):

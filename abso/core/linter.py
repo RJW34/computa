@@ -20,6 +20,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# Rules about how a profile is written rather than how its settings combine.
+# Every built-in profile satisfies them (the profile test suite enforces that),
+# so in practice they fire for user YAML profiles, and apply surfaces their
+# messages instead of only counting them.
+AUTHORING_WARNING_CODES = frozenset(
+    {
+        "REFLEX_CLAIMED_BUT_NOT_ENFORCED",
+        "REFLEX_GUIDANCE_NOT_MANUAL",
+        "STRICT_PROFILE_WINDOWED_COMPOSITOR_FLAGS",
+    }
+)
+
+
 class LintSeverity(Enum):
     """Severity levels for lint issues."""
     ERROR = "error"      # Hard error - abort apply
@@ -143,6 +156,8 @@ class ProfileLinter:
         self._check_power_sanity(profile, settings_map, result)
         self._check_emulator_vrr(profile, settings_map, result)
         self._check_xbox_mode_conflicts(profile, result)
+        self._check_reflex_honesty(profile, result)
+        self._check_windowed_compositor_flags(profile, settings_map, result)
 
         # Log results
         if result.has_errors:
@@ -664,6 +679,102 @@ class ProfileLinter:
         has_hdr = any(ind in name_lower or ind in desc_lower for ind in hdr_indicators)
 
         return has_sdr and not has_hdr
+
+    def _check_reflex_honesty(self, profile: BaseProfile, result: LintResult) -> None:
+        """A profile that does not write the Reflex toggle must not imply it does.
+
+        ``requires_reflex`` only keeps driver low-latency mode off. Unless a
+        config handler writes the in-game key (``enforces_reflex_in_config``),
+        the user has to enable Reflex themselves, and the guidance must say so.
+        """
+        if not profile.requires_reflex or profile.enforces_reflex_in_config:
+            return
+
+        description = (profile.description or "").lower()
+        for fragment in (
+            "reflex applied",
+            "reflex on+boost by abso",
+            "abso enables reflex",
+            "abso applies reflex",
+        ):
+            if fragment in description:
+                result.add_issue(LintIssue(
+                    code="REFLEX_CLAIMED_BUT_NOT_ENFORCED",
+                    severity=LintSeverity.WARNING,
+                    message=(
+                        f"Description says {fragment!r}, but this profile does not "
+                        "write the in-game Reflex setting"
+                    ),
+                    setting_path="description",
+                ))
+
+        for entry in profile.get_in_game_settings():
+            if "reflex" not in str(entry.get("setting", "")).lower():
+                continue
+            value = str(entry.get("value", "")).lower()
+            reason = str(entry.get("reason", "")).lower()
+            # "Off" entries state that nothing is enforced; they need no caveat.
+            if any(marker in value for marker in ("off", "disabled", "do not enable")):
+                continue
+            if "manually" in value or "manually" in reason:
+                continue
+            result.add_issue(LintIssue(
+                code="REFLEX_GUIDANCE_NOT_MANUAL",
+                severity=LintSeverity.WARNING,
+                message=(
+                    f"In-game setting '{entry.get('setting')}' reads as if Reflex is "
+                    "applied for you; this profile does not write it, so the value or "
+                    "reason should say it is set manually"
+                ),
+                setting_path="in_game_settings",
+            ))
+
+    def _check_windowed_compositor_flags(
+        self,
+        profile: BaseProfile,
+        settings_map: dict[str, dict[str, Any]],
+        result: LintResult,
+    ) -> None:
+        """Strict lanes must not switch on the windowed compositor path by accident.
+
+        ``windowed_optimizations`` / ``vrr_optimize`` belong to borderless,
+        capture-safe, desktop and browser lanes. A strict lane may use them only
+        when it declares the overlay-free windowed VRR path explicitly.
+        """
+        from abso.profiles.profile_bases import WebGLBaseProfile
+
+        if (profile.optimization_target or "").lower() in {"productivity", "browser_game"}:
+            return
+        if isinstance(profile, WebGLBaseProfile) or getattr(profile, "is_capture_safe", False):
+            return
+
+        nvidia_settings = settings_map.get("NvidiaSettingsHandler", {})
+        requirements = getattr(profile, "display_path_requirements", None)
+        if (
+            getattr(requirements, "require_overlay_free_path", False) is True
+            and str(nvidia_settings.get("global_vrr_mode") or "").strip().lower()
+            == "fullscreen_and_windowed"
+        ):
+            return
+
+        windows_settings = settings_map.get("WindowsSettingsHandler", {})
+        forced = [
+            key
+            for key in ("windowed_optimizations", "vrr_optimize")
+            if key in windows_settings and windows_settings[key] is not False
+        ]
+        if forced:
+            result.add_issue(LintIssue(
+                code="STRICT_PROFILE_WINDOWED_COMPOSITOR_FLAGS",
+                severity=LintSeverity.WARNING,
+                message=(
+                    f"WindowsSettingsHandler sets {' and '.join(forced)} on a strict "
+                    "(not capture-safe, not browser, not desktop) profile; that turns "
+                    "on the Windows windowed compositor path, which only borderless "
+                    "or capture lanes should opt into"
+                ),
+                setting_path="WindowsSettingsHandler." + forced[0],
+            ))
 
     def _check_xbox_mode_conflicts(
         self,

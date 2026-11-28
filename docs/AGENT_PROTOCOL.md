@@ -381,8 +381,15 @@ module. Keep future work on these paths inside the shared helpers:
   later boot.
 - `abso/core/profile_status.py` owns compact profile verification summaries
   shared by `state --json --verify`, health, tray, and GUI status.
-- `abso/core/pending_apply.py` owns narrow targeted remediations such as
-  `GraphicsSettingsHandler.mpo_disabled`.
+- `abso/core/pending_apply.py` owns narrow targeted remediations. Supported
+  pending keys: `GraphicsSettingsHandler.mpo_disabled`, `.disable_global_fso`,
+  `.game_dvr_behavior`, `.disable_auto_color_management`,
+  `WindowsSettingsHandler.game_mode`, and per-device GPU MSI keys
+  (`InterruptModeHandler.msi:<device>`, reboot-gated like MPO). Each is a
+  single-key write whose target comes from the verifier's own output. Any
+  other pending key still fails closed, as does
+  `InterruptModeHandler.msi_mode` (no GPU PCI instance resolved, so there is
+  nothing a write could repair).
 - `abso/core/config.py` owns default config discovery. Keep source checkout
   behavior (`./abso.yaml`) and installed tray/GUI behavior
   (`%LOCALAPPDATA%\AdaptiveBattleStationOptimizer\abso.yaml`) aligned before
