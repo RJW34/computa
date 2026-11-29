@@ -38,6 +38,15 @@ def format_manual_step(step: dict[str, Any]) -> str:
     return message
 
 
+def format_unverified_handlers(handlers: Any) -> str | None:
+    """One line naming handlers whose settings were applied without a readback."""
+    if not isinstance(handlers, (list, tuple)) or not handlers:
+        return None
+    return "Applied without a readback (not verified): " + ", ".join(
+        str(handler) for handler in handlers
+    )
+
+
 def summarize_profile_verification(
     profile_name: str,
     verify_result: dict[str, Any],
@@ -73,6 +82,8 @@ def summarize_profile_verification(
         "pending_reboot_gated_settings": pending_reboot_gated,
         "mismatched_handlers": mismatched_handlers,
         "manual_steps": manual_steps,
+        # Applied but with no readback; "active" does not cover these.
+        "unverified_handlers": list(verify_result.get("unverified_handlers") or []),
     }
 
 
@@ -100,5 +111,6 @@ def build_profile_verification_summary(
             "pending_reboot_gated_settings": [],
             "mismatched_handlers": [],
             "manual_steps": [],
+            "unverified_handlers": [],
             "error": str(exc),
         }

@@ -8,6 +8,57 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-11-27 - audit follow-up)
+- `apply-pending` now repairs three more drifted settings with single-key
+  writes: `GraphicsSettingsHandler.game_dvr_behavior`,
+  `GraphicsSettingsHandler.disable_auto_color_management`, and per-device GPU
+  MSI mode (reboot-gated, like MPO). Previously any of these left the active
+  profile unrepairable until you switched away and back. Other keys still fail
+  closed, as does MSI when no GPU PCI instance can be resolved.
+- A same-profile apply or `reapply` now takes a `pre_reapply` snapshot first,
+  so `restore latest` can undo it. The snapshot is never used as a baseline,
+  and a failed reapply is not rolled back: handlers already repaired stay
+  repaired. `apply --no-backup` still skips it.
+- Six `abso.yaml` keys that nothing ever read are gone from the default
+  template, the example file and `config --show`: `backup_dir`, `auto_backup`,
+  `log_level`, `default_profile`, `custom_profiles`, `confirm_destructive`.
+  Files that still set them load as before and log one warning naming them.
+- Verification output now lists `unverified_handlers`: handlers that were
+  given settings but have no readback (color profile and vibrance, display
+  color range, CPU affinity, NVIDIA notifications, and AMD driver settings on
+  a Radeon machine). `all_active` keeps its meaning. Shown by `state --verify`,
+  `verify` and the health payload; the tray and GUI do not show it yet.
+- Two profile-authoring rules that existed only as tests of built-in profiles
+  are now linter warnings for every profile, including user YAML: Reflex
+  guidance must say the setting is manual unless the profile writes it, and a
+  strict lane must not switch on the windowed compositor flags. They never
+  block an apply; their text is included in the apply warnings.
+- Tests: the tray state-resolution fixtures hardcoded a `-04:00` offset and
+  only passed on a machine in US Eastern time. CI: the mypy allowance moved
+  from the job to the step so the check reports without showing red.
+
+### Fixed (2026-11-27 - independent audit corrections)
+- `uninstall` could not find the setup baseline. The state reader dropped
+  `baseline_backup_id`, a profile apply rewrote the state file without it, and
+  routine pruning deleted the baseline snapshot after ten profile switches.
+  The state keys now survive reads and applies, and `baseline` backups are
+  exempt from pruning and from the retention count.
+- A handler listed in `disabled_handlers` was skipped by apply but still
+  verified and pre-checked, so disabling a critical handler rolled back every
+  apply. Verify and preflight now skip it too.
+- `launch --restore-on-exit` reported failure on every NVIDIA machine because
+  the never-restorable NVIDIA component counted as an incomplete restore. It
+  now fails only on handlers computa promises to restore and lists the rest
+  as a warning.
+- The launch-time process sweep ran with an empty protect list when
+  `abso.yaml` could not be loaded. It now stops nothing and reports why.
+- Tests: the suite errored on every test in a fresh clone (missing
+  `.pytest-runtime/`), picked up the developer's `~/.abso/profiles`, and had
+  one disk-speed-dependent timing assertion.
+- CI: the matrix job ran on Linux where pywin32 cannot install, lint required
+  Black formatting the project does not use, and mypy's existing backlog
+  failed every run (now reported without failing the run).
+
 ### Added (2026-05 — Win11 25H2 26200.8457 cumulative adaptation)
 - `abso/utils/os_release.py` — `OsRelease` snapshot with
   `at_least(build, ubr)` build-floor comparisons; cached per-process.

@@ -205,6 +205,10 @@ class AmdSettingsHandler(SettingsHandler):
         """
         return "partial"
 
+    def is_applicable(self) -> bool:
+        """Every method here is a no-op without a Radeon GPU."""
+        return self.is_amd_gpu_present()
+
     def detect(self) -> dict[str, Any]:
         """Detect AMD GPU presence and current driver/software settings.
 

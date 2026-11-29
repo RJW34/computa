@@ -24,7 +24,7 @@ from abso.core.exceptions import (
     ProfileNotFoundError,
 )
 from abso.core.fallback_controller import FallbackController
-from abso.core.linter import LintResult, ProfileLinter
+from abso.core.linter import AUTHORING_WARNING_CODES, LintResult, ProfileLinter
 from abso.core.multimon_detector import MultiMonitorDetector, MultiMonitorResult
 from abso.core.network_scope import NetworkScopeManager, NetworkScopeResult
 from abso.core.overlay_manager import OverlayManager
@@ -273,6 +273,11 @@ class ProfileApplier:
             lint_result = self._linter.lint(profile)
             result.lint_result = lint_result
             result.lint_warnings = len(lint_result.warnings)
+            # Other lint warnings are only counted; these describe how the
+            # profile itself is written, so its author needs to read them.
+            for issue in lint_result.warnings:
+                if issue.code in AUTHORING_WARNING_CODES:
+                    self._append_unique(result.warnings, f"Profile lint: {issue.message}")
 
             if lint_result.has_errors and not self.force_aggressive:
                 error_codes = [e.code for e in lint_result.errors]
@@ -831,11 +836,12 @@ class ProfileApplier:
     ) -> list[str]:
         """Run handler preflight checks before any apply side effects."""
         failures: list[str] = []
+        config_manager = ConfigManager()
 
         for handler in profile.get_handlers():
             handler_name = handler.__class__.__name__
             settings = final_settings.get(handler_name, {})
-            if not settings:
+            if not settings or config_manager.is_handler_disabled(handler_name):
                 continue
 
             try:
@@ -1031,6 +1037,9 @@ class ProfileApplier:
             "handlers": {},
             "pending_apply_settings": [],
             "pending_reboot_gated_settings": [],
+            # Handlers that were given settings but have no readback at all.
+            # all_active says nothing about them, so they are named instead.
+            "unverified_handlers": [],
         }
         if lint_result is not None:
             results["lint_warnings"] = len(lint_result.warnings)
@@ -1061,12 +1070,16 @@ class ProfileApplier:
         for handler in profile.get_handlers():
             handler_name = handler.__class__.__name__
 
-            # Only check handlers that have verify_active method
-            if not hasattr(handler, "verify_active"):
+            # Apply skips handlers disabled in abso.yaml; verifying them here
+            # would report the skipped settings as a (critical) mismatch.
+            settings = final_settings_map.get(handler_name, {})
+            if not settings or config_manager.is_handler_disabled(handler_name):
                 continue
 
-            settings = final_settings_map.get(handler_name, {})
-            if not settings:
+            # Only check handlers that have verify_active method
+            if not hasattr(handler, "verify_active"):
+                if handler.is_applicable():
+                    results["unverified_handlers"].append(handler_name)
                 continue
 
             try:
@@ -1108,6 +1121,8 @@ class ProfileApplier:
             results.pop("pending_reboot_gated_settings", None)
         if not results.get("manual_steps"):
             results.pop("manual_steps", None)
+        if not results["unverified_handlers"]:
+            results.pop("unverified_handlers", None)
 
         return results
 

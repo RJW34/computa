@@ -12,6 +12,7 @@ import logging
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -323,8 +324,11 @@ class FrameTimeBenchmark:
 
         Search order:
         1. Manually configured path (via :meth:`set_presentmon_path`).
-        2. Well-known installation directories.
-        3. ``PATH`` environment variable (``PresentMon.exe`` then
+        2. ``tools/presentmon/`` next to computa (the install root for a
+           frozen build, the repository root for a source checkout). Release
+           binaries carry their version in the name, so the highest wins.
+        3. Well-known installation directories.
+        4. ``PATH`` environment variable (``PresentMon.exe`` then
            ``presentmon-cli.exe``).
 
         Returns:
@@ -342,13 +346,23 @@ class FrameTimeBenchmark:
                 self._presentmon_path,
             )
 
-        # 2. Well-known paths.
+        # 2. A copy kept next to computa.
+        if getattr(sys, "frozen", False):
+            app_root = Path(sys.executable).resolve().parent
+        else:
+            app_root = Path(__file__).resolve().parents[2]
+        bundled = sorted((app_root / "tools" / "presentmon").glob("PresentMon*.exe"))
+        if bundled:
+            logger.debug("Found PresentMon at %s", bundled[-1])
+            return bundled[-1]
+
+        # 3. Well-known paths.
         for candidate in _PRESENTMON_SEARCH_PATHS:
             if candidate.is_file():
                 logger.debug("Found PresentMon at %s", candidate)
                 return candidate
 
-        # 3. Search PATH.
+        # 4. Search PATH.
         for name in _PRESENTMON_CLI_NAMES:
             found = shutil.which(name)
             if found is not None:
@@ -358,8 +372,9 @@ class FrameTimeBenchmark:
         raise PresentMonNotFoundError(
             "PresentMon is not installed",
             details=(
-                "Install PresentMon from https://github.com/GameTechDev/PresentMon "
-                "or set the path manually via set_presentmon_path()."
+                "Put the PresentMon console executable from "
+                "https://github.com/GameTechDev/PresentMon/releases in "
+                "tools\\presentmon next to computa, or on PATH as PresentMon.exe."
             ),
         )
 
@@ -398,7 +413,9 @@ class FrameTimeBenchmark:
             str(presentmon),
             "--process_name", process_name,
             "--terminate_after_timed",
-            "--timed_duration", str(duration_seconds),
+            # PresentMon's option is --timed. An unrecognized option makes it
+            # print usage and exit with an error, so the name must be exact.
+            "--timed", str(duration_seconds),
             "--output_file", str(csv_path),
         ]
 
@@ -523,7 +540,11 @@ class FrameTimeBenchmark:
             if ft > 0.0:
                 frame_times.append(ft)
 
-            if _safe_int(_row_get_ci(row, "Dropped") or "0") == 1:
+            # 1.x has a Dropped column; 2.x reports DisplayedTime "NA" instead.
+            if (
+                _safe_int(_row_get_ci(row, "Dropped") or "0") == 1
+                or _row_get_ci(row, "DisplayedTime").strip().upper() == "NA"
+            ):
                 dropped_count += 1
 
         total_frames = len(frame_times)

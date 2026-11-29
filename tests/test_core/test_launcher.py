@@ -6,7 +6,14 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from abso.core.applier import ApplyResult
-from abso.core.launcher import LaunchTarget, launch_profile, launch_profile_without_apply
+from abso.core.backup import BackupRestoreSummary
+from abso.core.launcher import (
+    LaunchResult,
+    LaunchTarget,
+    _restore_launch_backup,
+    launch_profile,
+    launch_profile_without_apply,
+)
 
 
 def test_launch_profile_uses_transaction_fallback_profile_for_target(tmp_path: Path) -> None:
@@ -90,3 +97,45 @@ def test_launch_profile_without_apply_skips_transaction_manager(tmp_path: Path) 
     assert result.transaction.apply_result is None
     assert result.to_dict()["transaction"]["state"] == "skipped_apply"
     assert result.process_id == 1234
+
+
+def _restore_result(summary) -> LaunchResult:
+    result = LaunchResult(success=True, profile_id="p", transaction=MagicMock())
+    with patch("abso.core.launcher.BackupManager") as manager_cls:
+        manager_cls.return_value.restore_backup.return_value = summary
+        _restore_launch_backup(result, Path("unused"), "2026-01-01_000000")
+    return result
+
+
+def test_restore_on_exit_succeeds_when_only_unrestorable_handlers_are_skipped() -> None:
+    """NVIDIA settings are never restorable; that alone must not fail the restore."""
+    summary = BackupRestoreSummary(
+        backup_id="2026-01-01_000000",
+        restored_components=["WindowsSettingsHandler"],
+        skipped_components=[
+            {"handler": "NvidiaSettingsHandler", "reason": "backup_unavailable", "blocking": False}
+        ],
+    )
+
+    result = _restore_result(summary)
+
+    assert result.restored is True
+    assert result.restore_error is None
+    assert "NvidiaSettingsHandler" in result.warnings[0]
+
+
+def test_restore_on_exit_fails_when_a_restorable_handler_fails() -> None:
+    summary = BackupRestoreSummary(
+        backup_id="2026-01-01_000000",
+        skipped_components=[
+            {"handler": "NvidiaSettingsHandler", "reason": "backup_unavailable", "blocking": False}
+        ],
+        failed_components=[
+            {"handler": "PowerSettingsHandler", "reason": "restore_failed", "blocking": True}
+        ],
+    )
+
+    result = _restore_result(summary)
+
+    assert result.restored is False
+    assert result.restore_error == "Restore incomplete for handlers: PowerSettingsHandler"

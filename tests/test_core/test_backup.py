@@ -577,12 +577,13 @@ class TestParallelBackupScan:
         ]
         with patch("abso.core.backup._get_backup_handlers", return_value=handlers):
             manager = BackupManager(tmp_path)
-            start = time_mod.perf_counter()
-            manager.create_backup()
-            elapsed = time_mod.perf_counter() - start
+            backup_id = manager.create_backup()
 
-        # Sequential would need >= 0.6 s; parallel should finish well under that.
-        assert elapsed < 0.45
+        # Sequential would need >= 600 ms. Read the scan's own wall time: timing
+        # the whole call also counts component writes, which alone exceed the
+        # margin on a slow disk.
+        manifest = json.loads((tmp_path / backup_id / "manifest.json").read_text())
+        assert manifest["scan_wall_ms"] < 450
 
     def test_worker_env_override_forces_sequential(self, tmp_path, monkeypatch):
         """ABSO_BACKUP_SCAN_WORKERS=1 uses the in-thread sequential path."""
@@ -664,3 +665,52 @@ class TestParallelBackupScan:
         from abso.settings.base import SettingsHandler
 
         assert SettingsHandler.backup_requires_main_thread is False
+
+
+def test_prune_never_deletes_setup_baseline(tmp_path):
+    """Baselines are exempt from retention and do not use up the limit."""
+
+    def write(backup_id: str, backup_type: str) -> None:
+        folder = tmp_path / backup_id
+        folder.mkdir()
+        (folder / "manifest.json").write_text(
+            json.dumps({"timestamp": backup_id, "backup_type": backup_type, "components": {}}),
+            encoding="utf-8",
+        )
+
+    write("2026-01-01_000000", "baseline")  # oldest of all
+    for day in range(2, 6):
+        write(f"2026-01-{day:02d}_000000", "pre_apply")
+
+    deleted = BackupManager(tmp_path).prune(max_backups=3)
+
+    assert deleted == ["2026-01-02_000000"]
+    remaining = {item["id"] for item in BackupManager(tmp_path).list_backups()}
+    assert remaining == {
+        "2026-01-01_000000",
+        "2026-01-03_000000",
+        "2026-01-04_000000",
+        "2026-01-05_000000",
+    }
+
+
+def test_baseline_selection_never_returns_a_reapply_snapshot(tmp_path):
+    """A pre_reapply snapshot holds a profile's applied state, not a baseline."""
+
+    def write(backup_id: str, backup_type: str) -> None:
+        folder = tmp_path / backup_id
+        folder.mkdir()
+        (folder / "manifest.json").write_text(
+            json.dumps({"timestamp": backup_id, "backup_type": backup_type, "components": {}}),
+            encoding="utf-8",
+        )
+
+    manager = BackupManager(tmp_path)
+    write("2026-01-03_000000", "pre_reapply")
+    assert manager.get_baseline_backup() is None  # nothing usable to fall back to
+
+    write("2026-01-02_000000", "manual")
+    assert manager.get_baseline_backup() == tmp_path / "2026-01-02_000000"
+
+    write("2026-01-01_000000", "pre_apply")
+    assert manager.get_baseline_backup() == tmp_path / "2026-01-01_000000"

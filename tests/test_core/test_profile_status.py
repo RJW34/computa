@@ -38,6 +38,7 @@ def test_summarize_profile_verification_reports_pending_apply_first() -> None:
         "pending_reboot_gated_settings": ["OtherHandler.setting"],
         "mismatched_handlers": ["GraphicsSettingsHandler"],
         "manual_steps": [],
+        "unverified_handlers": [],
     }
 
 
@@ -118,3 +119,26 @@ def test_build_profile_verification_summary_surfaces_verify_errors() -> None:
     assert summary["all_active"] is False
     assert summary["status"] == "error"
     assert summary["error"] == "verify failed"
+
+
+def test_summary_names_unverified_handlers_without_changing_status() -> None:
+    """Handlers with no readback are reported, but "active" keeps its meaning."""
+    from abso.core.profile_status import format_unverified_handlers
+
+    summary = summarize_profile_verification(
+        "overwatch2-gsync-hdr-capture",
+        {
+            "all_active": True,
+            "handlers": {"WindowsSettingsHandler": {"all_active": True}},
+            "unverified_handlers": ["ColorProfileSettingsHandler", "CpuAffinityHandler"],
+        },
+    )
+
+    assert summary["all_active"] is True
+    assert summary["status"] == "active"
+    assert summary["unverified_handlers"] == ["ColorProfileSettingsHandler", "CpuAffinityHandler"]
+    assert format_unverified_handlers(summary["unverified_handlers"]) == (
+        "Applied without a readback (not verified): "
+        "ColorProfileSettingsHandler, CpuAffinityHandler"
+    )
+    assert format_unverified_handlers([]) is None

@@ -395,7 +395,9 @@ NEVER_KILL_IMAGES: frozenset[str] = frozenset(
 )
 
 
-def _load_user_process_overrides() -> tuple[frozenset[str], tuple[str, ...]]:
+def _load_user_process_overrides(
+    *, strict: bool = False
+) -> tuple[frozenset[str], tuple[str, ...]]:
     """Read per-machine process overrides from ``abso.yaml``.
 
     Returns a ``(protect, kill)`` pair where ``protect`` is a lowercased
@@ -404,8 +406,10 @@ def _load_user_process_overrides() -> tuple[frozenset[str], tuple[str, ...]]:
     empty if the config file is absent or has no ``process_overrides``
     section.
 
-    Failures are silent (return empty) so a malformed user config never
-    breaks the janitor on a live machine.
+    Failures return empty by default so a malformed user config never breaks
+    killset and catalog listing. ``strict=True`` re-raises instead:
+    :class:`ProcessJanitor` must not stop anything when it cannot tell what
+    the user protected.
     """
     try:
         from abso.core.config import get_config
@@ -417,6 +421,8 @@ def _load_user_process_overrides() -> tuple[frozenset[str], tuple[str, ...]]:
         protect_raw = list(getattr(overrides, "protect", []) or [])
         kill_raw = list(getattr(overrides, "kill", []) or [])
     except Exception as exc:
+        if strict:
+            raise
         logger.debug("Skipping user process overrides (load failed): %s", exc)
         return frozenset(), ()
 
@@ -433,7 +439,14 @@ class ProcessJanitor:
     """Stops latency-impacting processes against a profile-supplied killset."""
 
     def __init__(self) -> None:
-        user_protect, _ = _load_user_process_overrides()
+        # Set when abso.yaml could not be read: the user's protect list is then
+        # unknown, and sweep() refuses rather than kill what they asked to keep.
+        self._config_error: str | None = None
+        try:
+            user_protect, _ = _load_user_process_overrides(strict=True)
+        except Exception as exc:  # noqa: BLE001 - any load failure means "unknown"
+            user_protect = frozenset()
+            self._config_error = str(exc) or type(exc).__name__
         # Merge built-in NEVER_KILL with user-declared protect list so a
         # misconfigured profile + an in-flight agentic editor cannot collide.
         self._never_kill = NEVER_KILL_IMAGES | user_protect
@@ -450,6 +463,16 @@ class ProcessJanitor:
             Structured result with stopped / not_running / failed buckets.
         """
         result = ProcessSweepResult()
+        if self._config_error:
+            warning = (
+                "Process sweep skipped: abso.yaml could not be read, so the "
+                f"process protect list is unknown ({self._config_error}). "
+                "Nothing was stopped; fix the config file."
+            )
+            result.warnings.append(warning)
+            logger.warning(warning)
+            return result
+
         seen: set[str] = set()
 
         # One process-table snapshot for the whole sweep. Killsets run to ~60

@@ -8,12 +8,22 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from abso.profiles.yaml_loader import YAMLProfileLoader
+
+# Built-in catalog only. A developer's own ~/.abso/profiles would otherwise join
+# the catalog (the applier builds its registry at import) and change snapshot,
+# catalog-cache and invariant results from one machine to the next.
+YAMLProfileLoader.USER_PROFILES_DIR = Path(__file__).resolve().parent / "_no_user_profiles"
+
 
 def pytest_configure(config):
     """Use a per-process temp root so parallel pytest invocations do not collide."""
     if getattr(config.option, "basetemp", None):
         return
     runtime_root = Path(__file__).resolve().parents[1] / ".pytest-runtime"
+    # pytest creates basetemp without parents; the root is gitignored, so it is
+    # absent on a fresh clone and every tmp_path test would error at setup.
+    runtime_root.mkdir(exist_ok=True)
     config.option.basetemp = str(runtime_root / f"pytest-{os.getpid()}")
 
 

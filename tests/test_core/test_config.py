@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,29 +47,18 @@ class TestABSOConfig:
         """Test default configuration values."""
         config = ABSOConfig()
 
-        assert config.backup_dir == "backups"
-        assert config.auto_backup is True
-        assert config.log_level == "INFO"
-        assert config.default_profile is None
+        assert config.max_backups == 20
         assert config.profile_overrides == {}
-        assert config.custom_profiles == {}
         assert config.disabled_handlers == []
-        assert config.confirm_destructive is True
 
     def test_custom_values(self):
         """Test configuration with custom values."""
         config = ABSOConfig(
-            backup_dir="my_backups",
-            auto_backup=False,
-            log_level="DEBUG",
-            default_profile="slippi-melee",
+            max_backups=5,
             disabled_handlers=["ServicesSettingsHandler"],
         )
 
-        assert config.backup_dir == "my_backups"
-        assert config.auto_backup is False
-        assert config.log_level == "DEBUG"
-        assert config.default_profile == "slippi-melee"
+        assert config.max_backups == 5
         assert "ServicesSettingsHandler" in config.disabled_handlers
 
     def test_profile_overrides_conversion(self):
@@ -220,8 +210,8 @@ class TestConfigManager:
         manager = ConfigManager(tmp_path / "nonexistent.yaml")
         config = manager.load()
 
-        assert config.backup_dir == "backups"
-        assert config.auto_backup is True
+        assert config.max_backups == 20
+        assert config.disabled_handlers == []
 
     def test_load_empty_file(self, tmp_path):
         """Test loading empty file returns defaults."""
@@ -231,15 +221,13 @@ class TestConfigManager:
         manager = ConfigManager(config_path)
         config = manager.load()
 
-        assert config.backup_dir == "backups"
+        assert config.max_backups == 20
 
     def test_load_valid_yaml(self, tmp_path):
         """Test loading valid YAML configuration."""
         config_path = tmp_path / "config.yaml"
         config_path.write_text("""
-backup_dir: custom_backups
-auto_backup: false
-log_level: DEBUG
+max_backups: 7
 disabled_handlers:
   - ServicesSettingsHandler
 """)
@@ -247,9 +235,7 @@ disabled_handlers:
         manager = ConfigManager(config_path)
         config = manager.load()
 
-        assert config.backup_dir == "custom_backups"
-        assert config.auto_backup is False
-        assert config.log_level == "DEBUG"
+        assert config.max_backups == 7
         assert "ServicesSettingsHandler" in config.disabled_handlers
 
     def test_load_invalid_yaml(self, tmp_path):
@@ -277,12 +263,12 @@ disabled_handlers:
         config_path = tmp_path / "config.yaml"
         manager = ConfigManager(config_path)
 
-        config = ABSOConfig(backup_dir="saved_backups")
+        config = ABSOConfig(max_backups=7)
         manager.save(config)
 
         assert config_path.exists()
         content = config_path.read_text()
-        assert "saved_backups" in content
+        assert "max_backups: 7" in content
 
     def test_save_preserves_values(self, tmp_path):
         """Test saved values can be loaded back."""
@@ -290,18 +276,14 @@ disabled_handlers:
         manager = ConfigManager(config_path)
 
         original = ABSOConfig(
-            backup_dir="my_backups",
-            auto_backup=False,
-            log_level="WARNING",
+            max_backups=7,
             disabled_handlers=["Handler1", "Handler2"],
         )
         manager.save(original)
 
         loaded = manager.load()
 
-        assert loaded.backup_dir == "my_backups"
-        assert loaded.auto_backup is False
-        assert loaded.log_level == "WARNING"
+        assert loaded.max_backups == 7
         assert loaded.disabled_handlers == ["Handler1", "Handler2"]
 
     def test_create_default(self, tmp_path):
@@ -313,9 +295,18 @@ disabled_handlers:
 
         assert config_path.exists()
         content = config_path.read_text()
-        assert "backup_dir: backups" in content
-        assert "auto_backup: true" in content
         assert "# computa Configuration" in content
+        # The template must not advertise keys that nothing reads.
+        for retired in (
+            "backup_dir",
+            "auto_backup",
+            "log_level",
+            "default_profile",
+            "custom_profiles",
+            "confirm_destructive",
+        ):
+            assert retired not in content
+        assert ConfigManager(config_path).load() == ABSOConfig()
 
     def test_validate_valid_config(self, tmp_path):
         """Test validation of valid configuration."""
@@ -326,15 +317,6 @@ disabled_handlers:
 
         assert warnings == []
 
-    def test_validate_invalid_log_level(self, tmp_path):
-        """Test validation rejects invalid log level."""
-        manager = ConfigManager(tmp_path / "config.yaml")
-        config = ABSOConfig(log_level="INVALID")
-
-        with pytest.raises(ConfigValidationError) as exc_info:
-            manager.validate(config)
-
-        assert "log_level" in str(exc_info.value)
 
     def test_validate_unknown_handler_warning(self, tmp_path):
         """Test validation warns about unknown handlers."""
@@ -346,23 +328,7 @@ disabled_handlers:
         assert len(warnings) == 1
         assert "UnknownHandler" in warnings[0]
 
-    def test_validate_unknown_profile_warning(self, tmp_path):
-        """Test validation warns about unknown default profile."""
-        manager = ConfigManager(tmp_path / "config.yaml")
-        config = ABSOConfig(default_profile="unknown-game")
 
-        warnings = manager.validate(config)
-
-        assert any("unknown-game" in w for w in warnings)
-
-    def test_validate_default_profile_accepts_known_alias(self, tmp_path):
-        """Default profile validation should accept aliases that resolve."""
-        manager = ConfigManager(tmp_path / "config.yaml")
-        config = ABSOConfig(default_profile="rivals2")
-
-        warnings = manager.validate(config)
-
-        assert not any("default_profile" in warning for warning in warnings)
 
     def test_validate_profile_override_accepts_known_alias(self, tmp_path):
         """Profile override validation should accept retired aliases that resolve."""
@@ -466,7 +432,7 @@ disabled_handlers:
     def test_config_property_caches(self, tmp_path):
         """Test config property caches loaded config."""
         config_path = tmp_path / "config.yaml"
-        config_path.write_text("backup_dir: test")
+        config_path.write_text("max_backups: 7")
 
         manager = ConfigManager(config_path)
 
@@ -481,10 +447,10 @@ disabled_handlers:
         cwd = tmp_path / "repo"
         cwd.mkdir()
         cwd_config = cwd / DEFAULT_CONFIG_NAME
-        cwd_config.write_text("backup_dir: repo_backups", encoding="utf-8")
+        cwd_config.write_text("max_backups: 7", encoding="utf-8")
         installed_config = local_root / "AdaptiveBattleStationOptimizer" / DEFAULT_CONFIG_NAME
         installed_config.parent.mkdir(parents=True)
-        installed_config.write_text("backup_dir: installed_backups", encoding="utf-8")
+        installed_config.write_text("max_backups: 8", encoding="utf-8")
 
         monkeypatch.chdir(cwd)
         with patch.dict("os.environ", {"LOCALAPPDATA": str(local_root)}, clear=False):
@@ -525,7 +491,7 @@ profile_overrides:
     def test_default_path_honors_env_override(self, tmp_path, monkeypatch):
         """ABSO_CONFIG should pin config discovery for support/debug sessions."""
         env_config = tmp_path / "pinned.yaml"
-        env_config.write_text("backup_dir: pinned", encoding="utf-8")
+        env_config.write_text("max_backups: 7", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
 
         with patch.dict("os.environ", {"ABSO_CONFIG": str(env_config)}, clear=False):
@@ -541,16 +507,16 @@ class TestConvenienceFunctions:
         with patch.object(Path, "exists", return_value=False):
             config = get_config()
 
-        assert config.backup_dir == "backups"
+        assert config.max_backups == 20
 
     def test_load_config_with_path(self, tmp_path):
         """Test load_config with explicit path."""
         config_path = tmp_path / "custom.yaml"
-        config_path.write_text("backup_dir: custom")
+        config_path.write_text("max_backups: 7")
 
         config = load_config(config_path)
 
-        assert config.backup_dir == "custom"
+        assert config.max_backups == 7
 
 
 class TestConfigWithProfileOverrides:
@@ -606,7 +572,7 @@ class TestConfigEdgeCases:
         """Test loading config with unknown keys logs warning."""
         config_path = tmp_path / "config.yaml"
         config_path.write_text("""
-backup_dir: test
+max_backups: 7
 unknown_key: value
 another_unknown: 123
 """)
@@ -615,33 +581,31 @@ another_unknown: 123
         # Should load without error, just log warning
         config = manager.load()
 
-        assert config.backup_dir == "test"
+        assert config.max_backups == 7
 
-    def test_backup_dir_is_file(self, tmp_path):
-        """Test validation fails if backup_dir is a file."""
-        # Create a file where backup_dir should be
-        (tmp_path / "backups").write_text("not a directory")
 
+    def test_retired_keys_still_load_with_one_warning(self, tmp_path, caplog):
+        """Old files set keys nothing ever read; they must load and be named once."""
         config_path = tmp_path / "config.yaml"
-        config_path.write_text(f"backup_dir: {tmp_path / 'backups'}")
+        config_path.write_text(
+            "backup_dir: backups\n"
+            'auto_backup: "yes"\n'  # even a value of the wrong type is ignored
+            "log_level: INFO\n"
+            "confirm_destructive: true\n"
+            "max_backups: 7\n"
+        )
 
-        manager = ConfigManager(config_path)
-        config = manager.load()
+        with caplog.at_level(logging.WARNING, logger="abso.core.config"):
+            first = ConfigManager(config_path).load()
+            ConfigManager(config_path).load()
 
-        with pytest.raises(ConfigValidationError):
-            manager.validate(config)
-
-    def test_invalid_auto_backup_type(self, tmp_path):
-        """Test validation fails for non-boolean auto_backup."""
-        config_path = tmp_path / "config.yaml"
-        config_path.write_text('auto_backup: "yes"')  # String, not boolean
-
-        manager = ConfigManager(config_path)
-
-        with pytest.raises(ConfigValidationError) as exc_info:
-            manager.load()
-
-        assert "auto_backup" in str(exc_info.value)
+        assert first.max_backups == 7
+        assert not hasattr(first, "auto_backup")
+        messages = [record.getMessage() for record in caplog.records]
+        retired = [m for m in messages if "no longer has any effect" in m]
+        assert len(retired) == 1
+        assert "auto_backup, backup_dir, confirm_destructive, log_level" in retired[0]
+        assert not any("Unknown configuration keys" in m for m in messages)
 
     def test_invalid_disabled_handlers_type(self, tmp_path):
         """Test validation fails for non-list disabled_handlers."""

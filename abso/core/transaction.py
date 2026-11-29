@@ -173,8 +173,16 @@ class ProfileTransactionManager:
         requested_profile_id: str | None = None,
         fallback_chain: list[dict[str, str]] | None = None,
         allow_capability_fallback: bool = True,
+        snapshot_only: bool = False,
     ) -> TransactionResult:
-        """Run full transactional apply flow."""
+        """Run full transactional apply flow.
+
+        ``snapshot_only`` is the same-profile repair mode, used with
+        ``create_backup=False``: one ``pre_reapply`` snapshot is captured so
+        ``restore`` can undo the reapply, but there is no baseline restore and
+        no automatic rollback, so handlers that were repaired stay repaired
+        even when another one fails.
+        """
         canonical_profile_id = resolve_profile_id(profile_id) or profile_id
         requested = requested_profile_id or canonical_profile_id
         chain = list(fallback_chain or [])
@@ -251,6 +259,7 @@ class ProfileTransactionManager:
                     requested_profile_id=requested,
                     fallback_chain=next_chain,
                     allow_capability_fallback=allow_capability_fallback,
+                    snapshot_only=snapshot_only,
                 )
 
             tx.state = "failed"
@@ -375,13 +384,15 @@ class ProfileTransactionManager:
                 return tx
 
         backup_manager: BackupManager | None = None
-        if create_backup:
+        if create_backup or snapshot_only:
             try:
                 self.backup_dir.mkdir(parents=True, exist_ok=True)
                 backup_manager = BackupManager(self.backup_dir)
                 tx.backup_id = backup_manager.create_backup(
                     profile_id=canonical_profile_id,
-                    backup_type="pre_apply",
+                    # pre_reapply captures a profile's applied state, so it is
+                    # a restore point only and never becomes a baseline.
+                    backup_type="pre_apply" if create_backup else "pre_reapply",
                 )
                 tx.add_checkpoint("backup", "ok", f"Backup created: {tx.backup_id}")
 
@@ -478,7 +489,8 @@ class ProfileTransactionManager:
         )
 
         should_rollback = bool(
-            rollback_target_id
+            create_backup
+            and rollback_target_id
             and rollback_manager
             and (
                 (has_critical and self.auto_rollback_on_critical)

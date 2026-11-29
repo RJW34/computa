@@ -901,3 +901,33 @@ def test_write_health_bundle_creates_zip(tmp_path: Path) -> None:
 
     assert archive.exists()
     assert archive.suffix == ".zip"
+
+
+def test_build_health_report_lists_unverified_handlers_without_warning(tmp_path: Path) -> None:
+    """Handlers with no readback are named, but do not turn a clean check into a warning."""
+    state_file = tmp_path / ".abso_state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "current_profile": "overwatch2-gsync-hdr-capture",
+                "reboot_pending": False,
+                "reboot_reasons": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    report = _build_health_report_with_mocks(
+        tmp_path,
+        state_file,
+        verify_result={
+            "profile": "overwatch2-gsync-hdr-capture",
+            "all_active": True,
+            "unverified_handlers": ["ColorProfileSettingsHandler"],
+        },
+    )
+
+    profile_check = report["checks"]["profile_verify"]
+    assert profile_check["status"] == "ok"
+    assert "warnings" not in profile_check
+    assert profile_check["data"]["unverified_handlers"] == ["ColorProfileSettingsHandler"]

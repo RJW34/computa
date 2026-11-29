@@ -108,6 +108,15 @@ class SettingsHandler(ABC):
         """
         return False
 
+    def is_applicable(self) -> bool:
+        """Whether this handler can act on this machine at all.
+
+        Vendor-specific handlers override this (AMD driver settings are a
+        no-op without a Radeon GPU), so verification can tell "applied but
+        has no readback" from "nothing to apply here".
+        """
+        return True
+
     def preflight(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Validate prerequisites before apply side effects begin.
 
