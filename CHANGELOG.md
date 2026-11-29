@@ -8,6 +8,66 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-11-28 - profile accuracy audit)
+- Slippi profiles wrote four `Dolphin.ini` keys that no Dolphin build reads.
+  `ReduceTimingDispersion` does not exist; `ImmediateXFBEnable` is a `GFX.ini`
+  setting on mainline and absent on Ishiiruka; `RushPresentation` and
+  `SmoothPresentation` are really `RushFramePresentation` and
+  `SmoothEarlyPresentation`. The first two were described as latency settings
+  and reported by `audit`. They are no longer written or claimed. The
+  smooth-presentation key now uses its real name (mainline only), and Rush
+  Frame Presentation is left to the user instead of being forced off. Names
+  were checked against Dolphin's source and an installed Ishiiruka binary.
+  Keys already written to an existing `Dolphin.ini` are left in place; they
+  are inert.
+- The "online game" label is now set for Slippi, Overwatch 2, Counter-Strike 2,
+  Fortnite, Deadlock, Marvel Rivals and Diablo 4 (37 profiles), which only
+  Rivals 2 and Rocket League carried. For these profiles the online-play guard
+  now refuses driver LLM Ultra and Fast Sync, including as `abso.yaml`
+  overrides, and watchdog rules are limited to "demote". No shipped profile
+  uses either setting.
+- Deadlock no longer states Reflex On + Boost as the setting (Boost is
+  optional, as in the other shooters). Marvel Rivals descriptions say what the
+  profile sets instead of "Best-performance", and its guidance now says that
+  both the in-game and the driver frame-rate cap are set.
+- Guidance in 24 profiles no longer points at the NVIDIA Control Panel, which
+  current drivers do not have; it says "NVIDIA driver settings".
+- The two Overwatch 2 SDR G-SYNC profiles carry the same "SDR" label as every
+  other SDR profile.
+
+### Added (2026-11-28 - Game Mode stays on)
+- The tray now notices when Windows Game Mode has been switched off under an
+  active profile and puts it back. Recording software (Medal is the observed
+  case) turns Game Mode off every time it starts, so on a PC that runs one the
+  setting was off after every restart until the next profile apply. The check
+  is one registry read on the tray's existing 10-30 second tick; the repair is
+  the new `repair-game-mode <profile>` command, which writes that one setting
+  and runs no profile verification. It acts once per change and leaves at
+  least ten minutes between repairs, so a tool that keeps switching Game Mode
+  off cannot make the tray start a backend process on every tick.
+
+### Fixed (2026-11-27 - tray profile list)
+- The tray could not update its profile catalog cache once one existed, so a
+  profile added after install (a user YAML profile, for example) never
+  appeared in the tray menu. The swap of the staged file passed `$null` as the
+  backup path, which PowerShell hands to .NET as an empty string and Windows
+  rejects as an illegal path. A test now runs the tray's own function in
+  Windows PowerShell against a temp cache.
+
+### Changed (2026-11-27 - lower load while a game runs)
+- The backend is a one-directory build again (`dist/computa/computa.exe` plus
+  `_internal/`), re-applying the August change that was left out of the
+  v1.1.0 merge. A one-file build unpacks its whole archive on every call;
+  measured start-up of `computa.exe --version` went from about 790 ms to about
+  210 ms. `dist/computa-portable.exe` is the same backend as one file, used
+  for the GUI sidecars and as the portable download. Deploy mirrors the
+  payload, prunes stale `_internal` files, and replaces the launcher last.
+- The session governor (`cpu-balance`) now re-asserts the game's process
+  priority every five minutes itself. The tray no longer launches a backend
+  process for that mid-match while the governor is running; it still sweeps
+  when a killset target respawns, and keeps the periodic sweep for sessions
+  without a governor.
+
 ### Changed (2026-11-27 - audit follow-up)
 - `apply-pending` now repairs three more drifted settings with single-key
   writes: `GraphicsSettingsHandler.game_dvr_behavior`,

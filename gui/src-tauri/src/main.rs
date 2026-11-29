@@ -270,8 +270,17 @@ fn resolve_sidecar_path(
 
     // Support launches from src-tauri, gui, and the project root. Search every
     // modern location before considering stale builds under the legacy name.
+    // The backend is a one-directory build (dist/computa/computa.exe); the
+    // flat dist/ locations are older single-file builds.
     for filename in ["computa.exe", "abso.exe"] {
-        for dir in ["../../dist", "../dist", "dist"] {
+        for dir in [
+            "../../dist/computa",
+            "../dist/computa",
+            "dist/computa",
+            "../../dist",
+            "../dist",
+            "dist",
+        ] {
             let path = Path::new(dir).join(filename);
             if is_file(&path) {
                 return Some(path);
@@ -351,6 +360,14 @@ mod sidecar_tests {
         assert_eq!(
             resolve_available(&["installed/abso.exe", "resources/binaries/computa.exe"]),
             Some(PathBuf::from("resources/binaries/computa.exe")),
+        );
+    }
+
+    #[test]
+    fn development_one_dir_build_wins_over_an_older_single_file_build() {
+        assert_eq!(
+            resolve_available(&["../dist/computa.exe", "../dist/computa/computa.exe"]),
+            Some(PathBuf::from("../dist/computa/computa.exe")),
         );
     }
 

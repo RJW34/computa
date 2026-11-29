@@ -131,7 +131,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -278,7 +278,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -409,7 +409,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -544,7 +544,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -695,7 +695,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -842,7 +842,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -973,7 +973,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -1108,7 +1108,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -1259,7 +1259,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -1406,7 +1406,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -1553,7 +1553,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -1700,7 +1700,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": true,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -2715,7 +2715,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -2860,7 +2860,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3013,7 +3013,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3166,7 +3166,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3319,7 +3319,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3456,7 +3456,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3597,7 +3597,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3620,7 +3620,7 @@
     {
       "id": "marvel-rivals-sdr",
       "display_name": "Marvel Rivals - SDR",
-      "description": "Best-performance SDR profile for 1440p high-refresh competitive play",
+      "description": "Fullscreen G-SYNC SDR Marvel Rivals profile: driver V-SYNC, a refresh - 3 cap in the game and in the driver, frame generation off, and Reflex written to the game's settings file (confirm it in-game).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_plus_native_config",
       "executables": [
@@ -3752,7 +3752,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3771,7 +3771,7 @@
     {
       "id": "marvel-rivals-hdr",
       "display_name": "Marvel Rivals - HDR",
-      "description": "Best-performance HDR profile for OLED / high-refresh competitive play",
+      "description": "Fullscreen G-SYNC Marvel Rivals profile with native HDR output: driver V-SYNC, a refresh - 3 cap in the game and in the driver, frame generation off, and Reflex written to the game's settings file (confirm it in-game).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_plus_native_config",
       "executables": [
@@ -3903,7 +3903,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -3922,7 +3922,7 @@
     {
       "id": "deadlock",
       "display_name": "Deadlock - No Sync SDR",
-      "description": "Latency-focused no-sync SDR Deadlock profile (VSync OFF, VRR OFF). Keeps driver LLM off for Reflex; enable Reflex On + Boost in-game.",
+      "description": "Latency-focused no-sync SDR Deadlock profile (VSync OFF, VRR OFF). Keeps driver LLM off for Reflex; enable Reflex in-game (Boost optional).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_only",
       "executables": [
@@ -4053,7 +4053,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4072,7 +4072,7 @@
     {
       "id": "deadlock-hdr",
       "display_name": "Deadlock - No Sync HDR",
-      "description": "Latency-focused no-sync Deadlock profile with Windows HDR on for OLED desktop comfort (VSync OFF, VRR OFF). Deadlock currently renders SDR; HDR is for the OS composition path, not the game. Enable Reflex On + Boost in-game.",
+      "description": "Latency-focused no-sync Deadlock profile with Windows HDR on for OLED desktop comfort (VSync OFF, VRR OFF). Deadlock currently renders SDR; HDR is for the OS composition path, not the game. Enable Reflex in-game (Boost optional).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_only",
       "executables": [
@@ -4203,7 +4203,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4222,7 +4222,7 @@
     {
       "id": "deadlock-gsync",
       "display_name": "Deadlock - GSYNC SDR",
-      "description": "Tear-free low latency VRR SDR Deadlock profile (VSync safety net, G-SYNC ON). Keeps driver LLM off for Reflex; enable Reflex On + Boost in-game.",
+      "description": "Tear-free low latency VRR SDR Deadlock profile (VSync safety net, G-SYNC ON). Keeps driver LLM off for Reflex; enable Reflex in-game (Boost optional).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_only",
       "executables": [
@@ -4353,7 +4353,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4372,7 +4372,7 @@
     {
       "id": "deadlock-gsync-hdr",
       "display_name": "Deadlock - GSYNC HDR",
-      "description": "Tear-free low latency VRR Deadlock profile with Windows HDR on for OLED desktop comfort (VSync safety net, G-SYNC ON). Deadlock currently renders SDR; HDR is for the OS composition path. Enable Reflex On + Boost in-game.",
+      "description": "Tear-free low latency VRR Deadlock profile with Windows HDR on for OLED desktop comfort (VSync safety net, G-SYNC ON). Deadlock currently renders SDR; HDR is for the OS composition path. Enable Reflex in-game (Boost optional).",
       "optimization_target": "low_latency_high_fps",
       "application_scope": "system_only",
       "executables": [
@@ -4503,7 +4503,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4652,7 +4652,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4801,7 +4801,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -4950,7 +4950,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5083,7 +5083,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5236,7 +5236,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5369,7 +5369,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5523,7 +5523,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5673,7 +5673,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5823,7 +5823,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -5973,7 +5973,7 @@
       },
       "requires_overlay_free_path": true,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -6107,7 +6107,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",
@@ -6245,7 +6245,7 @@
       },
       "requires_overlay_free_path": false,
       "keep_awake_while_gaming": false,
-      "is_online_profile": false,
+      "is_online_profile": true,
       "cpu_partition_policy": "full",
       "background_steer_images": [
         "chrome.exe",

@@ -52,7 +52,7 @@ _HDR_OVERRIDES: dict[str, dict[str, Any]] = {
         # Restore neutral vibrance on the HDR path — the SDR base
         # applies a -5 compensation for wide-gamut SDR-on-OLED, but
         # Windows HDR composition owns gamut mapping and an extra
-        # NVCP pull-down would fight it.
+        # driver vibrance pull-down would fight it.
         "digital_vibrance": 50,
     },
 }
@@ -391,6 +391,11 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
         return "Latency-focused no-sync profile for competitive Melee"
 
     @property
+    def is_online_profile(self) -> bool:
+        # Slippi netplay is rollback netcode; every Slippi lane inherits this.
+        return True
+
+    @property
     def optimization_target(self) -> str:
         return "minimum_latency"
 
@@ -480,11 +485,9 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 "use_deposterize": "False",  # No post-processing
                 "backend_multithreading": "False",
                 "vsync": "False",
-                "reduce_timing_dispersion": "True",  # Ishiiruka-specific: tighter frame timing
                 "timing_variance": "8",
-                "immediate_xfb_enable": "True",
-                "rush_presentation": "False",
-                "smooth_presentation": "False",
+                # Mainline-only; an Ishiiruka netplay build has no such key.
+                "smooth_early_presentation": "False",
                 "sync_gpu": "False",
                 "time_stretching": "False",
                 # Previously documented in get_in_game_settings() but never
@@ -557,7 +560,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
         return settings
 
     def get_in_game_settings(self) -> list[dict[str, str]]:
-        """Get recommended Dolphin and NVCP settings.
+        """Get recommended Dolphin and NVIDIA driver settings.
 
         Latency-focused no-sync settings for competitive Melee.
         Key notes:
@@ -591,7 +594,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
             },
             # === NVIDIA CONTROL PANEL SETTINGS ===
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "G-SYNC",
                 "value": "Off (a tearing tradeoff, not a latency one)",
                 "reason": (
@@ -608,7 +611,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "V-SYNC (global/per-game)",
                 "value": "Off",
                 "reason": (
@@ -616,7 +619,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "Backend-aware (DX11/DX12: On, Vulkan/OpenGL: Off)",
                 "reason": (
@@ -626,19 +629,19 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Threaded Optimization",
                 "value": "Off",
                 "reason": "Reduces driver threading overhead for emulation workloads.",
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Triple Buffering",
                 "value": "Off",
                 "reason": "Only works with VSync and adds latency.",
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Max Frame Rate",
                 "value": "Off",
                 "reason": "No artificial frame limiting.",
@@ -737,13 +740,7 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 "category": "Dolphin.ini [Core]",
                 "setting": "TimingVariance",
                 "value": "8",
-                "reason": "Ishiiruka-specific: reduces frame timing variance.",
-            },
-            {
-                "category": "Dolphin.ini [Core]",
-                "setting": "ReduceTimingDispersion",
-                "value": "True",
-                "reason": "Ishiiruka-specific: tighter frame timing.",
+                "reason": "How far emulated timing may drift before Dolphin resynchronises, in milliseconds (Dolphin's default is 40).",
             },
             {
                 "category": "Dolphin.ini [Core]",
@@ -752,35 +749,26 @@ class SlippiMeleeProfile(EmulatorLatencyBaseProfile):
                 "reason": "GPU sync adds latency - disable.",
             },
             {
-                "category": "Dolphin.ini [Core]",
-                "setting": "ImmediateXFBEnable",
-                "value": "True (default for Melee)",
-                "reason": "Immediately Present XFB - skips frame buffer queue for lower latency.",
-            },
-            {
-                "category": "Dolphin.ini [Core]",
-                "setting": "RushPresentation",
-                "value": "Mainline Dolphin only - check your build first",
+                "category": "Graphics > Advanced (mainline Dolphin only)",
+                "setting": "Rush Frame Presentation",
+                "value": "Your choice - computa does not set it",
                 "reason": (
-                    "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025). "
-                    "Slippi Launcher's netplay Dolphin is historically Ishiiruka-based and "
-                    "does NOT have it. ABSO writes the RushPresentation key regardless, so "
-                    "seeing it in Dolphin.ini proves nothing - confirm the option actually "
-                    "exists under Graphics > Advanced before expecting any effect. Where it "
-                    "IS available it is a real latency win worth A/B testing; this profile "
-                    "keeps it off by default so the no-sync path stays deterministic."
+                    "Rush Frame Presentation shipped in MAINLINE Dolphin 2512 (Dec 2025), "
+                    "saved as RushFramePresentation in Dolphin.ini [Core]. Slippi Launcher's "
+                    "netplay Dolphin is historically Ishiiruka-based and does NOT have it; "
+                    "check for the option under Graphics > Advanced. Where it exists it is "
+                    "worth an A/B test, and computa leaves your setting alone."
                 ),
             },
             {
-                "category": "Dolphin.ini [Core]",
-                "setting": "SmoothPresentation",
-                "value": "False (enforced)",
+                "category": "Dolphin.ini [Core] (mainline Dolphin only)",
+                "setting": "SmoothEarlyPresentation",
+                "value": "False (written by computa; ignored by Ishiiruka builds)",
                 "reason": (
-                    "Smooth Frame Presentation deliberately delays presentation by ~1-2ms, "
-                    "using previous frame times to even out pacing. It exists to stop poorly "
-                    "paced games falling out of a VRR window - it is a pacing aid that COSTS "
-                    "latency, not a latency feature. Wrong choice for a no-sync profile. "
-                    "Slippi Launcher has been observed re-enabling this, so ABSO now audits it."
+                    "Smooth Early Presentation delays presentation slightly, using previous "
+                    "frame times to even out pacing. It is a pacing aid that costs latency, "
+                    "not a latency feature, so this profile keeps it off. Ishiiruka netplay "
+                    "builds have no such setting and ignore the key."
                 ),
             },
             {
@@ -885,10 +873,9 @@ class SlippiMeleeUniversalProfile(SlippiMeleeProfile):
     treat HAGS as a fixed system-level setting.
 
     Tuned for the competitive no-sync path while keeping HAGS fixed.
-    Dolphin's own latency features (Immediately Present XFB, Rush Frame
-    Presentation) provide far greater latency reduction than any HAGS
-    toggle, so fixing HAGS=True avoids unnecessary reboots with no
-    meaningful latency penalty.
+    No latency difference between HAGS on and off has been measured for
+    Dolphin here, so fixing HAGS=True trades an unmeasured setting for
+    not needing a restart on every profile switch.
     """
 
     @property
@@ -1009,12 +996,9 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                 "use_deposterize": "False",
                 "backend_multithreading": "False",
                 "vsync": "True",
-                "reduce_timing_dispersion": "True",
                 "timing_variance": "8",
-                "immediate_xfb_enable": "True",
                 "sync_gpu": "False",
-                "rush_presentation": "False",
-                "smooth_presentation": "False",
+                "smooth_early_presentation": "False",
                 "time_stretching": "False",
                 "efb_access_enable": "False",
                 "enable_gpu_texture_decoding": "True",
@@ -1034,7 +1018,7 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "V-SYNC (global/per-game)",
                 "value": "On",
                 "reason": (
@@ -1043,7 +1027,7 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                 ),
             },
             {
-                "category": "Nvidia Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "On",
                 "reason": (
@@ -1067,20 +1051,12 @@ class SlippiMeleeConsoleParityProfile(SlippiMeleeProfile):
                 "reason": "Keep VSync enabled in Dolphin for stable, console-style frame presentation.",
             },
             {
-                "category": "Dolphin.ini [Core]",
-                "setting": "RushPresentation",
-                "value": "False",
+                "category": "Graphics > Advanced (mainline Dolphin only)",
+                "setting": "Rush Frame Presentation",
+                "value": "Off - set manually if your build has it",
                 "reason": (
-                    "Disables aggressive latency-cutting presentation path to preserve a more console-like feel."
-                ),
-            },
-            {
-                "category": "Dolphin.ini [Core]",
-                "setting": "ImmediateXFBEnable",
-                "value": "True (Slippi default)",
-                "reason": (
-                    "Keep Slippi defaults unless you are running controlled local tests and explicitly "
-                    "understand the compatibility/latency tradeoff."
+                    "For a console-like feel, leave the latency-cutting presentation path off. "
+                    "Only mainline Dolphin has the option; computa does not set it."
                 ),
             },
             {

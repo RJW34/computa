@@ -114,8 +114,8 @@ class _DeadlockBaseProfile(ReflexShooterBaseProfile):
             {
                 "category": "Display",
                 "setting": "NVIDIA Reflex Low Latency",
-                "value": "On + Boost — set the in-game toggle manually; profile requests driver LLM Off",
-                "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+                "value": "On; On + Boost is optional — set the in-game toggle manually; profile requests driver LLM Off",
+                "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
             },
             {
                 "category": "Display",
@@ -158,19 +158,19 @@ class _DeadlockBaseProfile(ReflexShooterBaseProfile):
                 "category": "Display",
                 "setting": "VSync",
                 "value": "Off (in-game)",
-                "reason": "Use NVCP VSync as the VRR safety net; keep the in-game toggle off.",
+                "reason": "The NVIDIA driver V-SYNC this profile sets is the VRR safety net; keep the in-game toggle off.",
             },
             {
                 "category": "Display",
                 "setting": "NVIDIA Reflex Low Latency",
-                "value": "On + Boost — set the in-game toggle manually; profile requests driver LLM Off",
-                "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually toggle 'NVIDIA Reflex Low Latency' to 'On + Boost' in Deadlock's Video settings once to finish setup.",
+                "value": "On; On + Boost is optional — set the in-game toggle manually; profile requests driver LLM Off",
+                "reason": "Applying this profile requests NVIDIA driver LLM Off for native Reflex queue control. ABSO leaves Source 2 video configuration user-owned; manually set 'NVIDIA Reflex Low Latency' to On in Deadlock's Video settings once to finish setup. Boost keeps GPU clocks higher at a power cost and has not been measured as better here; compare before preferring it.",
             },
             {
                 "category": "Display",
                 "setting": "Frame Rate Cap",
                 "value": "Auto (refresh - 3: e.g. 297 @ 300Hz, 237 @ 240Hz, 141 @ 144Hz)",
-                "reason": "Set by ABSO via NVCP to refresh - 3 (Blur Busters G-SYNC 101 convention). Keeps NVCP V-SYNC from engaging while preserving VRR.",
+                "reason": "ABSO sets the NVIDIA driver frame-rate cap to refresh - 3 (Blur Busters G-SYNC 101 convention), which keeps driver V-SYNC from engaging while preserving VRR.",
             },
             {
                 "category": "Graphics",
@@ -240,8 +240,8 @@ class _DeadlockBaseProfile(ReflexShooterBaseProfile):
     def get_post_apply_notes(self) -> list[str]:
         return [
             (
-                "Deadlock manual: set NVIDIA Reflex to On + Boost; keep in-game "
-                "VSync Off and fullscreen exclusive."
+                "Deadlock manual: set NVIDIA Reflex to On (On + Boost is optional); "
+                "keep in-game VSync Off and fullscreen exclusive."
             )
         ]
 
@@ -261,7 +261,7 @@ class DeadlockProfile(_DeadlockBaseProfile):
     def description(self) -> str:
         return (
             "Latency-focused no-sync SDR Deadlock profile (VSync OFF, VRR OFF). "
-            "Keeps driver LLM off for Reflex; enable Reflex On + Boost in-game."
+            "Keeps driver LLM off for Reflex; enable Reflex in-game (Boost optional)."
         )
 
     @property
@@ -318,7 +318,7 @@ class DeadlockHDRProfile(_DeadlockBaseProfile):
             "Latency-focused no-sync Deadlock profile with Windows HDR on for "
             "OLED desktop comfort (VSync OFF, VRR OFF). Deadlock currently "
             "renders SDR; HDR is for the OS composition path, not the game. "
-            "Enable Reflex On + Boost in-game."
+            "Enable Reflex in-game (Boost optional)."
         )
 
     @property
@@ -376,7 +376,7 @@ class DeadlockGSyncProfile(_DeadlockBaseProfile):
     def description(self) -> str:
         return (
             "Tear-free low latency VRR SDR Deadlock profile (VSync safety net, "
-            "G-SYNC ON). Keeps driver LLM off for Reflex; enable Reflex On + Boost in-game."
+            "G-SYNC ON). Keeps driver LLM off for Reflex; enable Reflex in-game (Boost optional)."
         )
 
     @property
@@ -404,7 +404,7 @@ class DeadlockGSyncProfile(_DeadlockBaseProfile):
             "NvidiaSettingsHandler": {
                 "preset": "reflex_gsync",
                 "profile_name": "Deadlock",
-                # Enforce VRR-safe cap automatically (refresh-3) so NVCP
+                # Enforce VRR-safe cap automatically (refresh-3) so driver
                 # VSync stays a safety net and never engages.
                 "auto_vrr_fps_cap": True,
                 # Fullscreen-only VRR matches the strict exclusive lane.
@@ -450,7 +450,7 @@ class DeadlockGSyncHDRProfile(_DeadlockBaseProfile):
             "Tear-free low latency VRR Deadlock profile with Windows HDR on "
             "for OLED desktop comfort (VSync safety net, G-SYNC ON). Deadlock "
             "currently renders SDR; HDR is for the OS composition path. "
-            "Enable Reflex On + Boost in-game."
+            "Enable Reflex in-game (Boost optional)."
         )
 
     @property

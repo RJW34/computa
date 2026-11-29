@@ -24,6 +24,11 @@ class _Diablo4BaseProfile(BaseProfile):
         return "balanced"
 
     @property
+    def is_online_profile(self) -> bool:
+        # Diablo IV has no offline mode.
+        return True
+
+    @property
     def graphics_api(self) -> Literal["dx11", "dx12", "vulkan", "opengl", "unknown"]:
         return "dx12"
 
@@ -168,7 +173,7 @@ class _Diablo4BaseProfile(BaseProfile):
                 # In-game foreground cap at refresh - 3 via auto_vrr_fps_cap.
                 # This is the single VRR limiter; the NVIDIA driver cap is off.
                 # Blur Busters G-SYNC 101: in-game limiter has lower latency
-                # than driver / NVCP / RTSS caps when the game exposes one.
+                # than driver / RTSS caps when the game exposes one.
                 "auto_vrr_fps_cap": True,
                 "limit_background_fps": True,
                 "background_fps_limit": 60,

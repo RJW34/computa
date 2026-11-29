@@ -41,10 +41,9 @@ def _prepare_slippi_config(tmp_path: Path) -> tuple[Path, Path]:
         "\n".join(
             [
                 "[Core]",
-                "ReduceTimingDispersion = False",
-                "ImmediateXFBEnable = True",
-                "RushPresentation = True",
-                "SmoothPresentation = False",
+                "TimingVariance = 40",
+                "RushFramePresentation = True",
+                "SmoothEarlyPresentation = False",
                 "SyncGPU = False",
                 "",
             ]
@@ -58,13 +57,14 @@ def test_apply_only_updates_explicit_dolphin_keys(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
     handler = DolphinConfigHandler()
-    result = handler.apply({"reduce_timing_dispersion": "True"})
+    result = handler.apply({"timing_variance": "8"})
 
     assert result["success"] is True
     content = handler.dolphin_ini.read_text(encoding="utf-8")
-    assert "ReduceTimingDispersion = True" in content
+    assert "TimingVariance = 8" in content
     # Not explicitly requested: should remain unchanged.
-    assert "RushPresentation = True" in content
+    assert "RushFramePresentation = True" in content
+    assert "SmoothEarlyPresentation = False" in content
 
 
 def test_apply_can_set_dolphin_vsync(tmp_path: Path, monkeypatch) -> None:
@@ -79,10 +79,50 @@ def test_apply_can_set_dolphin_vsync(tmp_path: Path, monkeypatch) -> None:
     assert "VSync = True" in content
 
 
+def test_managed_dolphin_core_keys_are_ones_dolphin_actually_reads() -> None:
+    """Key names come from Dolphin's source, not from option labels.
+
+    The handler used to write ReduceTimingDispersion (exists in no build),
+    ImmediateXFBEnable under Dolphin.ini [Core] (mainline keeps it in GFX.ini
+    [Hacks]; Ishiiruka has no such key), and RushPresentation /
+    SmoothPresentation (really RushFramePresentation /
+    SmoothEarlyPresentation). All four were inert on every build while the
+    profiles described two of them as latency settings.
+    """
+    core_keys = {ini_key for ini_key, _section in DolphinConfigHandler.DOLPHIN_KEY_MAP.values()}
+
+    assert core_keys == {
+        "CPUThread",
+        "SyncGPU",
+        "TimingVariance",
+        "TimeStretching",
+        "SmoothEarlyPresentation",
+    }
+
+
+def test_slippi_profiles_never_touch_rush_frame_presentation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A user's own choice of the mainline latency option must survive an apply."""
+    from abso.profiles.slippi_melee import SlippiMeleeProfile
+
+    _prepare_slippi_config(tmp_path)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    handler = DolphinConfigHandler()
+
+    result = handler.apply(SlippiMeleeProfile().get_settings("DolphinConfigHandler"))
+
+    assert result["success"] is True
+    content = handler.dolphin_ini.read_text(encoding="utf-8")
+    assert "RushFramePresentation = True" in content
+    for removed in ("ReduceTimingDispersion", "ImmediateXFBEnable", "RushPresentation", "SmoothPresentation"):
+        assert f"{removed} =" not in content, removed
+
+
 def test_every_managed_key_is_audited_or_explicitly_waived() -> None:
     """No managed key may silently skip audit.
 
-    SmoothPresentation drifted to True in a live config while `abso audit`
+    The smooth-presentation key changed in a live config while `abso audit`
     reported clean, because the old hand-written audit() simply did not look at
     it. Adding a key map entry must now force an audit decision.
     """
@@ -111,7 +151,7 @@ def test_audit_flags_smooth_presentation_enabled(tmp_path: Path, monkeypatch) ->
     dolphin_ini = tmp_path / "Slippi Launcher" / "netplay" / "User" / "Config" / "Dolphin.ini"
     dolphin_ini.write_text(
         dolphin_ini.read_text(encoding="utf-8").replace(
-            "SmoothPresentation = False", "SmoothPresentation = True"
+            "SmoothEarlyPresentation = False", "SmoothEarlyPresentation = True"
         ),
         encoding="utf-8",
     )
@@ -119,9 +159,9 @@ def test_audit_flags_smooth_presentation_enabled(tmp_path: Path, monkeypatch) ->
     issues = DolphinConfigHandler().audit()
 
     flagged = {i["setting"]: i for i in issues}
-    assert "SmoothPresentation" in flagged
-    assert flagged["SmoothPresentation"]["current"] == "True"
-    assert flagged["SmoothPresentation"]["recommended"] == "False"
+    assert "SmoothEarlyPresentation" in flagged
+    assert flagged["SmoothEarlyPresentation"]["current"] == "True"
+    assert flagged["SmoothEarlyPresentation"]["recommended"] == "False"
 
 
 def test_audit_ignores_profile_dependent_and_absent_keys(
@@ -164,7 +204,7 @@ def test_apply_inserts_missing_key_when_absent(tmp_path: Path, monkeypatch) -> N
     gfx_ini = config_dir / "GFX.ini"
     dolphin_ini = config_dir / "Dolphin.ini"
     _write_file(gfx_ini, "[Settings]\nEFBScale = 1\n")
-    _write_file(dolphin_ini, "[Core]\nReduceTimingDispersion = True\n")
+    _write_file(dolphin_ini, "[Core]\nSyncGPU = False\n")
 
     monkeypatch.setenv("APPDATA", str(tmp_path))
     handler = DolphinConfigHandler()
@@ -205,10 +245,8 @@ def test_restore_preserves_renderer_and_other_unmanaged_slippi_choices(
         "GFXBackend = DX11\n"
         "DefaultISO = C:/current/melee.iso\n"
         "SIDevice0 = 12\n"
-        "ReduceTimingDispersion = False\n"
-        "ImmediateXFBEnable = False\n"
-        "RushPresentation = False\n"
-        "SmoothPresentation = True\n"
+        "RushFramePresentation = False\n"
+        "SmoothEarlyPresentation = True\n"
         "SyncGPU = True\n"
         "TimingVariance = 99\n"
         "TimeStretching = True\n"
@@ -230,7 +268,11 @@ def test_restore_preserves_renderer_and_other_unmanaged_slippi_choices(
     assert "DefaultISO = C:/current/melee.iso" in restored_dolphin
     assert "SIDevice0 = 12" in restored_dolphin
     assert "Backend = WASAPI" in restored_dolphin
-    assert "ReduceTimingDispersion = False" in restored_dolphin
+    # Managed: back to the value held in the backup.
+    assert "SmoothEarlyPresentation = False" in restored_dolphin
+    assert "TimingVariance = 40" in restored_dolphin
+    # Not managed: the user's live choice is left as it is.
+    assert "RushFramePresentation = False" in restored_dolphin
 
 
 def test_restore_does_not_recreate_missing_dolphin_files(

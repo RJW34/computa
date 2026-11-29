@@ -276,6 +276,45 @@ class TestCLILaunchKillset:
         assert payload["data"]["result"]["stopped"] == []
 
 
+class TestCLIRepairGameMode:
+    """The tray's unattended Game Mode repair command."""
+
+    def test_repair_game_mode_reports_the_backend_result_as_json(self):
+        repaired = {
+            "success": True,
+            "profile": "overwatch2-gsync-hdr",
+            "target": True,
+            "changed": True,
+            "detail": "Game Mode: enabled",
+            "error": None,
+        }
+        runner = CliRunner()
+        with patch("abso.main.repair_game_mode", return_value=repaired) as mock_repair:
+            result = runner.invoke(cli, ["repair-game-mode", "overwatch2-gsync-hdr", "--json"])
+
+        assert result.exit_code == 0, result.output
+        mock_repair.assert_called_once_with("overwatch2-gsync-hdr")
+        assert json.loads(result.output) == {"success": True, "data": repaired}
+
+    def test_repair_game_mode_failure_exits_nonzero_and_keeps_the_error(self):
+        failed = {
+            "success": False,
+            "profile": "no-such-profile",
+            "target": None,
+            "changed": False,
+            "detail": None,
+            "error": "Unknown profile: no-such-profile",
+        }
+        runner = CliRunner()
+        with patch("abso.main.repair_game_mode", return_value=failed):
+            result = runner.invoke(cli, ["repair-game-mode", "no-such-profile", "--json"])
+
+        assert result.exit_code == 1
+        payload = json.loads(result.output)
+        assert payload["success"] is False
+        assert payload["data"]["error"] == "Unknown profile: no-such-profile"
+
+
 class TestApplySummaryLevel:
     """Test shared apply summary severity classification."""
 
@@ -3178,3 +3217,37 @@ class TestCLIRestoreWithMocks:
 
         assert result.exit_code == 0
         assert not state_file.exists()
+
+
+class TestCLICpuBalanceSessionUpkeep:
+    """The session governor, not the tray, keeps the game's priority asserted."""
+
+    @staticmethod
+    def _invoke(args):
+        balancer_cls = MagicMock()
+        with (
+            patch("abso.core.cpu_balancer.CpuBalancer", balancer_cls),
+            patch("abso.core.cpu_balancer._gather_extra_excluded", return_value=set()),
+            patch("abso.core.apply_hooks.enforce_running_process_priority") as enforce,
+        ):
+            result = CliRunner().invoke(cli, ["cpu-balance", "--pid", "4242", *args])
+            assert result.exit_code == 0, result.output
+            upkeep = balancer_cls.call_args.kwargs["session_upkeep"]
+            if upkeep is not None:
+                upkeep()
+        balancer_cls.return_value.run.assert_called_once()
+        return upkeep, enforce
+
+    def test_governor_reasserts_the_profile_game_priority(self):
+        upkeep, enforce = self._invoke(["--profile", "overwatch2-gsync-hdr-capture"])
+
+        assert upkeep is not None
+        enforce.assert_called_once()
+        (profile,) = enforce.call_args.args
+        assert "Overwatch.exe" in profile.executable_hints
+
+    def test_no_profile_means_no_upkeep(self):
+        upkeep, enforce = self._invoke([])
+
+        assert upkeep is None
+        enforce.assert_not_called()

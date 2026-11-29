@@ -158,7 +158,7 @@ class Rivals2GSyncProfile(Rivals2BaseProfile):
             },
             "Rivals2ConfigHandler": {
                 "fullscreen_mode": 0,  # Requested fullscreen mode; runtime path unverified.
-                "vsync": False,  # In-game VSync OFF (NVCP handles sync)
+                "vsync": False,  # In-game VSync OFF (the driver handles sync)
                 "auto_vrr_fps_cap": True,
                 "vrr_cap_policy": "refresh_minus_3",
                 "hdr_output": False,
@@ -182,25 +182,25 @@ class Rivals2GSyncProfile(Rivals2BaseProfile):
                 ),
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Set up G-SYNC",
                 "value": "Enable G-SYNC / G-SYNC Compatible",
                 "reason": "Enable fullscreen G-SYNC for this lane; verify engagement during gameplay.",
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Vertical sync",
                 "value": "On",
                 "reason": "Provides tear prevention with G-SYNC; the cap reduces refresh-ceiling backpressure.",
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Threaded Optimization",
                 "value": "Auto",
                 "reason": "Restores automatic policy for this OpenGL control; no DX11 performance gain is claimed.",
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "On",
                 "reason": (
@@ -210,7 +210,7 @@ class Rivals2GSyncProfile(Rivals2BaseProfile):
                 ),
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Max Frame Rate",
                 "value": "Off",
                 "reason": "The native limiter owns the cap; adding another limiter has no measured benefit here.",

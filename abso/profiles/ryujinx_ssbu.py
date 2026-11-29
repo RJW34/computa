@@ -114,13 +114,13 @@ class RyujinxSSBUProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "NVCP",
+                "category": "NVIDIA driver settings",
                 "setting": "V-SYNC",
                 "value": "Off",
                 "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
             },
             {
-                "category": "NVCP",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "Off",
                 "reason": (
@@ -129,7 +129,7 @@ class RyujinxSSBUProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "NVCP",
+                "category": "NVIDIA driver settings",
                 "setting": "Shader Cache",
                 "value": "On",
                 "reason": (
@@ -139,13 +139,13 @@ class RyujinxSSBUProfile(EmulatorLatencyBaseProfile):
                 ),
             },
             {
-                "category": "NVCP",
+                "category": "NVIDIA driver settings",
                 "setting": "Power Management Mode",
                 "value": "Prefer Maximum Performance",
                 "reason": "Prevents GPU downclocking during gameplay.",
             },
             {
-                "category": "NVCP",
+                "category": "NVIDIA driver settings",
                 "setting": "Threaded Optimization",
                 "value": "On",
                 "reason": "Ryujinx benefits from driver threading for shader compilation.",
@@ -165,7 +165,7 @@ class RyujinxSSBUProfile(EmulatorLatencyBaseProfile):
                 "category": "Ryujinx Graphics",
                 "setting": "Enable VSync",
                 "value": "Off",
-                "reason": "Disable VSync in Ryujinx for the no-sync path; NVCP sync is disabled too.",
+                "reason": "Disable VSync in Ryujinx for the no-sync path; driver V-SYNC is off too.",
             },
             {
                 "category": "Ryujinx Graphics",

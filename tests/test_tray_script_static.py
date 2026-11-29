@@ -243,6 +243,24 @@ def test_launch_sweep_maintenance_interval_still_reasserts_priority() -> None:
     assert 'return "maintenance"' in reason
 
 
+def test_launch_sweep_skips_periodic_backend_launch_while_governor_runs() -> None:
+    """Mid-match, the resident governor does the periodic priority upkeep.
+
+    The tray used to cold-start the backend every five minutes for it. A
+    respawned killset target must still trigger a sweep, and sessions without
+    a governor must keep the periodic one.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    reason = script.split("function Get-LaunchSweepReason", 1)[1].split(
+        "function Test-LaunchSweepInFlight", 1
+    )[0]
+
+    respawn = reason.index('return "killset-target-alive"')
+    governor_gate = reason.index("if (Test-CpuBalancerRunning) { return $null }")
+    periodic = reason.index('return "maintenance"')
+    assert respawn < governor_gate < periodic
+
+
 def test_launch_sweep_process_runs_below_normal_priority() -> None:
     """Sweep housekeeping must not compete with the running game for CPU."""
     script = TRAY_SCRIPT.read_text(encoding="utf-8")

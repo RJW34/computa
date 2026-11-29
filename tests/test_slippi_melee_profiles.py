@@ -115,7 +115,7 @@ def test_strict_gsync_lanes_use_fullscreen_only_vrr(profile_cls) -> None:
     assert nvidia["max_frame_rate"] == "off"
     assert dolphin["vsync"] == "False"
     assert dolphin["borderless_fullscreen"] == "False"
-    assert dolphin["smooth_presentation"] == "False"
+    assert dolphin["smooth_early_presentation"] == "False"
     assert windows["windowed_optimizations"] is False
     assert windows["vrr_optimize"] is False
     assert profile.requires_confirmed_vrr_support is True

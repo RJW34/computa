@@ -105,7 +105,7 @@ class Rivals2NoSyncProfile(Rivals2BaseProfile):
                 ),
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "G-SYNC / VRR",
                 "value": "OFF",
                 "reason": (
@@ -114,13 +114,13 @@ class Rivals2NoSyncProfile(Rivals2BaseProfile):
                 ),
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Vertical Sync",
                 "value": "OFF",
                 "reason": "This lane accepts tearing. Visibility of tearing depends on the display, frame rate, and scene.",
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Threaded Optimization",
                 "value": "Auto",
                 "reason": (
@@ -129,13 +129,13 @@ class Rivals2NoSyncProfile(Rivals2BaseProfile):
                 ),
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Low Latency Mode",
                 "value": "On",
                 "reason": "Driver queue-control starting point for DX11. Compare frame times and latency; no mode is proven best on this PC.",
             },
             {
-                "category": "NVIDIA Control Panel",
+                "category": "NVIDIA driver settings",
                 "setting": "Max Frame Rate",
                 "value": "DISABLED",
                 "reason": "No driver-level cap — the in-game limiter owns pacing.",

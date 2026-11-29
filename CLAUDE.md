@@ -38,11 +38,13 @@ Do not keep a hand-written profile list in sync here. Use:
 python -m abso profiles
 ```
 
-The current catalog (44 profiles as of 2026-09-13) includes Desktop/Productivity,
-Rivals 2, Slippi Melee, Ryujinx SSBU, Deadlock, Fortnite, Marvel Rivals,
-Overwatch 2, Counter-Strike 2, Diablo 4, Pokemon Auto Chess, and PACDeluxe
-families, with SDR/HDR, no-sync, G-SYNC, and capture-safe (streaming) variants
-where supported. User YAML profiles load through `abso/profiles/yaml_loader.py`.
+The catalog (54 built-in profiles on 2026-11-28; the command above is the
+source of truth) covers Desktop/Productivity, Rivals 2, Slippi Melee, Ryujinx
+SSBU, Deadlock, Fortnite, Marvel Rivals, Overwatch 2, Counter-Strike 2,
+Diablo 4, Rocket League, Pokemon Auto Chess, and PACDeluxe, with SDR/HDR,
+no-sync, G-SYNC, and capture-safe (streaming) variants where supported. User
+YAML profiles load from `%USERPROFILE%\.abso\profiles\` through
+`abso/profiles/yaml_loader.py`.
 
 ## Build & Run Commands
 
@@ -58,23 +60,28 @@ python -m abso audit               # Configuration audit
 python -m abso audit --verbose     # Detailed audit
 python -m abso apply <profile>     # Apply game profile
 python -m abso apply <profile> --no-backup  # Skip backup (not recommended)
-python -m abso state --json --verify
-python -m abso health --json
+python -m abso state --json            # Active profile from the state file (cheap, no read-back)
+python -m abso state --json --verify   # Full read-back; never while a game is running (constraint 6)
+python -m abso health --json           # Also runs the full read-back when a profile is active
 python -m abso health --json --full-verify
 python -m abso health --json --full-backups
 python -m abso apply-pending <profile> --json
+python -m abso repair-game-mode <profile> --json   # Game Mode only; no verification (tray calls it)
 python -m abso restore latest      # Restore last backup
 python -m abso profiles            # List available profiles
 
 # Builds (build.py subcommands: cli | gui | all | installer | deploy | deploy-existing | dev)
-.\.venv\Scripts\python.exe build.py cli                # PyInstaller -> dist\computa.exe
+.\.venv\Scripts\python.exe build.py cli                # PyInstaller -> dist\computa\ (one-dir) + dist\computa-portable.exe
 .\.venv\Scripts\python.exe build.py installer          # Inno Setup -> computa-setup.exe
 .\.venv\Scripts\python.exe build.py deploy             # Build CLI, then deploy to LocalAppData
-.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy current dist\computa.exe
+.\.venv\Scripts\python.exe build.py deploy-existing    # Deploy the current dist\computa\ build
 
 # Installed runtime lives in %LOCALAPPDATA%\AdaptiveBattleStationOptimizer:
-#   computa.exe (backend CLI; abso.exe no longer exists), abso-gui.exe (Tauri GUI),
-#   abso\tray\*.ps1 (tray), .abso_state.json (active profile), tray-runtime.json (tray marker)
+#   computa.exe + _internal\ (backend CLI, one-directory build; abso.exe no longer exists),
+#   abso-gui.exe (Tauri GUI), abso\tray\*.ps1 (tray), abso.yaml (config),
+#   .abso_state.json (active profile), tray-runtime.json (tray marker), backups\, deploy-backups\
+# Elsewhere: tray log %TEMP%\abso_tray.log, tray options %APPDATA%\ABSO\tray-config.json,
+#   user YAML profiles %USERPROFILE%\.abso\profiles\
 
 # Run tests (default addopts deselect `-m integration`; the hermetic suite is safe to run)
 pytest tests/
@@ -147,7 +154,7 @@ abso/
 │   ├── <game>_config.py    # Per-game config handlers (ow2, rivals2, fortnite, d4, ...)
 │   └── ...                 # ~45 modules; 43 HandlerEntry rows in handler_registry.py
 ├── tray/
-│   ├── ABSO-Tray.ps1       # System tray app (PowerShell 5.1 WinForms, ~11k lines)
+│   ├── ABSO-Tray.ps1       # System tray app (PowerShell 5.1 WinForms, ~12k lines)
 │   ├── ABSO-Tray.vbs       # Hidden launcher (wscript -> powershell -ExecutionPolicy Bypass)
 │   ├── ABSO-QuickPanel.ps1 / ABSO-Settings.ps1 / ABSO-Notifications.ps1 / ABSO-Icons.ps1
 │   ├── ABSO-Theme.ps1 / ABSO-ThemePack.ps1 + themes/   # Theme packs (only default/ ships)
@@ -171,6 +178,9 @@ tests/                      # pytest; default addopts deselect `-m integration`
 There is no separate watcher script. Game process watching runs inside
 `ABSO-Tray.ps1` (LaunchSanitizer sweep, ProcessGuard), which spawns the backend
 `cpu-balance` governor / core-partition steerer only while a game is alive.
+The same tick runs the Game Mode watch (`Invoke-GameModeWatch`): one registry
+read, and the narrow `repair-game-mode` command when a recording tool (Medal
+does this at every start) has switched Windows Game Mode off.
 
 ### Key Design Patterns
 
@@ -185,11 +195,14 @@ class SettingsHandler:
 ```
 
 **Profiles** — Contain both target settings (data) and game-specific logic. Include validation metadata:
-- `is_online_profile` — Whether profile is safe for online play
+- `is_online_profile` — Whether the game is played online against other people
+  (RollbackGuard then refuses driver LLM Ultra and Fast Sync, and the session
+  governor limits watchdog rules to the reversible "demote" action)
 - `is_emulator_profile` — Whether this is for an emulator
 - `optimization_target` — What the profile optimizes for
 
-**Backup System** — Creates timestamped folders in `/backups/` (format
+**Backup System** — Creates timestamped folders in `backups/` under the app
+root (the repo in source mode, the LocalAppData install otherwise; format
 `YYYY-MM-DD_HHMMSS`) with `manifest.json` tracking all components.
 Every state-mutating settings handler is backed up; the canonical list
 is the `audit + backup` set in `abso/core/handler_registry.py`. Adding
@@ -217,7 +230,12 @@ when the active profile is already verified.
 5. **Online safety** — Profiles with `is_online_profile=True` have stricter validation
 6. **Live monitor-flicker safety** — On this PC, do not run full profile apply,
    live display reset, HDR cycling, DWM restart, or driver reset just because
-   the secondary monitor flickers. Read the current briefing first.
+   the secondary monitor flickers. Read the current briefing first. The
+   verification read-back (`state --json --verify`, `health --json`, anything
+   that calls `verify_profile`) queries display and driver state and has
+   correlated with black blinks here: never run it while a game is running,
+   and the tray must not run it unattended. To check one setting, read that
+   one registry value or the tray log instead.
 7. **Local deploy discipline** — Use `.\.venv\Scripts\python.exe build.py
    deploy` or `.\.venv\Scripts\python.exe build.py deploy-existing` so the
    backend, installed GUI executable, GUI sidecars, tray assets, config, and
@@ -232,6 +250,9 @@ when the active profile is already verified.
 
 ### Nvidia Settings
 - Use Nvidia Profile Inspector (`nvidiaProfileInspector.exe`) for profile management
+- The NVIDIA Control Panel no longer exists on current drivers and the NVIDIA
+  App has no named-profile picker, so NPI is the only way to bind a profile to
+  a game; user-facing text must say "NVIDIA driver settings", not "NVCP"
 - Some settings require driver restart or reboot to take effect
 - G-Sync detection requires NVAPI or EDID parsing
 - LLM Ultra can cause rollback contention in online games
@@ -254,6 +275,7 @@ when the active profile is already verified.
 - Requires admin elevation (auto-elevates via UAC; uses `-ExecutionPolicy Bypass` to re-launch under a single-user trust model)
 - Single instance enforced via named mutex (`Global\ABSO_Tray_SingleInstance_v2`)
 - Game watching runs inside `ABSO-Tray.ps1` (LaunchSanitizer sweep on launch, ProcessGuard priority ceiling) and spawns the backend `cpu-balance` governor / core-partition steerer only while a game process is alive; no fixed wall-clock timeout, runs until the tray exits
+- The tray log is `%TEMP%\abso_tray.log`. "Restart Tray" in the tray menu is the only way to restart it; the tray is elevated, so scripted clicks from a non-elevated session do not reach it
 - The tray writes `tray-runtime.json` (PID + installed script/module hashes) at startup; `health --json` compares it. A marker whose PID no longer exists means the tray died or was closed, not that a profile apply failed
 - Startup is the `ABSO-Tray-Startup` scheduled task (installed by `Install-Startup.ps1`); the mutex plus a `-RestartToken` handshake handle self-restart
 

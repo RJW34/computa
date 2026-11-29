@@ -58,7 +58,7 @@ from abso.core.launcher import (
     launch_profile,
     launch_profile_without_apply,
 )
-from abso.core.pending_apply import apply_pending_profile_settings
+from abso.core.pending_apply import apply_pending_profile_settings, repair_game_mode
 from abso.core.profile_status import (
     build_profile_verification_summary,
     format_manual_step,
@@ -68,6 +68,7 @@ from abso.core.profile_status import (
 from abso.core.transaction import ProfileTransactionManager
 from abso.profiles.catalog import (
     get_profile_aliases,
+    get_profile_instances,
     get_profile_manifest,
     is_valid_profile_id,
     is_valid_tray_category,
@@ -1077,6 +1078,26 @@ def apply_pending(profile_name: str | None, dry_run: bool, json_output: bool) ->
     if not isinstance(verification, dict):
         verification = result.get("verify_before")
     _print_manual_setup_steps(_collect_manual_steps_from_verification(verification))
+
+
+@cli.command("repair-game-mode")
+@click.argument("profile_name")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON for the tray")
+def repair_game_mode_command(profile_name: str, json_output: bool) -> None:
+    """Set Windows Game Mode back to what PROFILE_NAME asks for.
+
+    Writes that one setting and runs no profile verification, so the tray can
+    call it unattended when a recording tool has switched Game Mode off.
+    """
+    result = repair_game_mode(profile_name)
+    if json_output:
+        output_json(result, success=result["success"])
+    elif result["success"]:
+        console.print(f"[green]{result['detail']}[/green]")
+    else:
+        console.print(f"[red]Game Mode repair failed: {result['error']}[/red]")
+    if not result["success"]:
+        sys.exit(1)
 
 
 @cli.command()
@@ -3772,6 +3793,17 @@ def cpu_balance(
     partition_kwargs["enable_cpu_sets"] = (
         enable_cpu_sets or partition_kwargs["enable_cpu_sets"]
     )
+
+    # Keep the game's process priority asserted for the whole session. The
+    # tray skips its own five-minute backend launch while this governor runs.
+    session_upkeep = None
+    profile = get_profile_instances().get(resolve_profile_id(profile_id) or "")
+    if profile is not None:
+        from abso.core.apply_hooks import enforce_running_process_priority
+
+        def session_upkeep() -> None:
+            enforce_running_process_priority(profile)
+
     balancer = CpuBalancer(
         pid,
         config,
@@ -3784,6 +3816,7 @@ def cpu_balance(
         is_online=online,
         watchdog_keep_cores=watchdog_keep_cores,
         enable_restraint=not no_restraint,
+        session_upkeep=session_upkeep,
         **partition_kwargs,
     )
 

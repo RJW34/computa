@@ -8,6 +8,7 @@ restrain/release is performed against any real process.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -656,3 +657,48 @@ class TestResolvePartition:
         kw = cb._resolve_partition(steer_flag=False, profile_id="x")
         assert kw["enable_cpu_sets"] is False
         assert kw["steer_background_images"] == []
+
+
+class TestSessionUpkeep:
+    """The governor repeats session upkeep itself so the tray need not spawn a backend."""
+
+    @staticmethod
+    def _run_for(monkeypatch, seconds: int, **kwargs) -> None:
+        """Drive run() through one loop pass per simulated second, with no real work."""
+        bal = _make_balancer(**kwargs)
+        clock = {"now": 1000.0}
+        passes = iter(range(seconds))
+        monkeypatch.setattr(cb, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+        monkeypatch.setattr(bal, "_start_session_extras", lambda: None)
+        monkeypatch.setattr(bal, "_stop_session_extras", lambda: None)
+        monkeypatch.setattr(bal, "_release_all", lambda: None)
+        monkeypatch.setattr(bal, "_poll_once", lambda: None)
+        monkeypatch.setattr(bal, "_is_game_running", lambda: next(passes, None) is not None)
+        monkeypatch.setattr(
+            bal._stop_event, "wait", lambda _seconds: clock.update(now=clock["now"] + 1.0)
+        )
+        bal.run()
+
+    def test_upkeep_runs_once_per_interval(self, monkeypatch):
+        calls = []
+        self._run_for(
+            monkeypatch,
+            901,
+            session_upkeep=lambda: calls.append(1),
+            session_upkeep_interval_s=300.0,
+        )
+        assert len(calls) == 3  # at 300 s, 600 s and 900 s
+
+    def test_upkeep_waits_a_full_interval_after_game_start(self, monkeypatch):
+        """The tray's launch sweep already asserted priority at game start."""
+        calls = []
+        self._run_for(
+            monkeypatch,
+            300,
+            session_upkeep=lambda: calls.append(1),
+            session_upkeep_interval_s=300.0,
+        )
+        assert calls == []
+
+    def test_no_upkeep_configured_is_a_no_op(self, monkeypatch):
+        self._run_for(monkeypatch, 5)

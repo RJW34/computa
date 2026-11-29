@@ -45,11 +45,12 @@ public static extern bool SetProcessDPIAware();
 $previewMode = -not [string]::IsNullOrWhiteSpace($PreviewUi)
 
 # Resolve the backend exe: installed layout is {app}\abso\tray\ (this script)
-# with computa.exe at {app}\computa.exe; repo layout falls back to dist\.
+# with computa.exe at {app}\computa.exe; repo layout falls back to the
+# one-directory build under dist\computa\.
 if ([string]::IsNullOrWhiteSpace($BackendExe)) {
     $candidates = @(
         (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "computa.exe"),
-        (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "dist\computa.exe")
+        (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "dist\computa\computa.exe")
     )
     $BackendExe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $BackendExe) { $BackendExe = $candidates[0] }

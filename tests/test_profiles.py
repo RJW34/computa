@@ -754,11 +754,11 @@ class TestProfileSettings:
         assert settings["hags"] is True
 
     def test_slippi_competitive_dolphin_settings_clear_vrr_presentation_flags(self):
-        """Competitive Slippi should explicitly clear VRR-lab presentation toggles."""
+        """Competitive Slippi keeps the pacing aid off and leaves Rush to the user."""
         profile = SlippiMeleeProfile()
         settings = profile.get_settings("DolphinConfigHandler")
-        assert settings["rush_presentation"] == "False"
-        assert settings["smooth_presentation"] == "False"
+        assert settings["smooth_early_presentation"] == "False"
+        assert "rush_presentation" not in settings
 
     def test_slippi_streaming_lanes_use_borderless_no_sync_path(self):
         """Slippi streaming is borderless but deliberately remains no-sync."""

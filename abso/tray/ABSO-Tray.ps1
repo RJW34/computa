@@ -3275,7 +3275,10 @@ function Write-ProfileCatalogCache {
         $pendingCachePath = "$($script:ProfileCatalogCacheFile).$([Guid]::NewGuid().ToString('N')).tmp"
         [System.IO.File]::WriteAllText($pendingCachePath, $jsonText, [System.Text.UTF8Encoding]::new($false))
         if ([System.IO.File]::Exists($script:ProfileCatalogCacheFile)) {
-            [System.IO.File]::Replace($pendingCachePath, $script:ProfileCatalogCacheFile, $null)
+            # No backup file. PowerShell passes $null to a .NET string
+            # parameter as an empty string, which Replace rejects as an
+            # illegal path; [NullString]::Value passes a real null.
+            [System.IO.File]::Replace($pendingCachePath, $script:ProfileCatalogCacheFile, [NullString]::Value)
         }
         else {
             [System.IO.File]::Move($pendingCachePath, $script:ProfileCatalogCacheFile)
@@ -8610,6 +8613,18 @@ $script:LaunchSanitizerResolvedProfileId = $null
 $script:LaunchSanitizerLastSweepAt = $null
 $script:LaunchSanitizerQuietLogged = $false
 
+# --- Game Mode watch ---------------------------------------------------------
+# Recording software (Medal, for one) switches Windows Game Mode off each time
+# it starts, so the setting drifts after every sign-in while the profile still
+# asks for it. The watch is one registry read per sanitizer tick and must stay
+# that narrow: the tray does not run profile verification unattended, because
+# that read-back queries display and driver state.
+$script:GameModeWatchHandledKey = $null
+$script:GameModeWatchNextRepairAt = [DateTime]::MinValue
+$script:GameModeRepairCooldownMs = 600000
+$script:GameModeRepairProc = $null
+$script:GameModeRepairOutputFile = $null
+
 # --- Keep-Awake (anti-sleep) for gamepad-driven sessions --------------------
 # SetThreadExecutionState inhibits system + display idle sleep for the lifetime
 # of the asserting thread. The WinForms timer tick runs on the tray UI thread,
@@ -8960,6 +8975,11 @@ function Get-LaunchSweepReason {
     if ($IsFirstDetection) { return "first-detection" }
     if (Test-LaunchKillsetTargetsAlive) { return "killset-target-alive" }
 
+    # The session governor re-asserts the game's priority itself every five
+    # minutes, so a periodic backend launch mid-match would only repeat that
+    # work. The periodic sweep remains for sessions that run without one.
+    if (Test-CpuBalancerRunning) { return $null }
+
     if (-not $script:LaunchSanitizerLastSweepAt) { return "maintenance" }
     $elapsedMs = ([DateTime]::UtcNow - $script:LaunchSanitizerLastSweepAt).TotalMilliseconds
     if ($elapsedMs -ge $script:LaunchSanitizerMaintenanceIntervalMs) { return "maintenance" }
@@ -9207,6 +9227,130 @@ function Start-LaunchSweepCliProcess {
     }
 }
 
+function Get-WindowsGameModeEnabled {
+    <#
+    .SYNOPSIS
+    Reads the Windows Game Mode switch. $null when Windows has no value stored,
+    which is its default (on).
+    #>
+    # Raw .NET on purpose: the hidden startup host cannot autoload every cmdlet.
+    $value = [Microsoft.Win32.Registry]::GetValue(
+        "HKEY_CURRENT_USER\Software\Microsoft\GameBar", "AutoGameModeEnabled", $null)
+    if ($null -eq $value) { return $null }
+    return ([int]$value -ne 0)
+}
+
+function Start-GameModeRepairCliProcess {
+    <#
+    .SYNOPSIS
+    Starts the backend `repair-game-mode <profile> --json` without blocking the
+    UI thread. Complete-GameModeRepair reads the result on the next tick.
+    #>
+    param([Parameter(Mandatory = $true)][string]$ProfileId)
+
+    if (-not $script:PythonExe) {
+        Write-TrayLog "GameModeWatch: backend path unresolved; skipping repair" -Level "WARN"
+        return
+    }
+
+    $outputFile = [System.IO.Path]::GetTempFileName()
+    $proc = Start-Process -FilePath $script:PythonExe `
+        -ArgumentList (Get-AbsoBackendArgs -CommandArgs @("repair-game-mode", $ProfileId, "--json")) `
+        -NoNewWindow -PassThru -WorkingDirectory $script:ProjectRoot `
+        -RedirectStandardOutput $outputFile `
+        -RedirectStandardError "$outputFile.err"
+    # PS 5.1: cache the handle now or the process object forgets its exit state.
+    $null = $proc.Handle
+    # Housekeeping must never compete with a running game for CPU. A process
+    # that already exited throws here and needs no priority.
+    try { $proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
+
+    $script:GameModeRepairProc = $proc
+    $script:GameModeRepairOutputFile = $outputFile
+}
+
+function Complete-GameModeRepair {
+    <#
+    .SYNOPSIS
+    Logs what the last Game Mode repair did and releases its process and files.
+    #>
+    $proc = $script:GameModeRepairProc
+    $outputFile = $script:GameModeRepairOutputFile
+    $script:GameModeRepairProc = $null
+    $script:GameModeRepairOutputFile = $null
+
+    # One registry read and write that outlasts a whole tick is stuck.
+    if (-not $proc.HasExited) {
+        try { $proc.Kill() } catch {}
+        Write-TrayLog "GameModeWatch: repair did not finish within one tick; stopped it" -Level "WARN"
+    }
+    $stdout = Get-Content $outputFile -Raw -ErrorAction SilentlyContinue
+    $stderr = Get-Content "$outputFile.err" -Raw -ErrorAction SilentlyContinue
+    Remove-Item $outputFile, "$outputFile.err" -Force -ErrorAction SilentlyContinue
+    $proc.Dispose()
+
+    if ($stderr) { Write-TrayLog "GameModeWatch stderr: $stderr" -Level "WARN" }
+    $payload = Invoke-JsonSafe -Text $stdout -Source "GameModeRepair"
+    $repair = if ($payload) { $payload.data } else { $null }
+    if (-not $repair) {
+        Write-TrayLog "GameModeWatch: repair returned no result" -Level "WARN"
+    }
+    elseif ($repair.error) {
+        Write-TrayLog "GameModeWatch: repair failed: $($repair.error)" -Level "WARN"
+    }
+    elseif ($repair.changed) {
+        Write-TrayLog "GameModeWatch: backend switched Game Mode back on for '$($repair.profile)'"
+    }
+    else {
+        Write-TrayLog "GameModeWatch: backend changed nothing ($($repair.detail))"
+    }
+}
+
+function Invoke-GameModeWatch {
+    <#
+    .SYNOPSIS
+    Notices Windows Game Mode being switched off under the active profile and
+    asks the backend to put it back.
+
+    .DESCRIPTION
+    Acts once per change: the profile and value last dealt with are remembered,
+    so a profile that leaves Game Mode alone costs one backend start rather
+    than one per tick. Repairs are also spaced apart, so a tool that keeps
+    switching Game Mode off cannot make the tray start a backend process on
+    every tick of a game session.
+    #>
+    param([Parameter(Mandatory = $true)][string]$ProfileId)
+
+    try {
+        if ($script:GameModeRepairProc) { Complete-GameModeRepair }
+
+        $enabled = Get-WindowsGameModeEnabled
+        $watchKey = "$ProfileId|$enabled"
+        if ($watchKey -eq $script:GameModeWatchHandledKey) { return }
+
+        if ($enabled -ne $false) {
+            if ($script:GameModeWatchHandledKey -eq "$ProfileId|False") {
+                Write-TrayLog "GameModeWatch: Windows Game Mode reads on again under '$ProfileId'"
+            }
+            $script:GameModeWatchHandledKey = $watchKey
+            return
+        }
+
+        # Not marked as handled, so a later tick tries again. (A profile apply
+        # or restore needs no check here: the tick is paused for its duration.)
+        if ([DateTime]::UtcNow -lt $script:GameModeWatchNextRepairAt) { return }
+
+        Write-TrayLog "GameModeWatch: Windows Game Mode is off under '$ProfileId'; asking the backend to check it"
+        $script:GameModeWatchHandledKey = $watchKey
+        $script:GameModeWatchNextRepairAt = [DateTime]::UtcNow.AddMilliseconds($script:GameModeRepairCooldownMs)
+        Start-GameModeRepairCliProcess -ProfileId $ProfileId
+    }
+    catch {
+        # A failed watch must not stop the rest of the sanitizer tick.
+        Write-TrayLog "GameModeWatch error: $($_.Exception.Message)" -Level "WARN"
+    }
+}
+
 function Invoke-LaunchSanitizerTick {
     <#
     .SYNOPSIS
@@ -9231,6 +9375,8 @@ function Invoke-LaunchSanitizerTick {
             }
             return
         }
+
+        Invoke-GameModeWatch -ProfileId $profileId
 
         if (
             (Test-LaunchSweepInFlight) -and
@@ -9433,6 +9579,7 @@ function Stop-LaunchSanitizerTimer {
         $script:LaunchSanitizerTimer = $null
     }
     Stop-LaunchSweepRuntime -KillProcess
+    if ($script:GameModeRepairProc) { Complete-GameModeRepair }
     Clear-AbsoKeepAwake
     Stop-CpuBalancerForGame
 }
