@@ -41,7 +41,7 @@ def test_preview_tool_refuses_folder_lookups_it_does_not_redirect() -> None:
     """The first version missed .NET folder lookups and overwrote a live tray file."""
     tool = PREVIEW_TOOL.read_text(encoding="utf-8")
 
-    assert "if ($rewritten -match 'GetFolderPath\(') {" in tool
+    assert r"if ($rewritten -match 'GetFolderPath\(') {" in tool
     assert "Get-LiveFileFingerprint" in tool
     for redirected in ("LOCALAPPDATA", "APPDATA", "TEMP", "USERPROFILE"):
         assert f"`$env:{redirected} = " in tool, redirected
