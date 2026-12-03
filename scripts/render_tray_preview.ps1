@@ -1,0 +1,315 @@
+<#
+.SYNOPSIS
+Renders the tray's real UI code to PNG files without touching the live tray.
+
+.DESCRIPTION
+Tray visuals must be looked at before they ship, and the live tray is an
+elevated process that cannot be driven from a normal session. This tool runs a
+patched copy of abso\tray in a temp sandbox and saves each surface as an image:
+the main menu, some game flyouts, the quick panel, toasts and the settings
+window.
+
+The sandboxed copy differs from the real tray in these ways only:
+- no elevation and its own mutex name, so it starts beside the live tray;
+- LOCALAPPDATA, APPDATA and TEMP point into the sandbox, which is seeded with
+  copies of this user's tray-config.json, active-profile state and catalog
+  cache, so nothing of the real install is written;
+- no backend process is ever started, no hotkeys are registered, no timers for
+  game watching run, no sounds play, and the tray icon is never shown;
+- windows are drawn with zero opacity, so nothing appears on screen;
+- instead of entering the message loop it captures the images and exits.
+
+Run from a normal (non-elevated) Windows PowerShell 5.1:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\render_tray_preview.ps1 -OutDir C:\t\tray-preview
+
+.PARAMETER OutDir
+Folder that receives the PNG files and preview.log.
+
+.PARAMETER TrayDir
+The tray source folder to render. Defaults to this repository's abso\tray.
+
+.PARAMETER KeepSandbox
+Leave the temp sandbox in place (its path is printed) for debugging.
+
+.PARAMETER CheckOnly
+Build and patch the sandbox, then stop without starting it. Fails if a patch
+anchor has moved or a folder lookup is not redirected; the test suite runs this.
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$OutDir,
+    [string]$TrayDir = "",
+    [switch]$KeepSandbox,
+    [switch]$CheckOnly
+)
+
+$ErrorActionPreference = "Stop"
+if (-not $TrayDir) {
+    $TrayDir = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\abso\tray"
+}
+$TrayDir = (Resolve-Path $TrayDir).Path
+$OutDir = [System.IO.Path]::GetFullPath($OutDir)
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+$sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("computa-preview-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$root = Join-Path $sandbox "root"
+$trayCopy = Join-Path $root "abso\tray"
+$sandboxLocal = Join-Path $sandbox "LocalAppData"
+$sandboxRoaming = Join-Path $sandbox "Roaming"
+$sandboxTemp = Join-Path $sandbox "Temp"
+foreach ($dir in @($trayCopy, (Join-Path $sandboxLocal "AdaptiveBattleStationOptimizer"), (Join-Path $sandboxRoaming "ABSO"), $sandboxTemp)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+}
+Copy-Item -Path (Join-Path $TrayDir "*") -Destination $trayCopy -Recurse -Force
+
+# Seed the sandbox with copies of this user's data so the render shows their
+# recents, theme and active profile. The originals are only read.
+$realConfig = Join-Path $env:APPDATA "ABSO\tray-config.json"
+if (Test-Path $realConfig) { Copy-Item $realConfig (Join-Path $sandboxRoaming "ABSO\tray-config.json") }
+$realAppRoot = Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer"
+$realState = Join-Path $realAppRoot ".abso_state.json"
+if (Test-Path $realState) {
+    Copy-Item $realState (Join-Path $root ".abso_state.json")
+    Copy-Item $realState (Join-Path $sandboxLocal "AdaptiveBattleStationOptimizer\.abso_state.json")
+}
+$realCache = Join-Path $realAppRoot "abso\tray\profile-catalog-cache.json"
+if (Test-Path $realCache) { Copy-Item $realCache (Join-Path $trayCopy "profile-catalog-cache.json") -Force }
+
+# The tray resolves some folders through the .NET API instead of the environment,
+# which the redirect below cannot reach. Rewrite those calls in every sandboxed
+# script, and refuse to run if a call this tool does not know about remains:
+# the first version of this tool missed them and overwrote the live tray's
+# tray-runtime.json.
+$sandboxUserProfile = Join-Path $sandbox "UserProfile"
+New-Item -ItemType Directory -Force -Path $sandboxUserProfile | Out-Null
+foreach ($scriptFile in Get-ChildItem -Path $trayCopy -Filter "*.ps1") {
+    $source = [System.IO.File]::ReadAllText($scriptFile.FullName)
+    $rewritten = $source.
+        Replace('[Environment]::GetFolderPath("LocalApplicationData")', '$env:LOCALAPPDATA').
+        Replace('[Environment]::GetFolderPath("ApplicationData")', '$env:APPDATA').
+        Replace('[Environment]::GetFolderPath("Startup")', '(Join-Path $env:APPDATA "Startup")')
+    if ($rewritten -match 'GetFolderPath\(') {
+        throw "Preview sandbox: $($scriptFile.Name) resolves a folder through GetFolderPath that this tool does not redirect. Add it to render_tray_preview.ps1 before running."
+    }
+    if ($rewritten -ne $source) {
+        [System.IO.File]::WriteAllText($scriptFile.FullName, $rewritten, (New-Object System.Text.UTF8Encoding($true)))
+    }
+}
+
+# Fingerprint the live tray's files so a leak out of the sandbox is reported.
+function Get-LiveFileFingerprint {
+    $paths = @(
+        (Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer\tray-runtime.json"),
+        (Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer\.abso_state.json"),
+        (Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer\abso\tray\profile-catalog-cache.json"),
+        (Join-Path $env:APPDATA "ABSO\tray-config.json"),
+        (Join-Path $env:TEMP "abso_tray.log")
+    )
+    $result = [ordered]@{}
+    foreach ($path in $paths) {
+        $result[$path] = if (Test-Path -LiteralPath $path) {
+            $item = Get-Item -LiteralPath $path
+            "$($item.Length)|$($item.LastWriteTimeUtc.Ticks)"
+        } else { "missing" }
+    }
+    return $result
+}
+$liveBefore = Get-LiveFileFingerprint
+
+function Edit-SandboxScript {
+    param([string]$Text, [string]$Old, [string]$New, [string]$What)
+    $count = ([regex]::Matches($Text, [regex]::Escape($Old))).Count
+    if ($count -ne 1) { throw "Preview patch '$What' expected its anchor once in ABSO-Tray.ps1 but found it $count time(s)." }
+    return $Text.Replace($Old, $New)
+}
+
+$trayScript = Join-Path $trayCopy "ABSO-Tray.ps1"
+$text = [System.IO.File]::ReadAllText($trayScript)
+$nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+$captureScript = Join-Path $sandbox "preview-capture.ps1"
+
+$text = Edit-SandboxScript $text `
+    ('param(' + $nl + '    [switch]$Hidden,' + $nl + '    [string]$RestartToken = ""' + $nl + ')') `
+    ('param(' + $nl + '    [switch]$Hidden,' + $nl + '    [string]$RestartToken = ""' + $nl + ')' + $nl +
+     "`$env:LOCALAPPDATA = '$sandboxLocal'; `$env:APPDATA = '$sandboxRoaming'; `$env:TEMP = '$sandboxTemp'; `$env:TMP = '$sandboxTemp'; `$env:USERPROFILE = '$sandboxUserProfile'") `
+    "environment redirect"
+$text = Edit-SandboxScript $text 'if (-not $isAdmin) {' 'if ($false) {' "elevation"
+$text = Edit-SandboxScript $text '$script:mutexName = "Global\ABSO_Tray_SingleInstance_v2"' '$script:mutexName = "Local\computa_tray_preview_$PID"' "mutex name"
+$text = Edit-SandboxScript $text `
+    ($nl + 'Initialize-ProfilesFromCliCatalog' + $nl) `
+    ($nl + '$script:PythonExe = $null' + $nl + 'function Start-BackgroundCatalogRefresh { }' + $nl + 'Initialize-ProfilesFromCliCatalog' + $nl) `
+    "catalog load without the backend"
+$text = Edit-SandboxScript $text `
+    ('    [System.Windows.Forms.Application]::Run()' + $nl + '    $script:notifyIcon.Visible = $false') `
+    ('    Invoke-TrayPreviewCapture -Menu $menu' + $nl + '    $script:notifyIcon.Visible = $false') `
+    "capture instead of the message loop"
+$text = $text.Replace('$script:notifyIcon.Visible = $true', '$script:notifyIcon.Visible = $false')
+$startCall = $nl + '    Start-TrayApp' + $nl
+$text = Edit-SandboxScript $text $startCall ($nl + "    . '$captureScript'" + $startCall) "capture functions"
+[System.IO.File]::WriteAllText($trayScript, $text, (New-Object System.Text.UTF8Encoding($true)))
+
+$capture = @'
+# Loaded inside the sandboxed tray just before Start-TrayApp. Everything here
+# overrides the real functions for the preview run only.
+$script:PreviewOutDir = '__OUTDIR__'
+$script:PythonExe = $null
+function Start-ProcessGuardTimer { }
+function Start-LaunchSanitizerTimer { }
+function Invoke-TrayCommandFile { }
+function Invoke-RestartSuccessSoundIfPending { }
+function Start-StartupIconSelfHeal { }
+function Start-BackgroundCatalogRefresh { }
+function Register-GlobalHotkeys { param($WindowHandle, $Config, $Actions) return $null }
+function Play-SoundFile { }
+function Play-SuccessSound { }
+function Play-FailSound { }
+function Play-VrrWarningSound { }
+function Play-RestartSound { }
+function Play-SystemSoundCue { }
+function Request-ActiveProfileVerificationIfStale { return $false }
+function Start-ActiveProfileVerificationTimer { param($DelayMilliseconds) }
+function Apply-Profile { param($ProfileId) }
+
+function Write-PreviewLog {
+    param([string]$Message)
+    Add-Content -Path (Join-Path $script:PreviewOutDir "preview.log") -Value $Message -Encoding UTF8
+}
+
+function Save-PreviewControlImage {
+    param([System.Windows.Forms.Control]$Control, [string]$Name)
+    if (-not $Control -or $Control.Width -le 0 -or $Control.Height -le 0) {
+        Write-PreviewLog "skipped $Name (no control)"
+        return
+    }
+    $bitmap = New-Object System.Drawing.Bitmap($Control.Width, $Control.Height)
+    try {
+        $Control.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, $Control.Width, $Control.Height)))
+        $bitmap.Save((Join-Path $script:PreviewOutDir "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-PreviewLog "saved $Name.png ($($Control.Width)x$($Control.Height))"
+    }
+    finally { $bitmap.Dispose() }
+}
+
+function Invoke-PreviewStep {
+    param([string]$Name, [scriptblock]$Action)
+    try { & $Action }
+    catch { Write-PreviewLog "FAILED ${Name}: $($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)" }
+}
+
+function Invoke-TrayPreviewCapture {
+    param([System.Windows.Forms.ContextMenuStrip]$Menu)
+
+    Set-Content -Path (Join-Path $script:PreviewOutDir "preview.log") -Value "active profile: $script:activeProfile" -Encoding UTF8
+    $pump = { [System.Windows.Forms.Application]::DoEvents() }
+
+    Invoke-PreviewStep "menu" {
+        $Menu.Opacity = 0
+        $Menu.Show((New-Object System.Drawing.Point(60, 60)))
+        & $pump
+        Update-MenuState
+        & $pump
+        Save-PreviewControlImage -Control $Menu -Name "01-menu"
+
+        $flyoutIndex = 0
+        foreach ($item in @($Menu.Items)) {
+            if ($item -isnot [System.Windows.Forms.ToolStripMenuItem] -or -not $item.HasDropDownItems) { continue }
+            if ($flyoutIndex -ge 6) { break }
+            $flyoutIndex++
+            $slug = ("$($item.Text)" -replace '[^A-Za-z0-9]+', '-').Trim('-').ToLowerInvariant()
+            if (-not $slug) { $slug = "item$flyoutIndex" }
+            $item.DropDown.Opacity = 0
+            $item.Select()
+            $item.ShowDropDown()
+            & $pump
+            if ($flyoutIndex -eq 1) { Save-PreviewControlImage -Control $Menu -Name "02-menu-row-selected" }
+            Save-PreviewControlImage -Control $item.DropDown -Name ("03-flyout-{0:d2}-{1}" -f $flyoutIndex, $slug)
+            $item.HideDropDown()
+        }
+        $Menu.Close()
+        & $pump
+    }
+
+    Invoke-PreviewStep "quick panel" {
+        $empty = Get-QuickPanelEmptyStatus
+        Show-QuickPanel -Favorites $script:TrayConfig.favorites -Profiles $script:Profiles `
+            -ActiveProfile $script:activeProfile `
+            -ActivePendingApplyText (Get-ActiveProfilePendingApplyText) `
+            -ActiveWindowsRestartText (Get-ActiveProfileRebootPendingText) `
+            -ActiveVerificationText (Get-ActiveProfileVerificationInProgressText) `
+            -ActiveManualStepText (Get-ActiveProfileManualStepText) `
+            -EmptyMessage $empty.Message -EmptyProfileId $empty.ProfileId -OnApply { param($id) }
+        Stop-QuickPanelFadeTimer
+        Save-PreviewControlImage -Control $script:QuickPanelForm -Name "04-quick-panel"
+        Close-QuickPanel
+    }
+
+    Invoke-PreviewStep "toasts" {
+        $script:EnableBalloonNotifications = $true
+        $samples = @(
+            @{ Type = "Success"; Title = "Overwatch 2 - G-SYNC HDR Streaming"; Message = "Applied. HDR Streaming | Borderless VRR | Keeps OBS/Medal/Overlays." },
+            @{ Type = "Warning"; Title = "Rivals 2 - G-SYNC HDR Streaming"; Message = "Applied. Check manual settings: NVIDIA driver Low Latency Mode is not confirmed; expected On." },
+            @{ Type = "Error"; Title = "Fortnite - G-SYNC HDR"; Message = "Apply failed: G-SYNC is not reported as available on the primary display." },
+            @{ Type = "Info"; Title = "computa"; Message = "Default profile ready. Open tray menu to apply." }
+        )
+        $index = 0
+        foreach ($sample in $samples) {
+            $index++
+            Show-ThemedToast -Title $sample.Title -Message $sample.Message -Type $sample.Type -Duration 60000 -MetaText "preview"
+            if ($script:ActiveToasts.Count -gt 0) {
+                $toast = $script:ActiveToasts[$script:ActiveToasts.Count - 1]
+                Save-PreviewControlImage -Control $toast.Form -Name ("05-toast-{0}-{1}" -f $index, $sample.Type.ToLowerInvariant())
+            }
+            else { Write-PreviewLog "toast $($sample.Type) was queued, not shown" }
+        }
+        foreach ($toast in @($script:ActiveToasts)) { try { $toast.Form.Close() } catch {} }
+    }
+
+    Invoke-PreviewStep "settings" {
+        Show-SettingsPanel -Config $script:TrayConfig -OnSave { param($config) }
+        if ($script:SettingsForm) {
+            Save-PreviewControlImage -Control $script:SettingsForm -Name "06-settings"
+            $script:SettingsForm.Close()
+        }
+        else { Write-PreviewLog "settings form was not created" }
+    }
+
+    Write-PreviewLog "done"
+}
+'@
+$capture = $capture.Replace("__OUTDIR__", $OutDir.Replace("'", "''"))
+[System.IO.File]::WriteAllText($captureScript, $capture, (New-Object System.Text.UTF8Encoding($true)))
+
+if ($CheckOnly) {
+    Remove-Item -Path $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Output "Preview sandbox patches apply cleanly."
+    return
+}
+
+$stdout = Join-Path $OutDir "preview-stdout.txt"
+$stderr = Join-Path $OutDir "preview-stderr.txt"
+$process = Start-Process -FilePath "powershell.exe" `
+    -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$trayScript`"", "-Hidden") `
+    -WorkingDirectory $root -WindowStyle Hidden -PassThru `
+    -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+if (-not $process.WaitForExit(120000)) {
+    try { $process.Kill() } catch {}
+    Write-Output "Preview run did not finish within 120 s and was stopped."
+}
+
+$log = Join-Path $OutDir "preview.log"
+if (Test-Path $log) { Get-Content $log }
+else {
+    Write-Output "No preview.log was written; the sandboxed tray failed before capture."
+    $trayLog = Join-Path $sandboxTemp "abso_tray.log"
+    if (Test-Path $trayLog) { Get-Content $trayLog -Tail 25 }
+    if (Test-Path $stderr) { Get-Content $stderr -Tail 25 }
+}
+
+$liveAfter = Get-LiveFileFingerprint
+foreach ($path in $liveBefore.Keys) {
+    if ($liveBefore[$path] -ne $liveAfter[$path]) {
+        Write-Output "WARNING: a live tray file changed during the preview run: $path (the live tray may have written it itself; check before trusting this run)"
+    }
+}
+
+if ($KeepSandbox) { Write-Output "Sandbox kept: $sandbox" }
+else { Remove-Item -Path $sandbox -Recurse -Force -ErrorAction SilentlyContinue }
