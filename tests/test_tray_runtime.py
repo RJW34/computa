@@ -1079,3 +1079,109 @@ def test_game_mode_watch_stays_off_the_verification_paths() -> None:
     for forbidden in ("--verify", "apply-pending", "Start-ActiveProfileVerificationProcess",
                       "Apply-PendingProfileFixes", "Get-ItemProperty"):
         assert forbidden not in section, forbidden
+
+
+def test_recent_menu_section_follows_profiles_applied_after_startup(tmp_path: Path) -> None:
+    """The RECENT section was built once at startup and then never changed.
+
+    A profile applied later was saved to the recent list but did not show in
+    the menu until the tray restarted. The section is now rebuilt in place,
+    above the separator that opens the PROFILES section.
+    """
+    result = _run_functions(
+        tmp_path,
+        ["Get-TrayRecentMenuProfileIds", "Update-TrayRecentMenuSection"],
+        """
+Add-Type -AssemblyName System.Drawing
+$script:imagesBuilt = 0
+function Get-GameGroup { param($ProfileId) return ($ProfileId -split '-')[0] }
+function Get-TraySectionHeaderTint { param($Section) return [System.Drawing.Color]::White }
+function Get-TraySectionHeaderSummaryChips { param($ItemCount, $ItemSingular, $ItemPlural, $GameCount) return "$ItemCount rows / $GameCount games" }
+function Set-TraySectionHeaderVisualState { param($Item, $ChipText) $Item.ToolTipText = $ChipText }
+function Get-TrayProfileObjectDisplayName { param($Profile, $Fallback) return $Profile.Name }
+function New-TrayProfileMenuImage { param($ProfileId, $IsActive, $ShowSyncBadge) $script:imagesBuilt++; return $null }
+function Get-TrayProfileMenuAccent { param($ProfileId, $Profile) return [System.Drawing.Color]::Gray }
+function Dim-Color { param($Color, $Alpha) return $Color }
+function Set-TrayProfileMenuItemMetadata {
+    param($Item, $ProfileId, $Profile, $ExtraChipText)
+    $Item.AccessibleDescription = "$ExtraChipText active=$($ProfileId -eq $script:activeProfile)"
+}
+function Register-TrayProfileHoverPreview { param($Item, $ProfileId) }
+function Set-MenuItemImageSafe { param($Item, $NewImage) }
+function Apply-Profile { param($ProfileId) }
+$script:Colors = @{ Background = [System.Drawing.Color]::Black }
+$script:FontSectionHeader = New-Object System.Drawing.Font('Segoe UI', 9)
+$script:FontMenuRow = New-Object System.Drawing.Font('Segoe UI', 10)
+$script:Profiles = [ordered]@{}
+foreach ($id in 'ow-a', 'slippi-a', 'slippi-b', 'rivals-a', 'fav-a') { $script:Profiles[$id] = @{ Name = "name:$id" } }
+$script:TrayConfig = @{
+    favorites = @('fav-a')
+    recentProfiles = @(@{ id = 'ow-a' }, @{ id = 'fav-a' }, @{ id = 'not-in-catalog' },
+                       @{ id = 'slippi-a' }, @{ id = 'slippi-b' }, @{ id = 'rivals-a' })
+}
+$script:activeProfile = 'ow-a'
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$anchor = New-Object System.Windows.Forms.ToolStripSeparator
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripMenuItem 'ABOVE'))
+$null = $menu.Items.Add($anchor)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripMenuItem 'PROFILES'))
+$script:RecentMenuSectionMenu = $menu
+$script:RecentMenuSectionAnchor = $anchor
+$script:RecentMenuSectionItems = @()
+$script:RecentMenuSectionKey = $null
+function Get-MenuLayout {
+    (@($menu.Items) | ForEach-Object { if ($_ -is [System.Windows.Forms.ToolStripSeparator]) { '---' } else { $_.Text } }) -join ' > '
+}
+$steps = [ordered]@{}
+
+Update-TrayRecentMenuSection
+$steps.atStartup = Get-MenuLayout
+$steps.headerChip = $menu.Items[1].ToolTipText
+$firstRow = $menu.Items[2]
+
+# Nothing changed: the rows are left alone, not rebuilt on every state update.
+Update-TrayRecentMenuSection
+$steps.untouchedWhenUnchanged = [object]::ReferenceEquals($firstRow, $menu.Items[2]) -and $script:imagesBuilt -eq 3
+
+# A profile is applied after startup: it leads the saved list and is active.
+$script:TrayConfig.recentProfiles = @(@{ id = 'rivals-a' }) + $script:TrayConfig.recentProfiles
+$script:activeProfile = 'rivals-a'
+Update-TrayRecentMenuSection
+$steps.afterApply = Get-MenuLayout
+$steps.newRowMarkedActive = $menu.Items[2].AccessibleDescription
+$steps.oldRowRemoved = -not $menu.Items.Contains($firstRow)
+
+# The active profile changes with the same list (an apply from the CLI).
+$script:activeProfile = 'ow-a'
+Update-TrayRecentMenuSection
+$steps.activeMarkerMoved = "$($menu.Items[2].AccessibleDescription) | $($menu.Items[3].AccessibleDescription)"
+
+$script:TrayConfig.recentProfiles = @()
+Update-TrayRecentMenuSection
+$steps.whenEmpty = Get-MenuLayout
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "atStartup": "ABOVE > RECENT > name:ow-a > name:slippi-a > name:slippi-b > --- > PROFILES",
+        "headerChip": "3 rows / 2 games",
+        "untouchedWhenUnchanged": True,
+        "afterApply": "ABOVE > RECENT > name:rivals-a > name:ow-a > name:slippi-a > --- > PROFILES",
+        "newRowMarkedActive": "RECENT active=True",
+        "oldRowRemoved": True,
+        "activeMarkerMoved": "RECENT active=False | RECENT active=True",
+        "whenEmpty": "ABOVE > --- > PROFILES",
+    }
+
+
+def test_recent_menu_section_is_built_in_one_place_and_refreshed_with_menu_state() -> None:
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    assert script.count('$recentLabel.Text = "RECENT"') == 1
+
+    start_app = script.split("function Start-TrayApp {", 1)[1]
+    assert '$recentLabel.Text = "RECENT"' not in start_app, "RECENT must not be built inline at startup"
+    assert "$script:RecentMenuSectionAnchor = $profilesSeparator" in start_app
+
+    menu_state = script.split("function Update-MenuState {", 1)[1].split("\nfunction ", 1)[0]
+    assert "try { Update-TrayRecentMenuSection }" in menu_state

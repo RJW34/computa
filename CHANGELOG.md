@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-03 - tray Recent list)
+- The tray menu's RECENT section was built once when the tray started and never
+  again, so a profile applied later was saved to the recent list but did not
+  show in the menu until the next tray restart. The section is now rebuilt in
+  place whenever the recent list or the active profile changes, including
+  when a profile is applied from outside the tray.
+
 ### Fixed (2026-11-28 - profile accuracy audit)
 - Slippi profiles wrote four `Dolphin.ini` keys that no Dolphin build reads.
   `ReduceTimingDispersion` does not exist; `ImmediateXFBEnable` is a `GFX.ini`

@@ -6280,6 +6280,116 @@ function Restore-Settings {
 # MENU STATE
 # ============================================================================
 
+$script:RecentMenuSectionMenu = $null
+$script:RecentMenuSectionAnchor = $null
+$script:RecentMenuSectionItems = @()
+$script:RecentMenuSectionKey = $null
+
+function Get-TrayRecentMenuProfileIds {
+    <#
+    .SYNOPSIS
+    The profiles the menu's RECENT section shows, newest first: at most three,
+    present in the catalog, and not already listed under FAVORITES.
+    #>
+    $favorites = @($script:TrayConfig.favorites)
+    $ids = @()
+    foreach ($entry in @($script:TrayConfig.recentProfiles)) {
+        $id = "$($entry.id)"
+        if (-not $id) { continue }
+        if ($favorites -contains $id) { continue }
+        if (-not $script:Profiles.Contains($id)) { continue }
+        $ids += $id
+        if ($ids.Count -ge 3) { break }
+    }
+    return $ids
+}
+
+function Update-TrayRecentMenuSection {
+    <#
+    .SYNOPSIS
+    Rebuilds the menu's RECENT section when the recent list or the active
+    profile has changed since it was last drawn.
+
+    .DESCRIPTION
+    The section used to be built once at startup, so a profile applied later
+    did not appear under RECENT until the tray restarted.
+    #>
+    $menu = $script:RecentMenuSectionMenu
+    $anchor = $script:RecentMenuSectionAnchor
+    if (-not $menu -or -not $anchor) { return }
+
+    $recentIds = @(Get-TrayRecentMenuProfileIds)
+    $sectionKey = ($recentIds -join "|") + "#$script:activeProfile"
+    if ($sectionKey -eq $script:RecentMenuSectionKey) { return }
+
+    $menu.SuspendLayout()
+    try {
+        foreach ($oldItem in $script:RecentMenuSectionItems) {
+            $menu.Items.Remove($oldItem)
+            Set-MenuItemImageSafe -Item $oldItem -NewImage $null
+            $oldItem.Dispose()
+        }
+        $script:RecentMenuSectionItems = @()
+
+        if ($recentIds.Count -gt 0) {
+            $gameGroupKeys = @{}
+            foreach ($rId in $recentIds) {
+                $recentGroup = Get-GameGroup -ProfileId $rId
+                if ([string]::IsNullOrWhiteSpace($recentGroup)) { continue }
+                $gameGroupKeys["$recentGroup".Trim().ToLowerInvariant()] = $true
+            }
+
+            $recentLabel = New-Object System.Windows.Forms.ToolStripMenuItem
+            $recentLabel.Text = "RECENT"
+            $recentLabel.Enabled = $false
+            $recentLabel.BackColor = $script:Colors.Background
+            $recentLabel.ForeColor = Get-TraySectionHeaderTint -Section "Recent"
+            $recentLabel.Font = $script:FontSectionHeader
+            Set-TraySectionHeaderVisualState `
+                -Item $recentLabel `
+                -ChipText (Get-TraySectionHeaderSummaryChips `
+                    -ItemCount $recentIds.Count `
+                    -ItemSingular "recent" `
+                    -ItemPlural "recent" `
+                    -GameCount $gameGroupKeys.Count)
+            $recentLabel.Image = $null
+            $newItems = @($recentLabel)
+
+            foreach ($rId in $recentIds) {
+                $p = $script:Profiles[$rId]
+                $item = New-Object System.Windows.Forms.ToolStripMenuItem
+                $item.Text = Get-TrayProfileObjectDisplayName -Profile $p -Fallback $rId
+                $item.Tag = $rId
+                $item.Image = New-TrayProfileMenuImage `
+                    -ProfileId $rId `
+                    -IsActive ($rId -eq $script:activeProfile) `
+                    -ShowSyncBadge $true
+                $item.BackColor = $script:Colors.Background
+                $item.ForeColor = Dim-Color -Color (Get-TrayProfileMenuAccent -ProfileId $rId -Profile $p) -Alpha 210
+                $item.Font = $script:FontMenuRow
+                Set-TrayProfileMenuItemMetadata -Item $item -ProfileId $rId -Profile $p -ExtraChipText "RECENT"
+                $item.Add_Click({
+                    param($s, $ev)
+                    Apply-Profile $s.Tag
+                }.GetNewClosure())
+                Register-TrayProfileHoverPreview -Item $item -ProfileId $rId
+                $newItems += $item
+            }
+
+            $insertAt = $menu.Items.IndexOf($anchor)
+            foreach ($newItem in $newItems) {
+                $menu.Items.Insert($insertAt, $newItem)
+                $insertAt++
+            }
+            $script:RecentMenuSectionItems = $newItems
+        }
+        $script:RecentMenuSectionKey = $sectionKey
+    }
+    finally {
+        $menu.ResumeLayout()
+    }
+}
+
 function Update-MenuState {
     $fullRefresh = -not $script:MenuStateInitialized
     $previousRenderedActive = $script:LastRenderedActiveProfile
@@ -6340,6 +6450,12 @@ function Update-MenuState {
             Write-TrayLog "Update-MenuState icon error for $($item.Tag): $($_.Exception.Message)" -Level "ERROR"
         }
     }
+    # RECENT rows are not in $script:profileMenuItems: the section is rebuilt as
+    # a block. A failure there must not stop the rest of this update, which
+    # runs at the end of every profile apply.
+    try { Update-TrayRecentMenuSection }
+    catch { Write-TrayLog "Recent menu section update failed: $($_.Exception.Message)" -Level "ERROR" }
+
     if ($script:restoreItem) { $script:restoreItem.Enabled = ($null -ne $script:activeProfile) }
     if ($script:applyPendingItem) {
         $pendingApplyTextForAction = Get-ActiveProfilePendingApplyText
@@ -10770,80 +10886,17 @@ public class HotkeyMessageWindow : NativeWindow {
     }
 
     # ─── RECENT ───
-
-    $recentProfiles = @($script:TrayConfig.recentProfiles)
-    if ($recentProfiles.Count -gt 0) {
-        $recentHeaderGameGroups = [System.Collections.Generic.List[string]]::new()
-        $recentHeaderGroupKeys = @{}
-        $recentDisplayCount = 0
-        foreach ($entry in $recentProfiles) {
-            $rId = $entry.id
-            if (-not $rId) { continue }
-            if ($favProfiles -contains $rId) { continue }
-            if (-not $script:Profiles.Contains($rId)) { continue }
-            if ($recentDisplayCount -ge 3) { break }
-            $recentDisplayCount += 1
-            $recentGroup = Get-GameGroup -ProfileId $rId
-            if ([string]::IsNullOrWhiteSpace($recentGroup)) { continue }
-            $recentGroupKey = "$recentGroup".Trim().ToLowerInvariant()
-            if ($recentHeaderGroupKeys.ContainsKey($recentGroupKey)) { continue }
-            $recentHeaderGroupKeys[$recentGroupKey] = $true
-            [void]$recentHeaderGameGroups.Add($recentGroup)
-            if ($recentHeaderGameGroups.Count -ge 3) { break }
-        }
-
-        $recentLabel = New-Object System.Windows.Forms.ToolStripMenuItem
-        $recentLabel.Text = "RECENT"
-        $recentLabel.Enabled = $false
-        $recentLabel.BackColor = $script:Colors.Background
-        $recentLabel.ForeColor = Get-TraySectionHeaderTint -Section "Recent"
-        $recentLabel.Font = $script:FontSectionHeader
-        Set-TraySectionHeaderVisualState `
-            -Item $recentLabel `
-            -ChipText (Get-TraySectionHeaderSummaryChips `
-                -ItemCount $recentDisplayCount `
-                -ItemSingular "recent" `
-                -ItemPlural "recent" `
-                -GameCount $recentHeaderGameGroups.Count)
-        $recentLabel.Image = $null
-        $menu.Items.Add($recentLabel) | Out-Null
-
-        $shownRecent = 0
-        foreach ($entry in $recentProfiles) {
-            $rId = $entry.id
-            if (-not $rId) { continue }
-            # Skip if already in favorites
-            if ($favProfiles -contains $rId) { continue }
-            if (-not $script:Profiles.Contains($rId)) { continue }
-            if ($shownRecent -ge 3) { break }
-
-            $p = $script:Profiles[$rId]
-            $catColor = Dim-Color -Color (Get-CategoryColor -Category $p.Cat -Fallback $script:Colors.TextDim) -Alpha 200
-            $gameColor = Dim-Color -Color (Get-TrayProfileMenuAccent -ProfileId $rId -Profile $p) -Alpha 210
-            $item = New-Object System.Windows.Forms.ToolStripMenuItem
-            $item.Text = Get-TrayProfileObjectDisplayName -Profile $p -Fallback $rId
-            $item.Tag = $rId
-            $item.Image = New-TrayProfileMenuImage `
-                -ProfileId $rId `
-                -IsActive ($rId -eq $script:activeProfile) `
-                -ShowSyncBadge $true
-            $item.BackColor = $script:Colors.Background
-            $item.ForeColor = $gameColor
-            $item.Font = $script:FontMenuRow
-            Set-TrayProfileMenuItemMetadata -Item $item -ProfileId $rId -Profile $p -ExtraChipText "RECENT"
-            $item.Add_Click({
-                param($s, $ev)
-                Apply-Profile $s.Tag
-            }.GetNewClosure())
-            Register-TrayProfileHoverPreview -Item $item -ProfileId $rId
-            $menu.Items.Add($item) | Out-Null
-            $shownRecent++
-        }
-    }
+    # Built by Update-TrayRecentMenuSection, which Update-MenuState runs again
+    # whenever the recent list or the active profile changes. It inserts above
+    # the separator that opens the PROFILES section.
 
     # ─── PROFILES (game submenus with sync badges) ───
 
-    $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+    $profilesSeparator = New-Object System.Windows.Forms.ToolStripSeparator
+    $menu.Items.Add($profilesSeparator) | Out-Null
+    $script:RecentMenuSectionMenu = $menu
+    $script:RecentMenuSectionAnchor = $profilesSeparator
+    Update-TrayRecentMenuSection
 
     $profilesHeaderGameGroups = [System.Collections.Generic.List[string]]::new()
     $profilesHeaderGroupKeys = @{}

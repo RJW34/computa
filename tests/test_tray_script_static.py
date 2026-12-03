@@ -1575,31 +1575,32 @@ def test_favorites_section_header_stays_quiet_without_game_marks() -> None:
     assert 'New-ActionBitmap -Action "Favorite"' not in favorites_section
 
 
+def _recent_menu_section(script: str) -> str:
+    """The code that builds the menu's RECENT section.
+
+    It lives in script-level functions so the section can be rebuilt after a
+    profile is applied, not only at tray startup.
+    """
+    return script.split("function Get-TrayRecentMenuProfileIds {", 1)[1].split(
+        "function Update-MenuState {", 1
+    )[0]
+
+
 def test_recent_section_header_stays_quiet_without_game_marks() -> None:
     """Recent section header should not add another icon row above recent profiles."""
     script = TRAY_SCRIPT.read_text(encoding="utf-8")
-    recent_section = script.split("# ─── RECENT ───", 1)[1].split(
-        "# ─── PROFILES (game submenus with sync badges) ───",
-        1,
-    )[0]
+    recent_section = _recent_menu_section(script)
 
-    assert "$recentHeaderGameGroups = [System.Collections.Generic.List[string]]::new()" in recent_section
-    assert "$recentHeaderGroupKeys = @{}" in recent_section
-    assert "$recentDisplayCount = 0" in recent_section
-    assert "if ($favProfiles -contains $rId) { continue }" in recent_section
-    assert "if (-not $script:Profiles.Contains($rId)) { continue }" in recent_section
-    assert "if ($recentDisplayCount -ge 3) { break }" in recent_section
-    assert "$recentDisplayCount += 1" in recent_section
+    assert "if ($favorites -contains $id) { continue }" in recent_section
+    assert "if (-not $script:Profiles.Contains($id)) { continue }" in recent_section
+    assert "if ($ids.Count -ge 3) { break }" in recent_section
     assert "$recentGroup = Get-GameGroup -ProfileId $rId" in recent_section
-    assert "$recentHeaderGroupKeys.ContainsKey($recentGroupKey)" in recent_section
-    assert "[void]$recentHeaderGameGroups.Add($recentGroup)" in recent_section
-    assert "if ($recentHeaderGameGroups.Count -ge 3) { break }" in recent_section
     assert "Set-TraySectionHeaderVisualState `" in recent_section
     assert '$recentLabel.ForeColor = Get-TraySectionHeaderTint -Section "Recent"' in recent_section
-    assert "-ItemCount $recentDisplayCount `" in recent_section
+    assert "-ItemCount $recentIds.Count `" in recent_section
     assert '-ItemSingular "recent" `' in recent_section
     assert '-ItemPlural "recent" `' in recent_section
-    assert "-GameCount $recentHeaderGameGroups.Count" in recent_section
+    assert "-GameCount $gameGroupKeys.Count" in recent_section
     assert "$recentLabel.Image = $null" in recent_section
     assert "New-GameMosaicBitmap -GameGroups @($recentHeaderGameGroups)" not in recent_section
     assert 'New-ActionBitmap -Action "Recent"' not in recent_section
@@ -2618,10 +2619,7 @@ def test_favorite_recent_and_direct_rows_keep_game_marks_with_sync_badges() -> N
         "# \u2500\u2500\u2500 RECENT \u2500\u2500\u2500",
         1,
     )[0]
-    recent_section = script.split("# \u2500\u2500\u2500 RECENT \u2500\u2500\u2500", 1)[1].split(
-        "# \u2500\u2500\u2500 PROFILES (game submenus with sync badges) \u2500\u2500\u2500",
-        1,
-    )[0]
+    recent_section = _recent_menu_section(script)
     profile_helper_section = script.split("function New-ProfileMenuItem", 1)[1].split(
         "function New-GameFlyoutHeaderItem",
         1,
@@ -2707,10 +2705,7 @@ def test_recent_profile_rows_keep_recency_chip_after_menu_state_refresh() -> Non
         "function Get-GameFlyoutHeaderSummaryChips",
         1,
     )[0]
-    recent_section = script.split("# ─── RECENT ───", 1)[1].split(
-        "# ─── PROFILES (game submenus with sync badges) ───",
-        1,
-    )[0]
+    recent_section = _recent_menu_section(script)
 
     assert 'Set-TrayProfileMenuItemMetadata -Item $item -ProfileId $rId -Profile $p -ExtraChipText "RECENT"' in recent_section
     assert "$Item.AccessibleDescription -and" in metadata_section
