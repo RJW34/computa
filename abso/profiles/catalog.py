@@ -547,7 +547,7 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_subtitle="No Sync SDR | Reflex (set in-game) | VSync OFF | G-SYNC OFF",
             tray_description=(
                 "Minimum-latency no-sync Deadlock profile. ABSO tunes the OS/driver path; "
-                "enable Reflex On + Boost manually in Deadlock's video settings."
+                "enable Reflex manually in Deadlock's video settings (Boost optional)."
             ),
             sync_mode="off",
         ),
@@ -567,7 +567,7 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_subtitle="Strict SDR Exclusive | Reflex (set in-game) | G-SYNC ON",
             tray_description=(
                 "Tear-free low-latency VRR Deadlock profile on the strict fullscreen-only "
-                "G-SYNC path. Enable Reflex On + Boost manually in-game."
+                "G-SYNC path. Enable Reflex manually in-game (Boost optional)."
             ),
             sync_mode="on",
         ),

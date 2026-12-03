@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-03 - tray menu visuals)
+- Rows in the tray menu and its flyouts sit on bordered panels, one per group
+  (a section's profiles, a game's variants, the command rows), and the frame
+  has corner accents. Every row gets the same treatment.
+- Game and profile marks are drawn as vectors at twice their old resolution.
+  The root menu shows them at 20 pixels instead of 16 without moving any text;
+  flyouts keep their size. Marks on headers and status rows keep their colours
+  instead of the system's grey "disabled" rendering.
+- Hovering a profile row, in the menu or in a flyout, shows that profile's
+  summary in the footer strip. Nothing is re-laid out: the strip is only
+  repainted, and it returns to the last-action text when the pointer leaves.
+- Menu and flyout sizes are unchanged (520 pixels wide; flyouts as before).
+
+### Fixed (2026-12-03 - Deadlock descriptions)
+- Two Deadlock tray descriptions still told you to set Reflex to On + Boost;
+  they now say Boost is optional, like the rest of the Deadlock text.
+
 ### Changed (2026-12-03 - tray settings window)
 - The settings window's stock controls now use the tray palette: the default
   profile drop-down is dark with themed rows, the three checkboxes are
