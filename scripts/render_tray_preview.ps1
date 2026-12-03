@@ -208,6 +208,12 @@ function Invoke-TrayPreviewCapture {
         Update-MenuState
         & $pump
         Save-PreviewControlImage -Control $Menu -Name "01-menu"
+        $itemLines = foreach ($item in @($Menu.Items)) {
+            "{0,-22} enabled={1,-5} visible={2,-5} bold={3,-5} name='{4}' tag='{5}' text='{6}'" -f `
+                $item.GetType().Name, $item.Enabled, $item.Visible, ($item.Font -and $item.Font.Bold), `
+                $item.AccessibleName, $item.Tag, $item.Text
+        }
+        Set-Content -Path (Join-Path $script:PreviewOutDir "menu-items.txt") -Value $itemLines -Encoding UTF8
 
         $flyoutIndex = 0
         foreach ($item in @($Menu.Items)) {
@@ -221,7 +227,21 @@ function Invoke-TrayPreviewCapture {
             $item.ShowDropDown()
             & $pump
             if ($flyoutIndex -eq 1) { Save-PreviewControlImage -Control $Menu -Name "02-menu-row-selected" }
+            if ($flyoutIndex -eq 3) {
+                # Mouse events do not fire here, so call the hover handler the
+                # way a pointer over the flyout's second row would.
+                $hoverRow = @($item.DropDown.Items | Where-Object { $_.AccessibleName -eq "__profile_menu_item__" })[1]
+                if ($hoverRow) {
+                    $hoverRow.Select()
+                    Set-TrayProfileHoverPreview -ProfileId "$($hoverRow.Tag)"
+                    & $pump
+                    Save-PreviewControlImage -Control $Menu -Name "02b-menu-hover-detail"
+                    Save-PreviewControlImage -Control $item.DropDown -Name "03b-flyout-row-hovered"
+                    Clear-TrayProfileHoverPreview
+                }
+            }
             Save-PreviewControlImage -Control $item.DropDown -Name ("03-flyout-{0:d2}-{1}" -f $flyoutIndex, $slug)
+            Write-PreviewLog ("   flyout {0}: mark size {1}, row height {2}" -f $slug, $item.DropDown.ImageScalingSize, $(if ($item.DropDown.Items.Count -gt 1) { $item.DropDown.Items[1].Height } else { 0 }))
             $item.HideDropDown()
         }
         $Menu.Close()

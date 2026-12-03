@@ -1235,6 +1235,156 @@ $stock = New-SettingsThemedControl -TypeName 'NoSuchComputaControl' -FallbackTyp
     }
 
 
+_COMPILE_MENU_RENDERER = """
+$rendererSource = [System.IO.File]::ReadAllText('TRAY_PATH')
+$classAt = $rendererSource.IndexOf('public class DarkThemeRenderer')
+$blockAt = $rendererSource.LastIndexOf('Add-Type -TypeDefinition @"', $classAt)
+$codeFrom = $rendererSource.IndexOf('@"', $blockAt) + 2
+$codeTo = $rendererSource.IndexOf("`n`"@", $codeFrom)
+Add-Type -TypeDefinition $rendererSource.Substring($codeFrom, $codeTo - $codeFrom) `
+    -ReferencedAssemblies System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Drawing
+""".replace("TRAY_PATH", str(TRAY_SCRIPT).replace("'", "''"))
+
+
+def test_menu_rows_sit_on_one_panel_per_group(tmp_path: Path) -> None:
+    """Consecutive rows share one bordered panel; headers and separators end it.
+
+    Drawn by the shipped renderer into a bitmap (nothing is shown on screen)
+    and checked by pixel: a lit top line on the first row, a hairline down both
+    sides of every row, a closing line under the last row only. A row hidden by
+    the search filter must not split the panel.
+    """
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + """
+$ink = [System.Drawing.Color]::FromArgb(255, 7, 24, 29)
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$menu.Renderer = New-Object DarkThemeRenderer
+$menu.BackColor = $ink
+$header = New-Object System.Windows.Forms.ToolStripMenuItem 'HEADER'
+$header.Enabled = $false
+$header.BackColor = $ink
+$header.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)
+$null = $menu.Items.Add($header)
+$rows = foreach ($name in 'a', 'b', 'c') {
+    $row = New-Object System.Windows.Forms.ToolStripMenuItem "row $name"
+    $row.BackColor = $ink
+    $null = $menu.Items.Add($row)
+    $row
+}
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$solo = New-Object System.Windows.Forms.ToolStripMenuItem 'solo'
+$solo.BackColor = $ink
+$null = $menu.Items.Add($solo)
+$null = $menu.Handle
+
+function Read-RowPanel {
+    param($Row)
+    $menu.PerformLayout()
+    $bitmap = New-Object System.Drawing.Bitmap($menu.Width, $menu.Height)
+    $menu.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, $menu.Width, $menu.Height)))
+    $box = $Row.Bounds
+    $names = @{ '24,78,84' = 'lift'; '18,60,66' = 'edge'; '9,31,37' = 'fill' }
+    $read = {
+        param($x, $y)
+        $c = $bitmap.GetPixel($x, $y)
+        $key = "$($c.R),$($c.G),$($c.B)"
+        if ($names.ContainsKey($key)) { $names[$key] } else { 'other' }
+    }
+    $inner = $box.Width - 24
+    $summary = "top=$(& $read $inner ($box.Y + 1)) left=$(& $read 2 ($box.Y + 10)) body=$(& $read $inner ($box.Y + 10)) right=$(& $read ($box.Width - 3) ($box.Y + 10)) bottom=$(& $read $inner ($box.Bottom - 3))"
+    $bitmap.Dispose()
+    return $summary
+}
+
+$steps = [ordered]@{}
+$steps.first = Read-RowPanel $rows[0]
+$steps.middle = Read-RowPanel $rows[1]
+$steps.last = Read-RowPanel $rows[2]
+$steps.alone = Read-RowPanel $solo
+$rows[1].Visible = $false
+$steps.firstWithMiddleHidden = Read-RowPanel $rows[0]
+$rows[2].Visible = $false
+$steps.firstWhenOnlyRowLeft = Read-RowPanel $rows[0]
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "first": "top=lift left=edge body=fill right=edge bottom=fill",
+        "middle": "top=fill left=edge body=fill right=edge bottom=fill",
+        "last": "top=fill left=edge body=fill right=edge bottom=edge",
+        "alone": "top=lift left=edge body=fill right=edge bottom=edge",
+        "firstWithMiddleHidden": "top=lift left=edge body=fill right=edge bottom=fill",
+        "firstWhenOnlyRowLeft": "top=lift left=edge body=fill right=edge bottom=edge",
+    }
+
+
+def test_hover_detail_repaints_the_footer_strip_without_touching_items(tmp_path: Path) -> None:
+    """Hovering a profile row hands its summary to the renderer and repaints one item."""
+    result = _run_functions(
+        tmp_path,
+        ["Set-TrayProfileHoverPreview", "Clear-TrayProfileHoverPreview"],
+        _COMPILE_MENU_RENDERER
+        + """
+function Format-TrayDisplayCopy { param($Text) return "$Text".Trim() }
+$script:Profiles = [ordered]@{
+    'ow-stream' = @{ Sub = 'HDR Streaming | Borderless VRR | Keeps OBS/Medal/Overlays' }
+    'no-summary' = @{ Sub = '   ' }
+}
+$strip = New-Object System.Windows.Forms.ToolStripMenuItem '  Ready'
+$script:statusBarItem = $strip
+$steps = [ordered]@{}
+
+Set-TrayProfileHoverPreview -ProfileId 'ow-stream'
+$steps.detail = [DarkThemeRenderer]::HoverDetail
+$steps.host = [object]::ReferenceEquals([DarkThemeRenderer]::HoverDetailHost, $strip)
+$steps.stripTextUntouched = $strip.Text
+
+Clear-TrayProfileHoverPreview
+$steps.afterLeave = [DarkThemeRenderer]::HoverDetail
+
+Set-TrayProfileHoverPreview -ProfileId 'not-in-catalog'
+Set-TrayProfileHoverPreview -ProfileId 'no-summary'
+$steps.unknownOrEmptyShowNothing = [DarkThemeRenderer]::HoverDetail
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "detail": "HDR Streaming | Borderless VRR | Keeps OBS/Medal/Overlays",
+        "host": True,
+        "stripTextUntouched": "  Ready",
+        "afterLeave": "",
+        "unknownOrEmptyShowNothing": "",
+    }
+
+
+def test_menu_marks_are_drawn_on_a_scaled_grid(tmp_path: Path) -> None:
+    """Marks keep their 16-unit drawing code but render onto a larger canvas."""
+    icons = TRAY_SCRIPT.with_name("ABSO-Icons.ps1")
+    assert "$script:TrayMenuMarkSize = 32" in icons.read_text(encoding="utf-8")
+
+    result = _run_functions(
+        tmp_path,
+        ["New-TrayMenuMarkBitmap", "Get-TrayMenuMarkGraphics"],
+        """
+Add-Type -AssemblyName System.Drawing
+$script:TrayMenuMarkSize = 32
+$bitmap = New-TrayMenuMarkBitmap
+$graphics = Get-TrayMenuMarkGraphics -Bitmap $bitmap
+$scaled = $graphics.Transform.Elements[0]
+$graphics.Dispose()
+$plain = New-Object System.Drawing.Bitmap(16, 16)
+$plainGraphics = Get-TrayMenuMarkGraphics -Bitmap $plain
+@{ size = "$($bitmap.Width)x$($bitmap.Height)"; scale = $scaled; plainScale = $plainGraphics.Transform.Elements[0] } | ConvertTo-Json -Compress
+""",
+        module=icons,
+    )
+    assert result == {"size": "32x32", "scale": 2.0, "plainScale": 1.0}
+
+
 def test_recent_menu_section_is_built_in_one_place_and_refreshed_with_menu_state() -> None:
     script = TRAY_SCRIPT.read_text(encoding="utf-8")
     assert script.count('$recentLabel.Text = "RECENT"') == 1

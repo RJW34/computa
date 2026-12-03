@@ -2312,7 +2312,14 @@ def test_profile_menu_hover_handlers_are_layout_stable() -> None:
     assert "$Item.Add_MouseEnter" in hover_section
     assert "$Item.Add_MouseLeave" in hover_section
     assert "Preview: $groupName" in script
-    assert "Keep row hover layout-neutral." in hover_section
+    # Hover detail is drawn by the renderer over the fixed-size footer strip.
+    # The handlers may hand the renderer a string and repaint that one item;
+    # they must never change an item's text, image, size or visibility, which
+    # is what made WinForms recalculate the popup under the pointer.
+    assert "[DarkThemeRenderer]::HoverDetail = $summary" in hover_section
+    assert "$script:statusBarItem.Invalidate()" in hover_section
+    for layout_write in (".Text =", ".Image =", ".Size =", ".Visible =", ".Font =", ".Padding ="):
+        assert layout_write not in hover_section, layout_write
     assert '$script:statusItem.Text = "$previewName|$subtitle"' not in hover_section
     assert "$script:statusBarItem.Text = \"  $(Get-TrayProfilePreviewText -ProfileId $ProfileId -Profile $profile)\"" not in hover_section
     assert "Set-MenuItemImageSafe -Item $script:statusBarItem -NewImage $previewImage" not in hover_section

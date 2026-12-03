@@ -4118,6 +4118,22 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
             {
                 g.DrawLine(pen, 1, 1, w - 2, 1);
             }
+
+            // Corner accents: short brackets inside the lower corners, so the
+            // frame reads as a built panel and not a bare outline. The upper
+            // edge already carries the accent line.
+            if (w > 80 && h > 80)
+            {
+                using (var pen = new Pen(Color.FromArgb(150, AccentGold.R, AccentGold.G, AccentGold.B), 1f))
+                {
+                    int inset = 4;
+                    int arm = 12;
+                    g.DrawLine(pen, inset, h - 1 - inset, inset + arm, h - 1 - inset);
+                    g.DrawLine(pen, inset, h - 1 - inset, inset, h - 1 - inset - arm);
+                    g.DrawLine(pen, w - 1 - inset, h - 1 - inset, w - 1 - inset - arm, h - 1 - inset);
+                    g.DrawLine(pen, w - 1 - inset, h - 1 - inset, w - 1 - inset, h - 1 - inset - arm);
+                }
+            }
         }
         catch {}
     }
@@ -4353,6 +4369,8 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
                 return;
             }
 
+            PaintGroupPanel(g, e.Item, w, h);
+
             var profileMenuItem = e.Item as ToolStripMenuItem;
             bool isActiveProfileRow = e.Item.AccessibleName == "__profile_menu_item__" &&
                 profileMenuItem != null && profileMenuItem.Checked;
@@ -4483,6 +4501,69 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
         }
     }
 
+    // --- Group panels -------------------------------------------------------
+    // Every run of consecutive rows (a section's profiles, a game's variants,
+    // the command rows) sits on one raised panel with a hairline edge. The
+    // treatment is identical for every row, so it adds structure and depth
+    // without giving any single row more emphasis than another.
+    private static readonly Color PanelFill = Color.FromArgb(255, 9, 31, 37);
+    private static readonly Color PanelEdge = Color.FromArgb(255, 18, 60, 66);
+    private static readonly Color PanelLift = Color.FromArgb(255, 24, 78, 84);
+
+    private static bool IsPanelRow(ToolStripItem item)
+    {
+        // Available, not Visible: Visible also reports the parent's state,
+        // and a row hidden by the search filter clears Available.
+        if (item == null || !item.Available || !item.Enabled) return false;
+        if (!(item is ToolStripMenuItem)) return false;
+        if ((item.Tag as string) == "__hero_banner__") return false;
+        if (item.AccessibleName == "__status_bar__") return false;
+        return true;
+    }
+
+    private static ToolStripItem AvailableNeighbour(ToolStrip owner, int index, int step)
+    {
+        for (int i = index + step; i >= 0 && i < owner.Items.Count; i += step)
+        {
+            if (owner.Items[i].Available) return owner.Items[i];
+        }
+        return null;
+    }
+
+    private static void PaintGroupPanel(Graphics g, ToolStripItem item, int w, int h)
+    {
+        ToolStrip owner = item.Owner;
+        if (owner == null || !IsPanelRow(item) || w < 40) return;
+        int index = owner.Items.IndexOf(item);
+        bool first = !IsPanelRow(AvailableNeighbour(owner, index, -1));
+        bool last = !IsPanelRow(AvailableNeighbour(owner, index, 1));
+
+        int left = 2;
+        int right = w - 3;
+        int top = first ? 1 : 0;
+        int bottom = h - (last ? 2 : 0);
+        using (var fill = new SolidBrush(PanelFill))
+        {
+            g.FillRectangle(fill, left, top, right - left + 1, bottom - top);
+        }
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var edge = new Pen(PanelEdge, 1f))
+        {
+            g.DrawLine(edge, left, top, left, bottom - 1);
+            g.DrawLine(edge, right, top, right, bottom - 1);
+            if (last) g.DrawLine(edge, left, bottom - 1, right, bottom - 1);
+        }
+        if (first)
+        {
+            using (var lift = new Pen(PanelLift, 1f))
+            {
+                g.DrawLine(lift, left, top, right, top);
+            }
+        }
+        g.SmoothingMode = smoothing;
+    }
+
     // Custom dark separators with elegant gradient fade
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
@@ -4545,6 +4626,48 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
         catch {}
     }
 
+    // Marks are drawn at twice their grid size and scaled into the image
+    // rectangle here with a high-quality filter. In the root menu, whose rows
+    // are 24 pixels tall, a mark is drawn 20 pixels across, centred on its
+    // 16-pixel layout slot; layout metrics are untouched, so the menu and its
+    // flyouts keep their sizes. Disabled items (headers and status rows) keep
+    // their colours: they are disabled only so they cannot be clicked, and
+    // the framework's grey "disabled" rendering erased the game identity from
+    // flyout headers.
+    public const int RootMenuMarkSize = 20;
+
+    // Detail on hover. While a profile row is hovered, in the root menu or in
+    // a flyout, the footer strip of the root menu shows that profile's
+    // summary. The strip has a fixed size and only repaints; no item text or
+    // size changes, so the menu never re-lays out under the pointer.
+    public static string HoverDetail = "";
+    public static ToolStripItem HoverDetailHost = null;
+
+    protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
+    {
+        if (e.Image == null) return;
+        if ((e.Item.Tag as string) == "__hero_banner__") return; // painted inside its own medallion
+        if (object.ReferenceEquals(e.Item, HoverDetailHost) && !string.IsNullOrEmpty(HoverDetail)) return; // the strip's mark belongs to the active profile
+        try
+        {
+            Graphics g = e.Graphics;
+            Rectangle target = e.ImageRectangle;
+            if (e.Item.Owner is ContextMenuStrip && e.Item.Height >= RootMenuMarkSize + 2)
+            {
+                int grow = (RootMenuMarkSize - target.Width) / 2;
+                if (grow > 0) target.Inflate(grow, grow);
+            }
+            var interpolation = g.InterpolationMode;
+            var offset = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(e.Image, target);
+            g.InterpolationMode = interpolation;
+            g.PixelOffsetMode = offset;
+        }
+        catch { base.OnRenderItemImage(e); }
+    }
+
     // Dark image margin (skip default rendering)
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
     {
@@ -4565,6 +4688,12 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
                 Rectangle textRect = e.TextRectangle;
                 string label = (e.Item.Text ?? "").Trim();
                 string chipRaw = e.Item.AccessibleDescription ?? "";
+                bool showsHoverDetail = object.ReferenceEquals(e.Item, HoverDetailHost) && !string.IsNullOrEmpty(HoverDetail);
+                if (showsHoverDetail)
+                {
+                    label = HoverDetail;
+                    chipRaw = "PREVIEW";
+                }
                 string[] chips = chipRaw.Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
                 int chipRight = GetSafeChipRight(e.Item);
 
@@ -4626,8 +4755,11 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
                     0,
                     Math.Max(24, chipRight - textRect.X - 8),
                     e.Item.Height);
+                Color labelColor = showsHoverDetail
+                    ? TextPaper
+                    : Color.FromArgb(206, e.Item.ForeColor.R, e.Item.ForeColor.G, e.Item.ForeColor.B);
                 using (var format = new StringFormat())
-                using (var brush = new SolidBrush(Color.FromArgb(206, e.Item.ForeColor.R, e.Item.ForeColor.G, e.Item.ForeColor.B)))
+                using (var brush = new SolidBrush(labelColor))
                 {
                     format.Trimming = StringTrimming.EllipsisCharacter;
                     format.FormatFlags = StringFormatFlags.NoWrap;
@@ -6771,8 +6903,8 @@ function New-TrayDisplayTopologyBitmap {
     $isMixed = ($summary -match '(?i)\bmixed\b' -or $summary -match '\d+\s*Hz\s*/\s*\d+\s*Hz')
     $hasRate = ($summary -match '\d+\s*Hz')
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -7511,15 +7643,32 @@ function Get-TrayProfilePreviewText {
 }
 
 function Set-TrayProfileHoverPreview {
+    <#
+    .SYNOPSIS
+    Shows the hovered profile's summary in the root menu's footer strip.
+
+    .DESCRIPTION
+    Row hover stays layout-neutral: no item text or size changes (rewriting the
+    hero or footer text made WinForms recalculate the popup width). The
+    renderer draws the summary over the fixed-size footer strip, which is only
+    repainted.
+    #>
     param([string]$ProfileId)
 
-    # Keep row hover layout-neutral. Native selection is enough feedback, and
-    # rewriting hero/footer items makes WinForms recalculate the popup width.
-    return
+    if (-not $script:statusBarItem -or -not ("DarkThemeRenderer" -as [type])) { return }
+    if (-not $script:Profiles -or -not $script:Profiles.Contains($ProfileId)) { return }
+    $summary = Format-TrayDisplayCopy -Text "$($script:Profiles[$ProfileId].Sub)"
+    if ([string]::IsNullOrWhiteSpace($summary)) { return }
+
+    [DarkThemeRenderer]::HoverDetailHost = $script:statusBarItem
+    [DarkThemeRenderer]::HoverDetail = $summary
+    $script:statusBarItem.Invalidate()
 }
 
 function Clear-TrayProfileHoverPreview {
-    return
+    if (-not ("DarkThemeRenderer" -as [type]) -or [string]::IsNullOrEmpty([DarkThemeRenderer]::HoverDetail)) { return }
+    [DarkThemeRenderer]::HoverDetail = ""
+    if ($script:statusBarItem) { $script:statusBarItem.Invalidate() }
 }
 
 function Register-TrayProfileHoverPreview {
@@ -10583,8 +10732,8 @@ public class HotkeyMessageWindow : NativeWindow {
         $mark = New-GameBitmap -GameGroup $GameGroup -Color $Color -Category $Category
         if (-not $mark) { return $null }
 
-        $bmp = New-Object System.Drawing.Bitmap(16, 16)
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $bmp = New-TrayMenuMarkBitmap
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.Clear([System.Drawing.Color]::Transparent)
 

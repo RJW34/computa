@@ -364,6 +364,29 @@ function New-CategoryIcon {
     return $icon
 }
 
+# ============================================================================
+# MENU MARK CANVAS
+# ============================================================================
+# Every menu mark below is drawn with coordinates on a 16-unit grid. The canvas
+# is twice that and the grid is scaled to it, so the marks are rendered as
+# vectors with detail to spare: the root menu shows them at 20 pixels, flyouts
+# at 16, and the quick panel and toasts larger, all scaled down or up from a
+# sharp source instead of stretched from 16 pixels.
+$script:TrayMenuMarkSize = 32
+
+function New-TrayMenuMarkBitmap {
+    return (New-Object System.Drawing.Bitmap($script:TrayMenuMarkSize, $script:TrayMenuMarkSize))
+}
+
+function Get-TrayMenuMarkGraphics {
+    param([Parameter(Mandatory = $true)][System.Drawing.Bitmap]$Bitmap)
+
+    $graphics = [System.Drawing.Graphics]::FromImage($Bitmap)
+    $scale = $Bitmap.Width / 16.0
+    if ($scale -ne 1.0) { $graphics.ScaleTransform($scale, $scale) }
+    return $graphics
+}
+
 function New-CategoryBitmap {
     <#
     .SYNOPSIS
@@ -387,8 +410,8 @@ function New-CategoryBitmap {
         default { $Category }
     }
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -1112,8 +1135,8 @@ function New-StylizedGameFallbackBitmap {
     )
     $initials = Get-GameFallbackInitials -GameGroup $GameGroup
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $g.Clear([System.Drawing.Color]::Transparent)
@@ -1210,8 +1233,8 @@ function New-GameBitmap {
     }
     $Color = $identity.Primary
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -2157,7 +2180,7 @@ function New-ActiveGameBitmap {
     $starBrush = $null
     $starPen = $null
     try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
 
@@ -2339,7 +2362,7 @@ function New-FavoriteGameBitmap {
     $starBrush = $null
     $starPen = $null
     try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 
         # Favorite star badge keeps the game/sync mark visible while making
@@ -2424,8 +2447,8 @@ function New-GameMosaicBitmap {
         return New-CategoryBitmap -Category $Category -Color $Color
     }
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -2521,7 +2544,7 @@ function New-FavoriteGameMosaicBitmap {
     $starBrush = $null
     $starPen = $null
     try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 
         $starPoints = [System.Drawing.PointF[]]@(
@@ -2597,7 +2620,7 @@ function New-BackupGameMosaicBitmap {
     $badgeRingPen = $null
     $arrowPen = $null
     try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 
         $badgeShadowBrush = New-Object System.Drawing.SolidBrush(
@@ -2652,8 +2675,8 @@ function New-ActionBitmap {
         [System.Drawing.Color]$Color
     )
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -3541,8 +3564,8 @@ function New-ActiveCheckBitmap {
     #>
     param([System.Drawing.Color]$Color)
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
@@ -3592,7 +3615,7 @@ function New-AuditStatusBitmap {
     $bmp = New-ActionBitmap -Action "Audit" -Color $Color
     if (-not $bmp -or -not $IssueBadge) { return $bmp }
 
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
 
     $shadowBrush = New-Object System.Drawing.SolidBrush(
@@ -3636,8 +3659,8 @@ function New-SyncBadgeImage {
 
     if ($SyncMode -ne "on" -and $SyncMode -ne "off") { return $null }
 
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $bmp = New-TrayMenuMarkBitmap
+    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g.Clear([System.Drawing.Color]::Transparent)
@@ -3732,7 +3755,7 @@ function New-GameSyncBadgeBitmap {
     $modeFormat = $null
     $modePen = $null
     try {
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
 
