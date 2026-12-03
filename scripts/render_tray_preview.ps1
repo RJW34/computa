@@ -273,7 +273,16 @@ function Invoke-TrayPreviewCapture {
         $index = 0
         foreach ($sample in $samples) {
             $index++
-            Show-ThemedToast -Title $sample.Title -Message $sample.Message -Type $sample.Type -Duration 60000 -MetaText "preview"
+            # Profile toasts go through the tray's own Show-Notification with
+            # the game visual, as a real apply does; the plain one does not.
+            $sampleProfileId = if ($index -le 3) { "$script:activeProfile" } else { "" }
+            if ($sampleProfileId -and $script:Profiles.Contains($sampleProfileId)) {
+                $visual = Get-TrayProfileToastVisualArgs -ProfileId $sampleProfileId -Profile $script:Profiles[$sampleProfileId] -ActiveBadge
+                Show-Notification @visual -Title $sample.Title -Message $sample.Message -Type $sample.Type -MetaText $sampleProfileId
+            }
+            else {
+                Show-ThemedToast -Title $sample.Title -Message $sample.Message -Type $sample.Type -Duration 60000 -MetaText "preview"
+            }
             if ($script:ActiveToasts.Count -gt 0) {
                 $toast = $script:ActiveToasts[$script:ActiveToasts.Count - 1]
                 Save-PreviewControlImage -Control $toast.Form -Name ("05-toast-{0}-{1}" -f $index, $sample.Type.ToLowerInvariant())
