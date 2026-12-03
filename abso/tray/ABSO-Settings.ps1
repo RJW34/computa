@@ -887,6 +887,268 @@ function Add-ProfileHistory {
 # SETTINGS PANEL
 # ============================================================================
 
+# ============================================================================
+# THEMED SETTINGS CONTROLS
+# ============================================================================
+# The settings window used stock WinForms controls, which ignore the palette:
+# a white drop-down, a grey system slider and system checkboxes on a dark
+# panel. These three small controls draw themselves in the tray palette and
+# keep the stock controls' members (Checked, Value, ValueChanged, Items,
+# SelectedIndex), so the code that reads them does not change.
+
+if (-not ("ComputaToggle" -as [type])) {
+    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -ErrorAction SilentlyContinue -TypeDefinition @"
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+internal static class ComputaPalette {
+    public static readonly Color Field = Color.FromArgb(255, 13, 42, 50);
+    public static readonly Color FieldHot = Color.FromArgb(255, 20, 66, 74);
+    public static readonly Color Edge = Color.FromArgb(255, 26, 88, 90);
+    public static readonly Color Teal = Color.FromArgb(255, 64, 201, 181);
+    public static readonly Color Paper = Color.FromArgb(255, 225, 244, 240);
+    public static readonly Color Mist = Color.FromArgb(255, 148, 183, 182);
+    public static readonly Color Ink = Color.FromArgb(255, 7, 24, 29);
+
+    public static GraphicsPath Pill(Rectangle r) {
+        GraphicsPath path = new GraphicsPath();
+        int d = r.Height;
+        path.AddArc(r.X, r.Y, d, d, 90, 180);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+        path.CloseFigure();
+        return path;
+    }
+}
+
+/// <summary>A check box drawn as a switch.</summary>
+public class ComputaToggle : CheckBox {
+    private bool hot;
+
+    public ComputaToggle() {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        AutoSize = false;
+        Size = new Size(350, 22);
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+
+        Rectangle track = new Rectangle(1, (Height - 16) / 2, 32, 16);
+        using (GraphicsPath pill = ComputaPalette.Pill(track)) {
+            Color fill = Checked ? Color.FromArgb(255, 22, 92, 86) : ComputaPalette.Field;
+            using (SolidBrush brush = new SolidBrush(fill)) { g.FillPath(brush, pill); }
+            Color edge = Checked ? ComputaPalette.Teal : (hot ? ComputaPalette.Mist : ComputaPalette.Edge);
+            using (Pen pen = new Pen(edge, 1f)) { g.DrawPath(pen, pill); }
+        }
+        int knobX = Checked ? track.Right - 14 : track.X + 2;
+        Rectangle knob = new Rectangle(knobX, track.Y + 2, 12, 12);
+        using (SolidBrush brush = new SolidBrush(Checked ? ComputaPalette.Teal : ComputaPalette.Mist)) {
+            g.FillEllipse(brush, knob);
+        }
+
+        Rectangle text = new Rectangle(track.Right + 10, 0, Width - track.Right - 10, Height);
+        TextRenderer.DrawText(g, Text, Font, text, Enabled ? ForeColor : ComputaPalette.Mist,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues) {
+            Size measured = TextRenderer.MeasureText(g, Text, Font);
+            int underline = (Height + measured.Height) / 2 - 1;
+            using (Pen pen = new Pen(ComputaPalette.Teal, 1f)) {
+                g.DrawLine(pen, text.X + 3, underline, Math.Min(Width - 2, text.X + measured.Width - 4), underline);
+            }
+        }
+    }
+}
+
+/// <summary>A horizontal slider with the members the settings code used on TrackBar.</summary>
+public class ComputaSlider : Control {
+    private int minimum;
+    private int maximum = 100;
+    private int current;
+    private bool dragging;
+    private bool hot;
+
+    public event EventHandler ValueChanged;
+
+    public ComputaSlider() {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        TabStop = true;
+        Size = new Size(200, 30);
+        Cursor = Cursors.Hand;
+    }
+
+    public int Minimum { get { return minimum; } set { minimum = value; Value = current; Invalidate(); } }
+    public int Maximum { get { return maximum; } set { maximum = value; Value = current; Invalidate(); } }
+    public int Value {
+        get { return current; }
+        set {
+            int clamped = Math.Max(minimum, Math.Min(maximum, value));
+            if (clamped == current) { return; }
+            current = clamped;
+            Invalidate();
+            if (ValueChanged != null) { ValueChanged(this, EventArgs.Empty); }
+        }
+    }
+
+    private const int Inset = 8;
+    private int TrackWidth { get { return Math.Max(1, Width - Inset * 2); } }
+    private int ThumbCenter {
+        get { return Inset + (int)Math.Round(TrackWidth * (double)(current - minimum) / Math.Max(1, maximum - minimum)); }
+    }
+    private void SetFromPointer(int x) {
+        double ratio = (x - Inset) / (double)TrackWidth;
+        Value = minimum + (int)Math.Round(ratio * (maximum - minimum));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e) {
+        Focus();
+        if (e.Button == MouseButtons.Left) { dragging = true; SetFromPointer(e.X); }
+        base.OnMouseDown(e);
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { if (dragging) { SetFromPointer(e.X); } base.OnMouseMove(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { dragging = false; base.OnMouseUp(e); }
+    protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys keyData) {
+        Keys key = keyData & Keys.KeyCode;
+        return key == Keys.Left || key == Keys.Right || key == Keys.Home || key == Keys.End || base.IsInputKey(keyData);
+    }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        int step = e.Shift ? 10 : 1;
+        if (e.KeyCode == Keys.Left) { Value = current - step; e.Handled = true; }
+        else if (e.KeyCode == Keys.Right) { Value = current + step; e.Handled = true; }
+        else if (e.KeyCode == Keys.Home) { Value = minimum; e.Handled = true; }
+        else if (e.KeyCode == Keys.End) { Value = maximum; e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(BackColor);
+        int mid = Height / 2;
+        int thumb = ThumbCenter;
+
+        using (Pen pen = new Pen(ComputaPalette.Edge, 1f)) {
+            for (int tick = 0; tick <= 4; tick++) {
+                int x = Inset + TrackWidth * tick / 4;
+                g.DrawLine(pen, x, mid + 7, x, mid + 10);
+            }
+        }
+        Rectangle track = new Rectangle(Inset, mid - 2, TrackWidth, 4);
+        using (GraphicsPath pill = ComputaPalette.Pill(track)) {
+            using (SolidBrush brush = new SolidBrush(ComputaPalette.Field)) { g.FillPath(brush, pill); }
+            using (Pen pen = new Pen(ComputaPalette.Edge, 1f)) { g.DrawPath(pen, pill); }
+        }
+        if (thumb > Inset + 2) {
+            Rectangle filled = new Rectangle(Inset, mid - 2, thumb - Inset, 4);
+            using (GraphicsPath pill = ComputaPalette.Pill(filled))
+            using (SolidBrush brush = new SolidBrush(Enabled ? ComputaPalette.Teal : ComputaPalette.Mist)) {
+                g.FillPath(brush, pill);
+            }
+        }
+        Rectangle knob = new Rectangle(thumb - 7, mid - 7, 14, 14);
+        using (SolidBrush brush = new SolidBrush(ComputaPalette.Ink)) { g.FillEllipse(brush, knob); }
+        Color ring = (Focused || hot || dragging) ? ComputaPalette.Paper : ComputaPalette.Teal;
+        using (Pen pen = new Pen(Enabled ? ring : ComputaPalette.Mist, 2f)) { g.DrawEllipse(pen, knob); }
+    }
+}
+
+/// <summary>A drop-down list whose field, button and rows use the tray palette.</summary>
+public class ComputaComboBox : ComboBox {
+    private const int WM_PAINT = 0x000F;
+    private const int WM_PRINTCLIENT = 0x0318;
+
+    public ComputaComboBox() {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        FlatStyle = FlatStyle.Flat;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        ItemHeight = 20;
+        BackColor = ComputaPalette.Field;
+        ForeColor = ComputaPalette.Paper;
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e) {
+        bool inField = (e.State & DrawItemState.ComboBoxEdit) == DrawItemState.ComboBoxEdit;
+        bool selected = !inField && (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+        using (SolidBrush brush = new SolidBrush(selected ? ComputaPalette.FieldHot : ComputaPalette.Field)) {
+            e.Graphics.FillRectangle(brush, e.Bounds);
+        }
+        if (selected) {
+            using (SolidBrush brush = new SolidBrush(ComputaPalette.Teal)) {
+                e.Graphics.FillRectangle(brush, e.Bounds.X, e.Bounds.Y, 2, e.Bounds.Height);
+            }
+        }
+        if (e.Index >= 0) {
+            Rectangle text = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, text, ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    private void PaintChrome(Graphics g) {
+        // The field is repainted here as well as in OnDrawItem: a printed
+        // image of the control (DrawToBitmap) never raises OnDrawItem.
+        Rectangle field = new Rectangle(1, 1, Width - 25, Height - 2);
+        using (SolidBrush brush = new SolidBrush(ComputaPalette.Field)) { g.FillRectangle(brush, field); }
+        if (SelectedIndex >= 0) {
+            Rectangle text = new Rectangle(field.X + 5, field.Y, field.Width - 7, field.Height);
+            TextRenderer.DrawText(g, GetItemText(SelectedItem), Font, text, ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        }
+        Rectangle button = new Rectangle(Width - 24, 1, 23, Height - 2);
+        using (SolidBrush brush = new SolidBrush(ComputaPalette.Field)) { g.FillRectangle(brush, button); }
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int cx = button.X + button.Width / 2;
+        int cy = Height / 2;
+        using (Pen pen = new Pen(Focused ? ComputaPalette.Paper : ComputaPalette.Teal, 1.6f)) {
+            g.DrawLines(pen, new Point[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+        }
+        g.SmoothingMode = SmoothingMode.None;
+        using (Pen pen = new Pen(Focused ? ComputaPalette.Teal : ComputaPalette.Edge, 1f)) {
+            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+    }
+
+    protected override void WndProc(ref Message m) {
+        base.WndProc(ref m);
+        if (m.Msg == WM_PAINT) {
+            using (Graphics g = CreateGraphics()) { PaintChrome(g); }
+        }
+        else if (m.Msg == WM_PRINTCLIENT && m.WParam != IntPtr.Zero) {
+            using (Graphics g = Graphics.FromHdc(m.WParam)) { PaintChrome(g); }
+        }
+    }
+}
+"@
+}
+
+function New-SettingsThemedControl {
+    <#
+    .SYNOPSIS
+    Creates a themed settings control, or the stock control it replaces when
+    the themed type did not compile on this machine.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$TypeName,
+        [Parameter(Mandatory = $true)][string]$FallbackTypeName
+    )
+
+    if ($TypeName -as [type]) { return (New-Object $TypeName) }
+    return (New-Object $FallbackTypeName)
+}
+
 function Show-SettingsPanel {
     <#
     .SYNOPSIS
@@ -966,7 +1228,7 @@ function Show-SettingsPanel {
     $form.Controls.Add($defLabel)
     $y += 24
 
-    $defCombo = New-Object System.Windows.Forms.ComboBox
+    $defCombo = New-SettingsThemedControl -TypeName "ComputaComboBox" -FallbackTypeName "System.Windows.Forms.ComboBox"
     $defCombo.Location = New-Object System.Drawing.Point(16, $y)
     $defCombo.Size = New-Object System.Drawing.Size(350, 28)
     $defCombo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
@@ -1204,12 +1466,12 @@ function Show-SettingsPanel {
     $form.Controls.Add($surfaceLabel)
     $y += 28
 
-    $toastCheck = New-Object System.Windows.Forms.CheckBox
+    $toastCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
     $toastCheck.Text = "Show themed toast popups"
     $toastCheck.Checked = [bool]$Config.notificationsEnabled
     $toastCheck.Location = New-Object System.Drawing.Point(16, $y)
     $toastCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
-    $toastCheck.AutoSize = $true
+    if ($toastCheck -is [System.Windows.Forms.CheckBox] -and $toastCheck.GetType().Name -eq 'CheckBox') { $toastCheck.AutoSize = $true }
     $form.Controls.Add($toastCheck)
     $y += 23
 
@@ -1223,12 +1485,12 @@ function Show-SettingsPanel {
     $form.Controls.Add($toastNote)
     $y += 24
 
-    $quickPanelCheck = New-Object System.Windows.Forms.CheckBox
+    $quickPanelCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
     $quickPanelCheck.Text = "Restore Quick Panel on tray startup"
     $quickPanelCheck.Checked = [bool]$Config.showQuickPanel
     $quickPanelCheck.Location = New-Object System.Drawing.Point(16, $y)
     $quickPanelCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
-    $quickPanelCheck.AutoSize = $true
+    if ($quickPanelCheck -is [System.Windows.Forms.CheckBox] -and $quickPanelCheck.GetType().Name -eq 'CheckBox') { $quickPanelCheck.AutoSize = $true }
     $form.Controls.Add($quickPanelCheck)
     $y += 23
 
@@ -1251,12 +1513,12 @@ function Show-SettingsPanel {
     $form.Controls.Add($audioLabel)
     $y += 28
 
-    $soundCheck = New-Object System.Windows.Forms.CheckBox
+    $soundCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
     $soundCheck.Text = "Enable tray audio cues"
     $soundCheck.Checked = $Config.soundEnabled
     $soundCheck.Location = New-Object System.Drawing.Point(16, $y)
     $soundCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
-    $soundCheck.AutoSize = $true
+    if ($soundCheck -is [System.Windows.Forms.CheckBox] -and $soundCheck.GetType().Name -eq 'CheckBox') { $soundCheck.AutoSize = $true }
     $form.Controls.Add($soundCheck)
     $y += 28
 
@@ -1266,13 +1528,12 @@ function Show-SettingsPanel {
     $volLabel.AutoSize = $true
     $form.Controls.Add($volLabel)
 
-    $volTrack = New-Object System.Windows.Forms.TrackBar
+    $volTrack = New-SettingsThemedControl -TypeName "ComputaSlider" -FallbackTypeName "System.Windows.Forms.TrackBar"
     $volTrack.Location = New-Object System.Drawing.Point(80, $y)
     $volTrack.Size = New-Object System.Drawing.Size(200, 30)
     $volTrack.Minimum = 0
     $volTrack.Maximum = 100
     $volTrack.Value = [int]($Config.soundVolume * 100)
-    $volTrack.TickFrequency = 25
     $volTrack.BackColor = [System.Drawing.Color]::FromArgb(255, 7, 24, 29)
     $form.Controls.Add($volTrack)
 

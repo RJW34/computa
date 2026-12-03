@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-03 - tray settings window)
+- The settings window's stock controls now use the tray palette: the default
+  profile drop-down is dark with themed rows, the three checkboxes are
+  switches, and the volume slider is drawn in the palette. They keep the stock
+  controls' behaviour (keyboard, focus, the same values read on Save) and fall
+  back to the stock controls if the themed ones fail to load.
+
+### Added (2026-12-03 - tray preview tool)
+- `scripts/render_tray_preview.ps1 -OutDir <dir>` renders the tray's real menu,
+  game flyouts, quick panel, toasts and settings window to PNG files from a
+  sandboxed copy of the tray, so visual changes can be looked at before they
+  ship. It starts no backend, hotkeys, timers or sounds and shows nothing on
+  screen.
+
 ### Fixed (2026-12-03 - tray Recent list)
 - The tray menu's RECENT section was built once when the tray started and never
   again, so a profile applied later was saved to the recent list but did not

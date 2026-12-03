@@ -1175,6 +1175,66 @@ $steps | ConvertTo-Json -Compress
     }
 
 
+def test_settings_themed_controls_keep_the_stock_controls_contract(tmp_path: Path) -> None:
+    """The themed settings controls replace stock ones without changing how they are read.
+
+    Show-SettingsPanel reads Checked, Value, SelectedIndex and subscribes to
+    ValueChanged. The themed slider must clamp like TrackBar and raise
+    ValueChanged only on a real change, and a machine where the themed types do
+    not compile must still get a working stock control.
+    """
+    settings = TRAY_SCRIPT.with_name("ABSO-Settings.ps1")
+    result = _run_functions(
+        tmp_path,
+        ["New-SettingsThemedControl"],
+        """
+$source = [System.IO.File]::ReadAllText('SETTINGS_PATH')
+$block = [regex]::Match($source, '(?s)-TypeDefinition @"\\r?\\n(using System;\\r?\\nusing System\\.Drawing;.*?)\\r?\\n"@')
+if (-not $block.Success) { throw 'themed control source not found' }
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition $block.Groups[1].Value
+
+$slider = New-SettingsThemedControl -TypeName 'ComputaSlider' -FallbackTypeName 'System.Windows.Forms.TrackBar'
+$script:changes = 0
+$slider.Add_ValueChanged({ $script:changes++ })
+$slider.Minimum = 0
+$slider.Maximum = 100
+$slider.Value = 20
+$slider.Value = 20
+$slider.Value = 250
+$clampedHigh = $slider.Value
+$slider.Value = -5
+$clampedLow = $slider.Value
+
+$toggle = New-SettingsThemedControl -TypeName 'ComputaToggle' -FallbackTypeName 'System.Windows.Forms.CheckBox'
+$toggle.Checked = $true
+$combo = New-SettingsThemedControl -TypeName 'ComputaComboBox' -FallbackTypeName 'System.Windows.Forms.ComboBox'
+$null = $combo.Items.Add('(None)')
+$combo.SelectedIndex = 0
+$stock = New-SettingsThemedControl -TypeName 'NoSuchComputaControl' -FallbackTypeName 'System.Windows.Forms.CheckBox'
+
+[ordered]@{
+    slider = $slider.GetType().Name; changes = $script:changes; clampedHigh = $clampedHigh; clampedLow = $clampedLow
+    toggleIsCheckBox = ($toggle -is [System.Windows.Forms.CheckBox]); toggleChecked = $toggle.Checked
+    comboIsComboBox = ($combo -is [System.Windows.Forms.ComboBox]); comboStyle = "$($combo.DropDownStyle)"
+    comboSelected = $combo.SelectedIndex; stock = $stock.GetType().FullName
+} | ConvertTo-Json -Compress
+""".replace("SETTINGS_PATH", str(settings).replace("'", "''")),
+        module=settings,
+    )
+    assert result == {
+        "slider": "ComputaSlider",
+        "changes": 3,
+        "clampedHigh": 100,
+        "clampedLow": 0,
+        "toggleIsCheckBox": True,
+        "toggleChecked": True,
+        "comboIsComboBox": True,
+        "comboStyle": "DropDownList",
+        "comboSelected": 0,
+        "stock": "System.Windows.Forms.CheckBox",
+    }
+
+
 def test_recent_menu_section_is_built_in_one_place_and_refreshed_with_menu_state() -> None:
     script = TRAY_SCRIPT.read_text(encoding="utf-8")
     assert script.count('$recentLabel.Text = "RECENT"') == 1
