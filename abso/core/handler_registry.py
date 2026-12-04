@@ -99,6 +99,7 @@ def _all_entries() -> list[HandlerEntry]:
     from abso.settings.tasks import TasksSettingsHandler
     from abso.settings.timer import TimerSettingsHandler
     from abso.settings.updates import UpdatesSettingsHandler
+    from abso.settings.usb_ports import UsbPortsAuditHandler
     from abso.settings.vbs_optin import VBSOptInHandler
     from abso.settings.visual import VisualSettingsHandler
     from abso.settings.windows import WindowsSettingsHandler
@@ -208,6 +209,13 @@ def _all_entries() -> list[HandlerEntry]:
             audit=True,
             backup=False,
             notes="Audit-only: flags an idle Hyper-V root partition (no VBS). ABSO never edits BCD.",
+        ),
+        HandlerEntry(
+            UsbPortsAuditHandler,
+            audit=True,
+            backup=False,
+            notes="Audit-only: flags mice, keyboards and controllers plugged in through "
+            "an external USB hub. Reads the device tree; changes nothing.",
         ),
 
         # --- Profile-specific config handlers (backup-only) ---
