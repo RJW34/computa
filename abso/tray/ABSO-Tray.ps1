@@ -4643,6 +4643,13 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     public static string HoverDetail = "";
     public static ToolStripItem HoverDetailHost = null;
 
+    // Flat tag chip for the tray's own windows (Background Load panel), drawn
+    // exactly like the menu's instrument chips.
+    public static void DrawTagChip(Graphics g, Font font, Rectangle rect, string text, Color tint)
+    {
+        DrawInstrumentChip(g, font, rect, text, tint, 120);
+    }
+
     protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
     {
         if (e.Image == null) return;
@@ -9132,6 +9139,166 @@ function Stop-CpuBalancerForGame {
     $script:CpuBalancerStatusLogged = $false
 }
 
+# --- Background load (read-only) ----------------------------------------------
+# The backend `load --stream-to <file>` helper samples the process table and
+# rewrites one JSON snapshot per interval. Grouping and tags come only from the
+# backend; the tray draws what it returns. One helper per role: "panel" while
+# the Background Load window is open, "session" while the active profile's game
+# runs (the toast cue), and "menu" for one sample when the menu opens with no
+# fresh snapshot. A helper stops when its stop file appears and also exits by
+# itself when this tray process exits (--owner-pid). Nothing here changes any
+# other process.
+$script:BackgroundLoadHelpers = @{}
+$script:BackgroundLoadFreshSeconds = 30
+$script:BackgroundLoadForm = $null
+$script:BackgroundLoadPanelState = $null
+
+function Test-BackgroundLoadHelperRunning {
+    param([Parameter(Mandatory = $true)][string]$Role)
+    $helper = $script:BackgroundLoadHelpers[$Role]
+    if (-not $helper) { return $false }
+    return (-not $helper.Proc.HasExited)
+}
+
+function Start-BackgroundLoadHelper {
+    <#
+    .SYNOPSIS
+    Starts the read-only backend `load` stream for one role; $true when it runs.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Role,
+        [int]$IntervalMs = 2000,
+        [int]$Top = 12,
+        [int]$GamePid = 0,
+        [int]$Samples = 0
+    )
+
+    if (Test-BackgroundLoadHelperRunning -Role $Role) { return $true }
+    # A finished one-shot (or a crashed helper) leaves its folder behind.
+    Stop-BackgroundLoadHelper -Role $Role
+    if (-not $script:PythonExe) {
+        Write-TrayLog "BackgroundLoad: backend path unresolved; $Role helper not started" -Level "WARN"
+        return $false
+    }
+
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ("computa-load-" + [guid]::NewGuid().ToString("N").Substring(0, 12))
+    $out = Join-Path $dir "snapshot.json"
+    $stop = Join-Path $dir "stop"
+    $cmdArgs = @(
+        "load", "--stream-to", "`"$out`"", "--stop-file", "`"$stop`"",
+        "--owner-pid", "$PID", "--interval-ms", "$IntervalMs", "--top", "$Top"
+    )
+    if ($Samples -gt 0) { $cmdArgs += @("--samples", "$Samples") }
+    if ($GamePid -gt 0) { $cmdArgs += @("--game-pid", "$GamePid") }
+    try {
+        [void][System.IO.Directory]::CreateDirectory($dir)
+        $proc = Start-Process -FilePath $script:PythonExe `
+            -ArgumentList (Get-AbsoBackendArgs -CommandArgs $cmdArgs) `
+            -NoNewWindow -PassThru -WorkingDirectory $script:ProjectRoot `
+            -RedirectStandardOutput (Join-Path $dir "stdout.txt") `
+            -RedirectStandardError (Join-Path $dir "stderr.txt")
+        # PS 5.1: cache the handle now or the process object forgets its exit state.
+        $null = $proc.Handle
+    }
+    catch {
+        Write-TrayLog "BackgroundLoad: $Role helper failed to start: $($_.Exception.Message)" -Level "WARN"
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    # Sampling is housekeeping and may run during a game, so it never competes
+    # with it. A helper that already exited throws here and needs no priority.
+    try { $proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal }
+    catch { Write-TrayLog "BackgroundLoad: $Role helper priority not lowered: $($_.Exception.Message)" }
+
+    $script:BackgroundLoadHelpers[$Role] = @{
+        Proc = $proc; Dir = $dir; Out = $out; Stop = $stop; GamePid = $GamePid
+        Data = $null; ReadAt = [DateTime]::MinValue
+    }
+    return $true
+}
+
+function Stop-BackgroundLoadHelper {
+    <#
+    .SYNOPSIS
+    Stops one helper through its stop file and removes its folder. Idempotent.
+    #>
+    param([Parameter(Mandatory = $true)][string]$Role)
+
+    $helper = $script:BackgroundLoadHelpers[$Role]
+    if (-not $helper) { return }
+    $script:BackgroundLoadHelpers.Remove($Role)
+    $proc = $helper.Proc
+    if (-not $proc.HasExited) {
+        try {
+            # The helper looks for this file every 100 ms.
+            [System.IO.File]::WriteAllText($helper.Stop, "stop")
+            if (-not $proc.WaitForExit(1500)) {
+                Write-TrayLog "BackgroundLoad: $Role helper did not stop within 1.5 s; ending it" -Level "WARN"
+                $proc.Kill()
+            }
+        }
+        catch {
+            Write-TrayLog "BackgroundLoad: stopping the $Role helper failed: $($_.Exception.Message)" -Level "WARN"
+        }
+    }
+    $proc.Dispose()
+    Remove-Item -LiteralPath $helper.Dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-AllBackgroundLoadHelpers {
+    foreach ($role in @($script:BackgroundLoadHelpers.Keys)) {
+        Stop-BackgroundLoadHelper -Role $role
+    }
+}
+
+function Read-BackgroundLoadSnapshot {
+    <#
+    .SYNOPSIS
+    Returns the newest snapshot one helper wrote (the backend's `data` object),
+    or $null when there is none younger than $script:BackgroundLoadFreshSeconds.
+    #>
+    param([Parameter(Mandatory = $true)][string]$Role)
+
+    $helper = $script:BackgroundLoadHelpers[$Role]
+    if (-not $helper -or -not [System.IO.File]::Exists($helper.Out)) { return $null }
+    $written = [System.IO.File]::GetLastWriteTimeUtc($helper.Out)
+    if (([DateTime]::UtcNow - $written).TotalSeconds -gt $script:BackgroundLoadFreshSeconds) { return $null }
+    if ($written -eq $helper.ReadAt) { return $helper.Data }
+
+    try {
+        # Every share mode, so the helper can still swap in its next snapshot.
+        $stream = New-Object System.IO.FileStream($helper.Out, [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        try {
+            $reader = New-Object System.IO.StreamReader($stream)
+            $text = $reader.ReadToEnd()
+        }
+        finally { $stream.Dispose() }
+    }
+    catch [System.IO.IOException] {
+        # Caught mid-swap; the previous snapshot stands until the next read.
+        return $helper.Data
+    }
+    $payload = Invoke-JsonSafe -Text $text -Source "BackgroundLoad"
+    if (-not $payload -or -not $payload.success -or -not $payload.data) { return $helper.Data }
+    $helper.Data = $payload.data
+    $helper.ReadAt = $written
+    return $helper.Data
+}
+
+function Get-BackgroundLoadGamePid {
+    <#
+    .SYNOPSIS
+    The game PID the tray already knows for this session, or 0. With 0 the
+    backend still finds a running governor session's game in its journal.
+    #>
+    $session = $script:BackgroundLoadHelpers["session"]
+    if ($session -and $session.GamePid) { return [int]$session.GamePid }
+    if ($script:CpuBalancerGamePid) { return [int]$script:CpuBalancerGamePid }
+    return 0
+}
+
 function Get-ActiveProfileKillsetSummary {
     <#
     .SYNOPSIS
@@ -10187,6 +10354,301 @@ function Show-AboutPanel {
         $script:AboutForm = $null
     }.GetNewClosure())
 
+    $form.Show()
+    try {
+        Apply-DwmWindowEffects -Form $form -CornerStyle 2 -BorderColorRGB @(0, 245, 212)
+    } catch {}
+}
+
+$script:BackgroundLoadPanelRows = 12
+$script:BackgroundLoadPanelIntervalMs = 2000
+
+function Set-BackgroundLoadPanelSnapshot {
+    <#
+    .SYNOPSIS
+    Shows one backend `load` snapshot in the open Background Load panel.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]$Snapshot,
+        [Parameter(Mandatory = $true)][DateTime]$UpdatedAt
+    )
+
+    $state = $script:BackgroundLoadPanelState
+    if (-not $state -or $state.Form.IsDisposed) { return }
+    $state.Snapshot = $Snapshot
+    $state.Header.Text = "CPU {0:0}% ({1:0.0} of {2} CPUs)   |   RAM free {3:0.0} of {4:0.0} GB" -f `
+        [double]$Snapshot.cpu_percent, [double]$Snapshot.cores_in_use, [int]$Snapshot.logical_cpus,
+        ([double]$Snapshot.ram_available_bytes / 1GB), ([double]$Snapshot.ram_total_bytes / 1GB)
+    $status = "Updated {0:HH:mm:ss}. {1} processes" -f $UpdatedAt, [int]$Snapshot.process_count
+    if ([int]$Snapshot.unreadable_processes -gt 0) {
+        $status += ", $([int]$Snapshot.unreadable_processes) not readable"
+    }
+    $state.Status.Text = "$status."
+    $state.Rows.Invalidate()
+}
+
+function Update-BackgroundLoadPanel {
+    <#
+    .SYNOPSIS
+    Panel timer tick: show the panel helper's newest snapshot. Reads one small
+    file at most; never waits on the backend.
+    #>
+    $state = $script:BackgroundLoadPanelState
+    if (-not $state -or $state.Form.IsDisposed) { return }
+    $helper = $script:BackgroundLoadHelpers["panel"]
+    if (-not $helper) { return }
+
+    # A game that started or ended since the helper started changes which
+    # rows are the game; restart once with the new PID.
+    $gamePid = Get-BackgroundLoadGamePid
+    if (-not $helper.Proc.HasExited -and [int]$helper.GamePid -ne $gamePid) {
+        Stop-BackgroundLoadHelper -Role "panel"
+        if (-not (Start-BackgroundLoadHelper -Role "panel" -IntervalMs $script:BackgroundLoadPanelIntervalMs `
+                -Top $script:BackgroundLoadPanelRows -GamePid $gamePid)) {
+            $state.Status.Text = "Sampling is unavailable (see the tray log)."
+        }
+        return
+    }
+
+    $snapshot = Read-BackgroundLoadSnapshot -Role "panel"
+    if ($snapshot -and $helper.ReadAt -ne $state.ShownAt) {
+        $state.ShownAt = $helper.ReadAt
+        Set-BackgroundLoadPanelSnapshot -Snapshot $snapshot -UpdatedAt $helper.ReadAt.ToLocalTime()
+        return
+    }
+    if ($helper.Proc.HasExited -and -not $state.ExitNoted) {
+        $state.ExitNoted = $true
+        $stderrPath = Join-Path $helper.Dir "stderr.txt"
+        $stderr = ""
+        if ([System.IO.File]::Exists($stderrPath)) { $stderr = [System.IO.File]::ReadAllText($stderrPath).Trim() }
+        if ($stderr.Length -gt 300) { $stderr = $stderr.Substring($stderr.Length - 300) }
+        Write-TrayLog "BackgroundLoad: panel helper exited with code $($helper.Proc.ExitCode). $stderr" -Level "WARN"
+        $state.Status.Text = "Sampling stopped (exit code $($helper.Proc.ExitCode)). Close and reopen to retry."
+    }
+}
+
+function Show-BackgroundLoadPanel {
+    <#
+    .SYNOPSIS
+    Read-only window listing the programs using the CPU and what computa does
+    about each of them. It changes nothing.
+
+    .PARAMETER Opacity
+    Window opacity; the preview tool renders it at 0 so nothing flashes.
+    #>
+    param([double]$Opacity = 1.0)
+
+    if ($script:BackgroundLoadForm -and -not $script:BackgroundLoadForm.IsDisposed) {
+        $script:BackgroundLoadForm.BringToFront()
+        $script:BackgroundLoadForm.Activate()
+        return
+    }
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "Background load - computa"
+    $form.ClientSize = New-Object System.Drawing.Size(500, 488)
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $form.BackColor = $script:Colors.Background
+    $form.ForeColor = $script:Colors.Text
+    $form.Font = $script:FontNormal
+    $form.TopMost = $true
+    $form.ShowInTaskbar = $false
+    $form.Opacity = $Opacity
+
+    $header = New-Object System.Windows.Forms.Panel
+    $header.Location = New-Object System.Drawing.Point(10, 10)
+    $header.Size = New-Object System.Drawing.Size(480, 62)
+    $header.BackColor = $script:Colors.BackgroundDark
+    $header.Add_Paint({
+        param($s, $e)
+        $borderPen = New-Object System.Drawing.Pen -ArgumentList $script:Colors.Border, 1
+        $e.Graphics.DrawRectangle($borderPen, 0, 0, ($s.Width - 1), ($s.Height - 1))
+        $borderPen.Dispose()
+    })
+    $form.Controls.Add($header)
+
+    $markBox = New-Object System.Windows.Forms.PictureBox
+    $markBox.Location = New-Object System.Drawing.Point(16, 19)
+    $markBox.Size = New-Object System.Drawing.Size(24, 24)
+    $markBox.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
+    $markBox.BackColor = $script:Colors.BackgroundDark
+    $markBox.Image = New-ActionBitmap -Action "Load" -Color $script:Colors.AccentBlue
+    $header.Controls.Add($markBox)
+
+    $title = New-Object System.Windows.Forms.Label
+    $title.Text = "Background load"
+    $title.Location = New-Object System.Drawing.Point(54, 9)
+    $title.Size = New-Object System.Drawing.Size(320, 24)
+    $title.ForeColor = $script:Colors.Text
+    $title.BackColor = $script:Colors.BackgroundDark
+    $title.Font = $script:FontHero
+    $header.Controls.Add($title)
+
+    # This window only looks; the chip says so where the About panel says TRAY.
+    $readOnlyChip = New-Object System.Windows.Forms.Label
+    $readOnlyChip.Text = "READ-ONLY"
+    $readOnlyChip.Location = New-Object System.Drawing.Point(386, 12)
+    $readOnlyChip.Size = New-Object System.Drawing.Size(80, 18)
+    $readOnlyChip.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $readOnlyChip.ForeColor = $script:Colors.TextDim
+    $readOnlyChip.BackColor = $script:Colors.BackgroundLight
+    $readOnlyChip.Font = $script:FontEyebrow
+    $header.Controls.Add($readOnlyChip)
+
+    $headline = New-Object System.Windows.Forms.Label
+    $headline.Text = "Sampling..."
+    $headline.Location = New-Object System.Drawing.Point(55, 35)
+    $headline.Size = New-Object System.Drawing.Size(415, 18)
+    $headline.ForeColor = $script:Colors.TextDim
+    $headline.BackColor = $script:Colors.BackgroundDark
+    $headline.Font = $script:FontMono
+    $headline.AutoEllipsis = $true
+    $header.Controls.Add($headline)
+
+    $chipFont = [DarkThemeRenderer]::ResolveEyebrowFont(7.0)
+    $rows = New-Object System.Windows.Forms.PictureBox
+    $rows.Location = New-Object System.Drawing.Point(10, 82)
+    $rows.Size = New-Object System.Drawing.Size(480, (26 + $script:BackgroundLoadPanelRows * 25))
+    $rows.BackColor = $script:Colors.Background
+    $rows.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+        $state = $script:BackgroundLoadPanelState
+        if (-not $state) { return }
+        $flags = [System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor
+            [System.Windows.Forms.TextFormatFlags]::EndEllipsis -bor
+            [System.Windows.Forms.TextFormatFlags]::NoPrefix -bor
+            [System.Windows.Forms.TextFormatFlags]::SingleLine
+
+        # Section label with a trailing hairline, like the menu's section headers.
+        $label = "HEAVIEST PROGRAMS"
+        $labelSize = [System.Windows.Forms.TextRenderer]::MeasureText($g, $label, $script:FontSectionHeader,
+            (New-Object System.Drawing.Size(400, 20)), $flags)
+        [System.Windows.Forms.TextRenderer]::DrawText($g, $label, $script:FontSectionHeader,
+            (New-Object System.Drawing.Rectangle(2, 0, ($labelSize.Width + 2), 20)), $script:Colors.TextDim, $flags)
+        $hairPen = New-Object System.Drawing.Pen -ArgumentList $script:Colors.Border, 1
+        $g.DrawLine($hairPen, ($labelSize.Width + 10), 10, ($s.Width - 2), 10)
+        $hairPen.Dispose()
+
+        $snapshot = $state.Snapshot
+        if (-not $snapshot) { return }
+        $rightFlags = $flags -bor [System.Windows.Forms.TextFormatFlags]::Right
+        $tints = @{
+            game = $script:Colors.AccentGreen
+            moved = $script:Colors.AccentBlue
+            protected = $script:Colors.AccentAmber
+        }
+        $y = 26
+        foreach ($row in @($snapshot.groups | Select-Object -First $script:BackgroundLoadPanelRows)) {
+            $name = [string]$row.image
+            if ([int]$row.processes -gt 1) { $name += " x$([int]$row.processes)" }
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $name, $script:FontMenuRow,
+                (New-Object System.Drawing.Rectangle(2, $y, 152, 25)), $script:Colors.Text, $flags)
+            [System.Windows.Forms.TextRenderer]::DrawText($g, ("{0:0.00} cores" -f [double]$row.cores), $script:FontMono,
+                (New-Object System.Drawing.Rectangle(150, $y, 96, 25)), $script:Colors.Text, $rightFlags)
+            if ($row.started_by) {
+                # Not every process of the group has that starter.
+                $starter = "by $($row.started_by)"
+                if ([int]$row.started_by_processes * 2 -gt [int]$row.processes -and
+                    [int]$row.started_by_processes -lt [int]$row.processes) {
+                    $starter = "mostly $starter"
+                }
+                elseif ([int]$row.started_by_processes * 2 -le [int]$row.processes) {
+                    $starter = "partly $starter"
+                }
+                [System.Windows.Forms.TextRenderer]::DrawText($g, $starter, $script:FontNormal,
+                    (New-Object System.Drawing.Rectangle(252, $y, 150, 25)), $script:Colors.TextDim, $flags)
+            }
+            if ($row.tag) {
+                $chip = ([string]$row.tag).ToUpperInvariant()
+                $chipWidth = [Math]::Max(36, [Math]::Min(76, [int][Math]::Ceiling($g.MeasureString($chip, $state.ChipFont).Width) + 12))
+                [DarkThemeRenderer]::DrawTagChip($g, $state.ChipFont,
+                    (New-Object System.Drawing.Rectangle(($s.Width - 2 - $chipWidth), ($y + 5), $chipWidth, 15)),
+                    $chip, $tints[[string]$row.tag])
+            }
+            $y += 25
+        }
+    })
+    $form.Controls.Add($rows)
+
+    $legend = New-Object System.Windows.Forms.Label
+    $legend.Text = "1.00 cores is one logical CPU kept busy. Protected: computa never closes it or lowers its priority. Moved: runs on the background cores while the game runs."
+    $legend.Location = New-Object System.Drawing.Point(12, ($rows.Bottom + 6))
+    $legend.Size = New-Object System.Drawing.Size(476, 40)
+    $legend.ForeColor = $script:Colors.TextDim
+    $legend.BackColor = $script:Colors.Background
+    $legend.Font = $script:FontNormal
+    $form.Controls.Add($legend)
+
+    $status = New-Object System.Windows.Forms.Label
+    $status.Text = "Starting..."
+    $status.Location = New-Object System.Drawing.Point(12, ($legend.Bottom + 13))
+    $status.Size = New-Object System.Drawing.Size(366, 20)
+    $status.ForeColor = $script:Colors.TextDim
+    $status.BackColor = $script:Colors.Background
+    $status.Font = $script:FontNormal
+    $status.AutoEllipsis = $true
+    $form.Controls.Add($status)
+
+    $closeBtn = New-Object System.Windows.Forms.Button
+    $closeBtn.Text = "Close"
+    $closeBtn.Location = New-Object System.Drawing.Point(390, ($legend.Bottom + 6))
+    $closeBtn.Size = New-Object System.Drawing.Size(100, 32)
+    $closeBtn.BackColor = $script:Colors.BackgroundLight
+    $closeBtn.ForeColor = $script:Colors.Text
+    $closeBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $closeBtn.FlatAppearance.BorderSize = 0
+    $closeBtn.Font = $script:FontNormal
+    $closeBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $closeBtn.Image = New-ActionBitmap -Action "Close" -Color $script:Colors.TextDim
+    $closeBtn.ImageAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $closeBtn.TextImageRelation = [System.Windows.Forms.TextImageRelation]::ImageBeforeText
+    $closeBtn.Padding = New-Object System.Windows.Forms.Padding(8, 0, 6, 0)
+    $closeBtn.Add_Click({ $this.FindForm().Close() })
+    $form.Controls.Add($closeBtn)
+    $form.ClientSize = New-Object System.Drawing.Size(500, ($closeBtn.Bottom + 12))
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 1000
+    $timer.Add_Tick({ Update-BackgroundLoadPanel })
+
+    $script:BackgroundLoadForm = $form
+    # Handlers read everything through this state (no closures), so they see
+    # the tray's own script scope and functions.
+    $script:BackgroundLoadPanelState = @{
+        Form = $form; Header = $headline; Rows = $rows; Status = $status
+        ChipFont = $chipFont; Timer = $timer; Images = @($markBox, $closeBtn); Snapshot = $null
+        ShownAt = [DateTime]::MinValue; ExitNoted = $false
+    }
+    $form.Add_FormClosed({
+        $state = $script:BackgroundLoadPanelState
+        $script:BackgroundLoadPanelState = $null
+        $script:BackgroundLoadForm = $null
+        $state.Timer.Stop()
+        $state.Timer.Dispose()
+        Stop-BackgroundLoadHelper -Role "panel"
+        foreach ($control in $state.Images) {
+            $image = $control.Image
+            $control.Image = $null
+            $image.Dispose()
+        }
+        $state.ChipFont.Dispose()
+        $state.Form.Dispose()
+    })
+
+    if (Start-BackgroundLoadHelper -Role "panel" -IntervalMs $script:BackgroundLoadPanelIntervalMs `
+            -Top $script:BackgroundLoadPanelRows -GamePid (Get-BackgroundLoadGamePid)) {
+        $status.Text = "Sampling..."
+    }
+    else {
+        $status.Text = "Sampling is unavailable (see the tray log)."
+    }
+    $timer.Start()
     $form.Show()
     try {
         Apply-DwmWindowEffects -Form $form -CornerStyle 2 -BorderColorRGB @(0, 245, 212)
@@ -11308,6 +11770,18 @@ public class HotkeyMessageWindow : NativeWindow {
     $auditItem.Add_Click({ Run-Audit })
     $actionsMenu.DropDownItems.Add($auditItem) | Out-Null
 
+    # Background Load (read-only window: programs using the CPU, grouped)
+    $backgroundLoadItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $backgroundLoadItem.Text = "Background Load"
+    $backgroundLoadItem.BackColor = $script:Colors.Background
+    $backgroundLoadItem.ForeColor = $script:Colors.AccentBlue
+    $backgroundLoadItem.Font = $script:FontMenuRow
+    $backgroundLoadItem.Image = New-ActionBitmap -Action "Load" -Color $script:Colors.AccentBlue
+    $backgroundLoadItem.ToolTipText = "Show which programs are using the CPU and what computa does about each; changes nothing"
+    Set-TrayCommandItemVisualState -Item $backgroundLoadItem -ChipText "LOAD"
+    $backgroundLoadItem.Add_Click({ Show-BackgroundLoadPanel })
+    $actionsMenu.DropDownItems.Add($backgroundLoadItem) | Out-Null
+
     # Apply Pending Fixes - targeted verifier remediation, not a full profile apply.
     $script:applyPendingItem = New-Object System.Windows.Forms.ToolStripMenuItem
     $script:applyPendingItem.Text = "Apply Pending Fixes"
@@ -12164,6 +12638,8 @@ catch {
 finally {
     Stop-BackgroundCatalogRefresh
     Stop-LaunchSanitizerTimer
+    # Helpers also exit on their own once this process is gone (--owner-pid).
+    Stop-AllBackgroundLoadHelpers
     Stop-ProcessGuardTimer
     Stop-AuditRuntime -KillProcess
     Stop-NotificationTooltipRestoreTimer

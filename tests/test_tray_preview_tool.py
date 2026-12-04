@@ -45,3 +45,20 @@ def test_preview_tool_refuses_folder_lookups_it_does_not_redirect() -> None:
     assert "Get-LiveFileFingerprint" in tool
     for redirected in ("LOCALAPPDATA", "APPDATA", "TEMP", "USERPROFILE"):
         assert f"`$env:{redirected} = " in tool, redirected
+
+
+def test_preview_tool_renders_the_background_load_surfaces() -> None:
+    """The Background Load panel and its menu row are looked at before they ship.
+
+    The panel runs with no backend in the sandbox ($script:PythonExe is $null,
+    so no helper starts) and is filled from fixed samples instead.
+    """
+    tool = PREVIEW_TOOL.read_text(encoding="utf-8")
+
+    assert '"07-actions-flyout"' in tool
+    assert '$_.Text -eq "Background Load"' in tool
+    assert "Show-BackgroundLoadPanel -Opacity 0" in tool
+    assert "Set-BackgroundLoadPanelSnapshot -Snapshot $script:PreviewLoadSamples[$name]" in tool
+    assert '"08-background-load-$name"' in tool
+    assert 'foreach ($name in @("busy", "quiet"))' in tool
+    assert "$script:PythonExe = $null" in tool

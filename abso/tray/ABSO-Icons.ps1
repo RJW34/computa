@@ -2666,7 +2666,7 @@ function New-ActionBitmap {
     Creates a 16x16 bitmap for an action menu item using filled shapes with depth.
     Uses the three-layer depth system: shadow/glow, main fill, specular highlight.
     .PARAMETER Action
-    One of: Brand, Actions, Restore, Audit, Refresh, Search, Favorite, Recent, Profiles, Display, Apply, PendingFix, Backups, QuickPanel, Settings, Startup, WindowsRestart, Toast, Sound, Hotkey, Folder, Log, Memory, Reset, Info, Save, Close, Exit
+    One of: Brand, Actions, Restore, Audit, Refresh, Search, Favorite, Recent, Profiles, Display, Apply, PendingFix, Backups, QuickPanel, Settings, Startup, WindowsRestart, Toast, Sound, Hotkey, Folder, Log, Memory, Load, Reset, Info, Save, Close, Exit
     .PARAMETER Color
     The accent color for this action icon.
     #>
@@ -3403,6 +3403,22 @@ function New-ActionBitmap {
             $coreBrush.Dispose()
 
             $g.FillEllipse($highlightBrush, 5, 4, 5, 2)
+        }
+        "Load" {
+            # Background load: three meter bars of rising height on a baseline.
+            $g.FillEllipse($glowBrush, 1, 1, 14, 14)
+
+            $barBrush = New-Object System.Drawing.SolidBrush($Color)
+            $g.FillRectangle($barBrush, [float]3.0, [float]9.0, [float]2.6, [float]4.0)
+            $g.FillRectangle($barBrush, [float]6.7, [float]6.0, [float]2.6, [float]7.0)
+            $g.FillRectangle($barBrush, [float]10.4, [float]3.0, [float]2.6, [float]10.0)
+            $barBrush.Dispose()
+
+            $basePen = New-Object System.Drawing.Pen($lighter, 1)
+            $g.DrawLine($basePen, [float]2.0, [float]13.5, [float]14.0, [float]13.5)
+            $basePen.Dispose()
+
+            $g.FillEllipse($highlightBrush, [float]10.4, [float]3.0, [float]2.6, [float]2.0)
         }
         "Reset" {
             # High-impact display recovery mark: bolt inside warning ring.

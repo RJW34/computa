@@ -543,8 +543,9 @@ session governor's sampler primitives in `abso/core/cpu_balancer.py`.
   `process_overrides.protect` and the governor's excluded OS processes) or
   `null`.
 - `cue`: the heaviest group that is not the game, protected programs included,
-  with `text` (for example `CPU 90% - python.exe x20 using 22 of 32`) and
-  `notable`, which is true when total CPU is at least
+  with `text` (for example `CPU 90% - python.exe x20 using 22 of 32`),
+  `detail` (the same without the CPU figure, for surfaces that show the CPU
+  figure separately) and `notable`, which is true when total CPU is at least
   `thresholds.system_cpu_percent` (55) and that group uses at least
   `thresholds.group_cpu_percent` (8) of the machine. Both numbers are the
   governor's default triggers (`LOAD_CUE_*` in `cpu_balancer.py`).

@@ -372,6 +372,7 @@ def summarize(
     cue: dict[str, Any] = {
         "notable": False,
         "text": None,
+        "detail": None,
         "image": None,
         "processes": 0,
         "cores": 0.0,
@@ -382,12 +383,14 @@ def summarize(
         count = f" x{heaviest['processes']}" if heaviest["processes"] > 1 else ""
         cores = heaviest["cores"]
         cores_text = f"{cores:.0f}" if cores >= 10 else f"{cores:.1f}"
+        detail = f"{heaviest['image']}{count} using {cores_text} of {logical_cpus}"
         cue.update(
             notable=(
                 cpu_percent >= LOAD_CUE_SYSTEM_CPU_PERCENT
                 and heaviest["cpu_percent"] >= LOAD_CUE_GROUP_CPU_PERCENT
             ),
-            text=f"CPU {cpu_percent:.0f}% - {heaviest['image']}{count} using {cores_text} of {logical_cpus}",
+            text=f"CPU {cpu_percent:.0f}% - {detail}",
+            detail=detail,
             image=heaviest["image"],
             processes=heaviest["processes"],
             cores=cores,

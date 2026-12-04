@@ -1395,3 +1395,134 @@ def test_recent_menu_section_is_built_in_one_place_and_refreshed_with_menu_state
 
     menu_state = script.split("function Update-MenuState {", 1)[1].split("\nfunction ", 1)[0]
     assert "try { Update-TrayRecentMenuSection }" in menu_state
+
+
+_FAKE_LOAD_HELPER = """
+Add-Type @'
+public class FakeLoadHelper {
+    public bool HasExited = false;
+    public int ExitCode = 0;
+    public int Handle = 42;
+    public bool HonorStop = true;
+    public string StopPath = "";
+    public bool SawStop = false;
+    public bool Killed = false;
+    public bool Disposed = false;
+    public System.Diagnostics.ProcessPriorityClass PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal;
+    public bool WaitForExit(int milliseconds) {
+        SawStop = System.IO.File.Exists(StopPath);
+        if (HonorStop && SawStop) { HasExited = true; }
+        return HasExited;
+    }
+    public void Kill() { Killed = true; HasExited = true; }
+    public void Dispose() { Disposed = true; }
+}
+'@
+$script:PythonExe = 'not-a-real-backend'
+$script:ProjectRoot = $PSScriptRoot
+$script:BackgroundLoadHelpers = @{}
+$script:BackgroundLoadFreshSeconds = 30
+$script:CpuBalancerGamePid = $null
+$script:starts = @()
+function Get-AbsoBackendArgs { param($CommandArgs) return $CommandArgs }
+function Start-Process {
+    param($FilePath, $ArgumentList, [switch]$NoNewWindow, [switch]$PassThru,
+          $WorkingDirectory, $RedirectStandardOutput, $RedirectStandardError)
+    if ($FilePath -ne 'not-a-real-backend') { throw 'Unexpected process request' }
+    $child = New-Object FakeLoadHelper
+    $child.StopPath = $ArgumentList[[array]::IndexOf($ArgumentList, '--stop-file') + 1].Trim('"')
+    $script:starts += ,@{ Child = $child; Args = @($ArgumentList) }
+    return $child
+}
+"""
+
+_LOAD_HELPER_FUNCTIONS = [
+    "Invoke-JsonSafe",
+    "Test-BackgroundLoadHelperRunning",
+    "Start-BackgroundLoadHelper",
+    "Stop-BackgroundLoadHelper",
+    "Stop-AllBackgroundLoadHelpers",
+    "Read-BackgroundLoadSnapshot",
+    "Get-BackgroundLoadGamePid",
+]
+
+
+def test_background_load_helper_is_one_per_role_and_stops_through_its_stop_file(
+    tmp_path: Path,
+) -> None:
+    """The read-only `load` stream starts once per role, is read without blocking, and ends cleanly."""
+    result = _run_functions(
+        tmp_path,
+        _LOAD_HELPER_FUNCTIONS,
+        _FAKE_LOAD_HELPER
+        + """
+$steps = [ordered]@{}
+$script:CpuBalancerGamePid = 4100
+$steps.started = Start-BackgroundLoadHelper -Role 'panel' -IntervalMs 2000 -Top 12 -GamePid (Get-BackgroundLoadGamePid)
+$steps.startedAgain = Start-BackgroundLoadHelper -Role 'panel'
+$steps.childCount = $script:starts.Count
+$first = $script:starts[0]
+$steps.args = ($first.Args -join ' ').Replace($PID.ToString(), 'TRAYPID')
+$steps.priority = $first.Child.PriorityClass.ToString()
+$helper = $script:BackgroundLoadHelpers['panel']
+$steps.noSnapshotYet = $null -eq (Read-BackgroundLoadSnapshot -Role 'panel')
+[System.IO.File]::WriteAllText($helper.Out, '{"success": true, "data": {"cpu_percent": 90.5}}')
+$steps.cpu = (Read-BackgroundLoadSnapshot -Role 'panel').cpu_percent
+[System.IO.File]::WriteAllText($helper.Out, '{"success": true, "data": ')
+[System.IO.File]::SetLastWriteTimeUtc($helper.Out, [DateTime]::UtcNow.AddSeconds(1))
+$steps.keepsLastGoodOnBadJson = (Read-BackgroundLoadSnapshot -Role 'panel').cpu_percent
+[System.IO.File]::SetLastWriteTimeUtc($helper.Out, [DateTime]::UtcNow.AddSeconds(-120))
+$steps.staleIsNull = $null -eq (Read-BackgroundLoadSnapshot -Role 'panel')
+
+Stop-BackgroundLoadHelper -Role 'panel'
+$steps.stopFileWritten = $first.Child.SawStop
+$steps.killedAfterStopFile = $first.Child.Killed
+$steps.disposed = $first.Child.Disposed
+$steps.dirRemoved = -not (Test-Path -LiteralPath $helper.Dir)
+$steps.roleCleared = -not $script:BackgroundLoadHelpers.ContainsKey('panel')
+Stop-BackgroundLoadHelper -Role 'panel'
+
+$null = Start-BackgroundLoadHelper -Role 'session' -GamePid 4100
+$null = Start-BackgroundLoadHelper -Role 'menu' -Samples 1
+$stubborn = $script:starts[1].Child
+$stubborn.HonorStop = $false
+$steps.sessionGamePid = Get-BackgroundLoadGamePid
+$dirs = @($script:BackgroundLoadHelpers.Values | ForEach-Object { $_.Dir })
+Stop-AllBackgroundLoadHelpers
+$steps.stubbornKilled = $stubborn.Killed
+$steps.allCleared = $script:BackgroundLoadHelpers.Count -eq 0
+$steps.allDirsRemoved = @($dirs | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0
+$steps.menuArgs = ($script:starts[2].Args -join ' ') -match '--samples 1'
+
+$script:PythonExe = $null
+$steps.noBackend = Start-BackgroundLoadHelper -Role 'panel'
+$steps.noBackendStarts = $script:starts.Count
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    args = result.pop("args")
+    assert args.startswith('load --stream-to "')
+    assert '\\snapshot.json" --stop-file "' in args
+    assert args.endswith('\\stop" --owner-pid TRAYPID --interval-ms 2000 --top 12 --game-pid 4100')
+    assert result == {
+        "started": True,
+        "startedAgain": True,
+        "childCount": 1,
+        "priority": "BelowNormal",
+        "noSnapshotYet": True,
+        "cpu": 90.5,
+        "keepsLastGoodOnBadJson": 90.5,
+        "staleIsNull": True,
+        "stopFileWritten": True,
+        "killedAfterStopFile": False,
+        "disposed": True,
+        "dirRemoved": True,
+        "roleCleared": True,
+        "sessionGamePid": 4100,
+        "stubbornKilled": True,
+        "allCleared": True,
+        "allDirsRemoved": True,
+        "menuArgs": True,
+        "noBackend": False,
+        "noBackendStarts": 3,
+    }

@@ -6,8 +6,8 @@ Renders the tray's real UI code to PNG files without touching the live tray.
 Tray visuals must be looked at before they ship, and the live tray is an
 elevated process that cannot be driven from a normal session. This tool runs a
 patched copy of abso\tray in a temp sandbox and saves each surface as an image:
-the main menu, some game flyouts, the quick panel, toasts and the settings
-window.
+the main menu, some game flyouts, the Actions flyout, the quick panel, toasts,
+the settings window and the Background Load panel (with fixed sample data).
 
 The sandboxed copy differs from the real tray in these ways only:
 - no elevation and its own mutex name, so it starts beside the live tray;
@@ -246,6 +246,71 @@ function Invoke-TrayPreviewCapture {
         }
         $Menu.Close()
         & $pump
+    }
+
+    Invoke-PreviewStep "actions flyout" {
+        $Menu.Opacity = 0
+        $Menu.Show((New-Object System.Drawing.Point(60, 60)))
+        & $pump
+        $actions = @($Menu.Items | Where-Object { $_ -is [System.Windows.Forms.ToolStripMenuItem] -and $_.Text -eq "Actions" })[0]
+        $actions.DropDown.Opacity = 0
+        $actions.Select()
+        $actions.ShowDropDown()
+        & $pump
+        $loadRow = @($actions.DropDownItems | Where-Object { $_.Text -eq "Background Load" })[0]
+        if ($loadRow) { $loadRow.Select(); & $pump }
+        else { Write-PreviewLog "Actions flyout has no Background Load row" }
+        Save-PreviewControlImage -Control $actions.DropDown -Name "07-actions-flyout"
+        $actions.HideDropDown()
+        $Menu.Close()
+        & $pump
+    }
+
+    Invoke-PreviewStep "background load panel" {
+        # Fixed samples in the backend's `load --json` shape; generic names.
+        $busy = @"
+{"logical_cpus": 32, "cpu_percent": 90.2, "cores_in_use": 28.9, "ram_total_bytes": 34144000000, "ram_available_bytes": 2684000000,
+ "process_count": 412, "unreadable_processes": 37, "game": {"pid": 4100, "image": "shooter.exe", "processes": 2},
+ "groups": [
+  {"image": "python.exe", "processes": 20, "cores": 22.04, "cpu_percent": 68.9, "tag": "protected", "started_by": "node.exe", "started_by_processes": 20},
+  {"image": "shooter.exe", "processes": 2, "cores": 3.1, "cpu_percent": 9.7, "tag": "game", "started_by": "launcher.exe", "started_by_processes": 2},
+  {"image": "chrome.exe", "processes": 34, "cores": 1.42, "cpu_percent": 4.4, "tag": "moved", "started_by": "explorer.exe", "started_by_processes": 34},
+  {"image": "obs64.exe", "processes": 1, "cores": 0.61, "cpu_percent": 1.9, "tag": "moved", "started_by": "explorer.exe", "started_by_processes": 1},
+  {"image": "MsMpEng.exe", "processes": 1, "cores": 0.48, "cpu_percent": 1.5, "tag": "protected", "started_by": "services.exe", "started_by_processes": 1},
+  {"image": "Discord.exe", "processes": 6, "cores": 0.33, "cpu_percent": 1.0, "tag": "protected", "started_by": "explorer.exe", "started_by_processes": 6},
+  {"image": "dwm.exe", "processes": 1, "cores": 0.29, "cpu_percent": 0.9, "tag": "protected", "started_by": "winlogon.exe", "started_by_processes": 1},
+  {"image": "svchost.exe", "processes": 88, "cores": 0.2, "cpu_percent": 0.6, "tag": "protected", "started_by": "services.exe", "started_by_processes": 88},
+  {"image": "System", "processes": 1, "cores": 0.18, "cpu_percent": 0.6, "tag": "protected", "started_by": null, "started_by_processes": 0},
+  {"image": "Code.exe", "processes": 12, "cores": 0.12, "cpu_percent": 0.4, "tag": null, "started_by": "explorer.exe", "started_by_processes": 11},
+  {"image": "explorer.exe", "processes": 1, "cores": 0.05, "cpu_percent": 0.2, "tag": null, "started_by": "userinit.exe", "started_by_processes": 1},
+  {"image": "audiodg.exe", "processes": 1, "cores": 0.04, "cpu_percent": 0.1, "tag": "protected", "started_by": "svchost.exe", "started_by_processes": 1}
+ ],
+ "cue": {"notable": true, "text": "CPU 90% - python.exe x20 using 22 of 32", "detail": "python.exe x20 using 22 of 32", "image": "python.exe",
+         "processes": 20, "cores": 22.04, "tag": "protected", "sustained_s": 24.0}}
+"@
+        $quiet = @"
+{"logical_cpus": 32, "cpu_percent": 5.8, "cores_in_use": 1.9, "ram_total_bytes": 34144000000, "ram_available_bytes": 19870000000,
+ "process_count": 297, "unreadable_processes": 31, "game": null,
+ "groups": [
+  {"image": "chrome.exe", "processes": 21, "cores": 0.64, "cpu_percent": 2.0, "tag": null, "started_by": "explorer.exe", "started_by_processes": 21},
+  {"image": "dwm.exe", "processes": 1, "cores": 0.21, "cpu_percent": 0.7, "tag": "protected", "started_by": "winlogon.exe", "started_by_processes": 1},
+  {"image": "svchost.exe", "processes": 81, "cores": 0.17, "cpu_percent": 0.5, "tag": "protected", "started_by": "services.exe", "started_by_processes": 81},
+  {"image": "Discord.exe", "processes": 6, "cores": 0.09, "cpu_percent": 0.3, "tag": "protected", "started_by": "explorer.exe", "started_by_processes": 6},
+  {"image": "explorer.exe", "processes": 1, "cores": 0.04, "cpu_percent": 0.1, "tag": null, "started_by": "userinit.exe", "started_by_processes": 1}
+ ],
+ "cue": {"notable": false, "text": "CPU 6% - chrome.exe x21 using 0.6 of 32", "detail": "chrome.exe x21 using 0.6 of 32", "image": "chrome.exe",
+         "processes": 21, "cores": 0.64, "tag": null, "sustained_s": 0.0}}
+"@
+        $script:PreviewLoadSamples = @{ busy = ($busy | ConvertFrom-Json); quiet = ($quiet | ConvertFrom-Json) }
+        foreach ($name in @("busy", "quiet")) {
+            Show-BackgroundLoadPanel -Opacity 0
+            & $pump
+            Set-BackgroundLoadPanelSnapshot -Snapshot $script:PreviewLoadSamples[$name] -UpdatedAt (Get-Date -Year 2026 -Month 12 -Day 4 -Hour 14 -Minute 32 -Second 5)
+            & $pump
+            Save-PreviewControlImage -Control $script:BackgroundLoadForm -Name "08-background-load-$name"
+            $script:BackgroundLoadForm.Close()
+            & $pump
+        }
     }
 
     Invoke-PreviewStep "quick panel" {

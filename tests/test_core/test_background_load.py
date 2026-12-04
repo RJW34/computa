@@ -205,6 +205,7 @@ class TestSummarize:
         assert cue["image"] == "python.exe"
         assert cue["tag"] == "protected"
         assert cue["text"] == "CPU 90% - python.exe x20 using 22 of 32"
+        assert cue["detail"] == "python.exe x20 using 22 of 32"
         assert payload["thresholds"] == {"system_cpu_percent": 55, "group_cpu_percent": 8}
 
     def test_top_limits_rows_but_not_the_cue(self) -> None:

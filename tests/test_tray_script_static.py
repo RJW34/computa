@@ -1695,6 +1695,7 @@ def test_tray_action_rows_render_as_command_pills() -> None:
     assert "$Item.Padding = New-Object System.Windows.Forms.Padding(0, 0, $PaddingRight, 0)" in helper_section
     assert 'Set-TrayCommandItemVisualState -Item $script:restoreItem -ChipText "RESTORE"' in actions_section
     assert 'Set-TrayCommandItemVisualState -Item $auditItem -ChipText "AUDIT"' in actions_section
+    assert 'Set-TrayCommandItemVisualState -Item $backgroundLoadItem -ChipText "LOAD"' in actions_section
     assert 'Set-TrayCommandItemVisualState -Item $script:applyPendingItem -ChipText "FIX"' in actions_section
     assert 'Set-TrayCommandItemVisualState -Item $resetDisplayItem -ChipText "RESET"' in actions_section
     assert (
@@ -1789,6 +1790,7 @@ def test_folder_log_memory_reset_and_info_action_icons_are_defined() -> None:
         "Folder",
         "Log",
         "Memory",
+        "Load",
         "Reset",
         "Info",
         "Save",
@@ -4855,3 +4857,41 @@ def test_progress_overlay_frame_pipeline_contract() -> None:
     assert close_body, "Close-ProgressOverlay not found"
     assert "ProgressPump.Stop()" in close_body.group(1)
     assert "timeEndPeriod(1)" in close_body.group(1)
+
+
+def test_background_load_panel_is_read_only_and_cleans_up() -> None:
+    """The Background Load window only shows the backend's `load` stream.
+
+    It never changes another process (no kill, priority or affinity call outside
+    its own helper), draws with the shared font stacks, ends its helper when it
+    closes and when the tray exits, and leaves grouping and tags to the backend.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    helpers = script.split("# --- Background load (read-only) ---", 1)[1].split(
+        "function Get-ActiveProfileKillsetSummary", 1
+    )[0]
+    panel = script.split("function Set-BackgroundLoadPanelSnapshot", 1)[1].split(
+        "# MAIN", 1
+    )[0]
+    exit_block = script.rsplit("\nfinally {", 1)[1]
+
+    assert '"load", "--stream-to"' in helpers
+    assert '"--owner-pid", "$PID"' in helpers
+    assert "$null = $proc.Handle" in helpers
+    assert "$proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal" in helpers
+    # The only process the helper code may end is its own helper.
+    assert helpers.count(".Kill()") == 1
+    assert "$proc.Kill()" in helpers
+    for forbidden in ("Stop-Process", "ProcessorAffinity", "Get-CimInstance", "Get-FileHash"):
+        assert forbidden not in helpers + panel, forbidden
+    assert ".PriorityClass" not in panel
+    assert "New-Object System.Drawing.Font(" not in panel
+    assert "[DarkThemeRenderer]::ResolveEyebrowFont(7.0)" in panel
+    assert "[DarkThemeRenderer]::DrawTagChip(" in panel
+    assert 'Stop-BackgroundLoadHelper -Role "panel"' in panel
+    assert "$state.ChipFont.Dispose()" in panel
+    assert ".GetNewClosure()" not in panel
+    assert "Stop-AllBackgroundLoadHelpers" in exit_block
+    # Tags and starters come from the backend payload; the tray adds none.
+    assert "$row.tag" in panel
+    assert "$row.started_by" in panel

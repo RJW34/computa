@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added (2026-12-04 - Background Load panel)
+- Tray: Actions > Background Load opens a read-only window with the heaviest
+  programs (up to 12): name and process count, cores used, who started them,
+  and a GAME / MOVED / PROTECTED tag, under one line of CPU in use and RAM free.
+  It refreshes every 2 s while open and changes nothing.
+- The window reads one `load --stream-to` helper started for it (below-normal
+  priority). The helper ends when the window closes, when the tray exits, and
+  on its own if the tray process disappears (`--owner-pid`). `load` JSON gains
+  `cue.detail` (the cue without the CPU figure).
+- The preview tool renders the Actions flyout and the panel with fixed busy
+  and quiet samples.
+
 ### Added (2026-12-04 - background load command)
 - `computa load` shows which programs are using the CPU, grouped by program
   and heaviest first: process count, cores used (1.00 = one logical CPU),
