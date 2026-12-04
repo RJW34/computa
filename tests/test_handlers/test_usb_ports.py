@@ -11,7 +11,13 @@ import json
 import subprocess
 from unittest.mock import patch
 
-from abso.settings.usb_ports import UsbPortsAuditHandler, find_hub_placements
+import pytest
+
+from abso.settings.usb_ports import (
+    UsbPortsAuditHandler,
+    find_hub_placements,
+    find_slow_links,
+)
 
 PC = "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}"
 ROOT = r"USB\ROOT_HUB30\4&1&0&0"
@@ -19,6 +25,13 @@ BOARD_HUB = r"USB\VID_05E3&PID_0608\5&2&0&5"
 EXT_HUB = r"USB\VID_0BDA&PID_5411\6&3&0&1"
 MOUSE = r"USB\VID_046D&PID_C08B\111"
 KEYBOARD = r"USB\VID_1532&PID_022A\7&4&1&1"
+
+
+@pytest.fixture(autouse=True)
+def _no_live_hub_reads():
+    """Never open this PC's real hubs; tests that need links patch over this."""
+    with patch.object(UsbPortsAuditHandler, "_read_links", return_value=[]):
+        yield
 
 
 def _node(id_, parent, container, local, cls="USB", name=None, bus=None):
@@ -128,7 +141,7 @@ def test_audit_alone_on_one_hub_is_info():
 def test_unreadable_tree_reports_nothing():
     with patch.object(UsbPortsAuditHandler, "_read_nodes", return_value=None):
         handler = UsbPortsAuditHandler()
-        assert handler.detect() == {"hub_placements": None}
+        assert handler.detect() == {"hub_placements": None, "slow_links": None}
         assert handler.audit() == []
 
 
@@ -139,6 +152,63 @@ def test_read_nodes_parses_powershell_json():
     failed = subprocess.CompletedProcess([], 1, stdout="", stderr="boom")
     with patch("abso.settings.usb_ports.subprocess.run", return_value=failed):
         assert UsbPortsAuditHandler()._read_nodes() is None
+
+
+def _links(hub_flags=2, drive_flags=3):
+    return [
+        {"hub": BOARD_HUB, "port": 1, "vid_pid": "0BDA:5411", "flags": hub_flags},
+        {"hub": EXT_HUB, "port": 2, "vid_pid": "046D:C08B", "flags": 0},
+        {"hub": ROOT, "port": 17, "vid_pid": "0BC2:AC41", "flags": drive_flags},
+    ]
+
+
+def _tree_with_drive():
+    return _tree() + [
+        _node(r"USB\VID_0BC2&PID_AC41\333", ROOT, "{drive}", False, "SCSIAdapter",
+              bus="One Touch HDD"),
+    ]
+
+
+def test_usb3_hub_on_board_usb2_port_is_a_slow_link():
+    tree = _tree_with_drive()
+    for n in tree:
+        if n["id"] == EXT_HUB:
+            n["name"] = "Generic USB Hub"
+    [slow] = find_slow_links(tree, _links())
+    assert slow.is_hub is True
+    assert slow.name == "USB 3 hub (0BDA:5411)"
+    assert slow.upstream == "a USB 2.0 port of the PC"  # board hub is in the PC container
+
+
+def test_device_at_superspeed_or_not_capable_is_fine():
+    assert find_slow_links(_tree_with_drive(), _links(hub_flags=3)) == []
+    assert find_slow_links(_tree_with_drive(), _links(hub_flags=0)) == []
+
+
+def test_drive_at_usb2_behind_external_hub_is_a_warning():
+    tree = _tree_with_drive()
+    for n in tree:
+        if n["id"].startswith(r"USB\VID_0BC2"):
+            n["parent"] = EXT_HUB
+    links = [{"hub": EXT_HUB, "port": 3, "vid_pid": "0BC2:AC41", "flags": 2}]
+    [slow] = find_slow_links(tree, links)
+    assert (slow.name, slow.is_hub, slow.upstream) == (
+        "One Touch HDD", False, "port 3 of USB2.1 Hub"
+    )
+    with patch.object(UsbPortsAuditHandler, "_read_nodes", return_value=tree), \
+            patch.object(UsbPortsAuditHandler, "_read_links", return_value=links):
+        issues = [i for i in UsbPortsAuditHandler().audit() if "USB 2 speed" in i.title]
+    assert [(i.severity, i.current_value) for i in issues] == [
+        ("warning", "USB 2 link through port 3 of USB2.1 Hub")
+    ]
+
+
+def test_unreadable_hub_ports_keep_hub_placement_findings():
+    with patch.object(UsbPortsAuditHandler, "_read_nodes", return_value=_tree()), \
+            patch.object(UsbPortsAuditHandler, "_read_links", return_value=None):
+        found = UsbPortsAuditHandler().detect()
+    assert found["slow_links"] is None
+    assert len(found["hub_placements"]) == 2
 
 
 def test_never_mutates():

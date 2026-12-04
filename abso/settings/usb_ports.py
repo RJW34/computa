@@ -18,6 +18,10 @@ low- and full-speed device on that hub. At 1000 Hz the added delay is small,
 but it rises and jitters with traffic on the same hub, and monitor or dock
 hubs also drop their devices when the monitor sleeps or the dock resets. A
 4000-8000 Hz mouse should always be on a port of the PC.
+
+It also reports USB 3 devices and hubs that run at USB 2 speed because they
+are plugged into a USB 2 port, read per port from the hub driver the way
+Microsoft's USBView sample does.
 """
 
 from __future__ import annotations
@@ -187,20 +191,229 @@ def find_hub_placements(nodes: list[dict[str, Any]]) -> list[HubPlacement]:
     return sorted(placements, key=lambda p: p.name.casefold())
 
 
+# USB_NODE_CONNECTION_INFORMATION_EX_V2 flag bits (usbioctl.h).
+_AT_SUPERSPEED = 0x1
+_SUPERSPEED_CAPABLE = 0x2
+
+
+def read_port_links() -> list[dict[str, Any]] | None:
+    """Ask every USB hub, port by port, whether its device runs at USB 3 speed.
+
+    Uses the same read-only hub IOCTLs as Microsoft's USBView sample and needs
+    no elevation. Returns one record per occupied port (``hub`` instance id,
+    ``port``, ``vid_pid``, ``flags``), or ``None`` when the hubs cannot be
+    listed at all.
+    """
+    import ctypes
+    import struct
+    from ctypes import wintypes
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD),
+                    ("d4", ctypes.c_ubyte * 8)]
+
+    class _InterfaceData(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("guid", _Guid), ("flags", wintypes.DWORD),
+                    ("reserved", ctypes.c_size_t)]
+
+    class _DevinfoData(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("guid", _Guid), ("devinst", wintypes.DWORD),
+                    ("reserved", ctypes.c_size_t)]
+
+    try:
+        setupapi = ctypes.WinDLL("setupapi", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (AttributeError, OSError):
+        return None
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
+    setupapi.SetupDiGetClassDevsW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.HWND,
+                                              wintypes.DWORD]
+    setupapi.SetupDiEnumDeviceInterfaces.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                                     ctypes.c_void_p, wintypes.DWORD,
+                                                     ctypes.c_void_p]
+    setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                                          ctypes.c_void_p, wintypes.DWORD,
+                                                          ctypes.c_void_p, ctypes.c_void_p]
+    setupapi.SetupDiGetDeviceInstanceIdW.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                                     wintypes.LPWSTR, wintypes.DWORD,
+                                                     ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                     ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.HANDLE]
+    kernel32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                                         wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    def ioctl(handle: int, code: int, request: bytes, size: int) -> bytes | None:
+        buf = ctypes.create_string_buffer(request, max(size, len(request)))
+        got = wintypes.DWORD()
+        ok = kernel32.DeviceIoControl(handle, code, buf, len(request), buf, len(buf),
+                                      ctypes.byref(got), None)
+        return buf.raw[: got.value] if ok else None
+
+    # GUID_DEVINTERFACE_USB_HUB
+    hub_guid = _Guid(0xF18A0E88, 0xC30C, 0x11D0,
+                     (ctypes.c_ubyte * 8)(0x88, 0x15, 0x00, 0xA0, 0xC9, 0x06, 0xBE, 0xD8))
+    devs = setupapi.SetupDiGetClassDevsW(ctypes.byref(hub_guid), None, None, 0x12)
+    if not devs or devs == ctypes.c_void_p(-1).value:
+        return None
+    links: list[dict[str, Any]] = []
+    try:
+        index = 0
+        while True:
+            iface = _InterfaceData(cbSize=ctypes.sizeof(_InterfaceData))
+            if not setupapi.SetupDiEnumDeviceInterfaces(devs, None, ctypes.byref(hub_guid),
+                                                        index, ctypes.byref(iface)):
+                break
+            index += 1
+            need = wintypes.DWORD()
+            setupapi.SetupDiGetDeviceInterfaceDetailW(devs, ctypes.byref(iface), None, 0,
+                                                      ctypes.byref(need), None)
+            detail = ctypes.create_string_buffer(max(need.value, 8))
+            # cbSize of SP_DEVICE_INTERFACE_DETAIL_DATA_W: 8 on 64-bit, 6 on 32-bit.
+            struct.pack_into("I", detail, 0, 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6)
+            info = _DevinfoData(cbSize=ctypes.sizeof(_DevinfoData))
+            if not setupapi.SetupDiGetDeviceInterfaceDetailW(devs, ctypes.byref(iface), detail,
+                                                             need, None, ctypes.byref(info)):
+                continue
+            instance = ctypes.create_unicode_buffer(512)
+            setupapi.SetupDiGetDeviceInstanceIdW(devs, ctypes.byref(info), instance, 512, None)
+            handle = kernel32.CreateFileW(ctypes.wstring_at(ctypes.addressof(detail) + 4),
+                                          0x40000000, 0x2, None, 3, 0, None)
+            if not handle or handle == wintypes.HANDLE(-1).value:
+                continue
+            try:
+                # IOCTL_USB_GET_NODE_INFORMATION: byte 6 is bNumberOfPorts.
+                node = ioctl(handle, 0x220408, bytes(80), 80)
+                for port in range(1, (node[6] if node and len(node) > 6 else 0) + 1):
+                    # IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX: VID/PID from the
+                    # device descriptor at offset 12.
+                    ex = ioctl(handle, 0x220448, struct.pack("I", port) + bytes(60), 64)
+                    # ..._EX_V2: ConnectionIndex, Length, SupportedUsbProtocols, Flags.
+                    v2 = ioctl(handle, 0x22045C, struct.pack("IIII", port, 16, 0x7, 0), 16)
+                    if not ex or len(ex) < 16 or not v2 or len(v2) < 16:
+                        continue
+                    vid, pid = struct.unpack_from("HH", ex, 12)
+                    if vid:
+                        links.append({
+                            "hub": instance.value,
+                            "port": port,
+                            "vid_pid": f"{vid:04X}:{pid:04X}",
+                            "flags": struct.unpack_from("I", v2, 12)[0],
+                        })
+            finally:
+                kernel32.CloseHandle(handle)
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(devs)
+    return links
+
+
+@dataclass
+class SlowLink:
+    """A USB 3 device running at USB 2 speed because of the port it is in."""
+
+    name: str
+    vid_pid: str
+    is_hub: bool
+    port: int
+    upstream: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "vid_pid": self.vid_pid, "is_hub": self.is_hub,
+                "port": self.port, "upstream": self.upstream}
+
+
+def find_slow_links(nodes: list[dict[str, Any]], links: list[dict[str, Any]]) -> list[SlowLink]:
+    """Return USB 3 capable devices that are connected at USB 2 speed.
+
+    Args:
+        nodes: Device records from ``_DUMP_SCRIPT``, used for names.
+        links: Port records from :func:`read_port_links`.
+    """
+    by_id = {str(n["id"]).casefold(): n for n in nodes if n.get("id")}
+    slow: list[SlowLink] = []
+    for link in links:
+        flags = int(link.get("flags") or 0)
+        if not flags & _SUPERSPEED_CAPABLE or flags & _AT_SUPERSPEED:
+            continue
+        hub_id = str(link["hub"]).casefold()
+        device = next(
+            (n for n in nodes
+             if str(n.get("parent") or "").casefold() == hub_id
+             and (m := _DEVICE_NODE.match(str(n["id"])))
+             and f"{m.group(1)}:{m.group(2)}".upper() == link["vid_pid"]),
+            None,
+        )
+        hub = by_id.get(hub_id)
+        # The root hub and the board's own hubs are both ports of the PC.
+        if hub is None or _ROOT_HUB.match(str(hub["id"])) or hub.get("local") is True:
+            upstream = "a USB 2.0 port of the PC"
+        else:
+            hub_name = str(hub.get("bus_desc") or hub.get("name") or hub["id"]).strip()
+            upstream = f"port {link['port']} of {hub_name}"
+        name = str((device or {}).get("bus_desc") or (device or {}).get("name") or "").strip()
+        is_hub = "hub" in f"{(device or {}).get('name') or ''} {name}".casefold()
+        slow.append(SlowLink(
+            name=f"USB 3 hub ({link['vid_pid']})" if is_hub
+            else name or f"USB device {link['vid_pid']}",
+            vid_pid=link["vid_pid"],
+            is_hub=is_hub,
+            port=int(link["port"]),
+            upstream=upstream,
+        ))
+    return sorted(slow, key=lambda s: s.name.casefold())
+
+
 class UsbPortsAuditHandler(SettingsHandler):
-    """Detect-only: flag input devices plugged in through an external USB hub."""
+    """Detect-only: flag input devices behind hubs and USB 3 devices on USB 2 ports."""
 
     def detect(self) -> dict[str, Any]:
-        """Return the input devices behind external hubs, or ``None`` if unreadable."""
+        """Return both findings; either is ``None`` when it could not be read."""
         nodes = self._read_nodes()
         if nodes is None:
-            return {"hub_placements": None}
-        return {"hub_placements": [p.to_dict() for p in find_hub_placements(nodes)]}
+            return {"hub_placements": None, "slow_links": None}
+        links = self._read_links()
+        return {
+            "hub_placements": [p.to_dict() for p in find_hub_placements(nodes)],
+            "slow_links": None if links is None
+            else [s.to_dict() for s in find_slow_links(nodes, links)],
+        }
 
     def audit(self) -> list[Issue]:
-        """One issue per input device that is not on a port of the PC."""
-        placements = self.detect().get("hub_placements") or []
+        """One issue per misplaced input device and per USB 3 device at USB 2."""
+        found = self.detect()
+        placements = found.get("hub_placements") or []
         issues: list[Issue] = []
+        for s in found.get("slow_links") or []:
+            if s["is_hub"]:
+                explanation = (
+                    "This is a USB 3 hub, but the port it is plugged into only does USB 2, "
+                    "so it runs at USB 2 speed (480 Mb/s instead of 5 Gb/s or more) and so "
+                    "does everything plugged into it. Mice and keyboards do not need more, "
+                    "but drives, capture cards and webcams on it do. Plug the hub into a "
+                    "USB 3 port on the PC (usually blue, red or marked SS)."
+                )
+            else:
+                explanation = (
+                    "This device can run at USB 3 speed, but the port it is plugged into "
+                    "only does USB 2, so it is limited to 480 Mb/s instead of 5 Gb/s or "
+                    "more. Drives copy slower and capture cards and webcams may drop to "
+                    "lower resolutions or frame rates. Plug it into a USB 3 port on the PC "
+                    "(usually blue, red or marked SS)."
+                )
+            issues.append(
+                Issue(
+                    title=f"{s['name']} runs at USB 2 speed",
+                    severity="info" if s["is_hub"] else "warning",
+                    current_value=f"USB 2 link through {s['upstream']}",
+                    optimal_value="a USB 3 port",
+                    explanation=explanation,
+                    category="usb",
+                )
+            )
         for p in placements:
             path = " -> ".join(reversed(p["hubs"]))
             current = f"through {path}"
@@ -269,3 +482,11 @@ class UsbPortsAuditHandler(SettingsHandler):
             logger.debug("USB device-tree dump was not JSON: %s", exc)
             return None
         return data if isinstance(data, list) else [data]
+
+    def _read_links(self) -> list[dict[str, Any]] | None:
+        """Per-port link flags; ``None`` when the hubs cannot be read."""
+        try:
+            return read_port_links()
+        except (OSError, ValueError) as exc:
+            logger.debug("USB hub port read failed: %s", exc)
+            return None
