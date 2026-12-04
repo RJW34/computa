@@ -204,8 +204,8 @@ class TestSummarize:
         assert cue["notable"] is True
         assert cue["image"] == "python.exe"
         assert cue["tag"] == "protected"
-        assert cue["text"] == "CPU 90% - python.exe x20 using 22 of 32"
-        assert cue["detail"] == "python.exe x20 using 22 of 32"
+        assert cue["text"] == "CPU 90% - python.exe x20 using 22 of 32 CPUs"
+        assert cue["detail"] == "python.exe x20 using 22 of 32 CPUs"
         assert payload["thresholds"] == {"system_cpu_percent": 55, "group_cpu_percent": 8}
 
     def test_top_limits_rows_but_not_the_cue(self) -> None:
@@ -225,7 +225,7 @@ class TestSummarize:
         )
         payload = bl.summarize(before, after, logical_cpus=32, protected=set())
         assert payload["cue"]["notable"] is False
-        assert payload["cue"]["text"] == "CPU 8% - editor.exe using 0.2 of 32"
+        assert payload["cue"]["text"] == "CPU 8% - editor.exe using 0.2 of 32 CPUs"
         assert payload["game"] is None
 
     def test_busy_machine_without_one_heavy_program_is_not_notable(self) -> None:

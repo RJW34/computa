@@ -1559,8 +1559,8 @@ function Get-StripPixels {
     $bitmap.Dispose()
     return [Convert]::ToBase64String($stream.ToArray())
 }
-$busy = '{"cpu_percent": 90.2, "cue": {"notable": true, "detail": "python.exe x20 using 22 of 32"}}' | ConvertFrom-Json
-$quiet = '{"cpu_percent": 6.0, "cue": {"notable": false, "detail": "chrome.exe using 0.6 of 32"}}' | ConvertFrom-Json
+$busy = '{"cpu_percent": 90.2, "cue": {"notable": true, "detail": "python.exe x20 using 22 of 32 CPUs"}}' | ConvertFrom-Json
+$quiet = '{"cpu_percent": 6.0, "cue": {"notable": false, "detail": "chrome.exe using 0.6 of 32 CPUs"}}' | ConvertFrom-Json
 $steps = [ordered]@{ laidOut = $strip.Placement.ToString() }
 
 Set-TrayLoadCueFromSnapshot -Snapshot $quiet
@@ -1586,7 +1586,7 @@ $steps | ConvertTo-Json -Compress
         "laidOut": "Main",
         "quietChip": "",
         "busyChip": "CPU 90%",
-        "busyDetail": "python.exe x20 using 22 of 32",
+        "busyDetail": "python.exe x20 using 22 of 32 CPUs",
         "host": True,
         "shortStripChanges": True,
         "clearedChip": "",
@@ -1616,7 +1616,7 @@ function Write-Snapshot([double]$Sustained, [bool]$Notable) {
     $helper = $script:BackgroundLoadHelpers['session']
     $payload = @{ success = $true; data = @{
         cpu_percent = 90.2; game = @{ pid = 4100; image = 'shooter.exe'; processes = 2 }
-        cue = @{ notable = $Notable; detail = 'python.exe x20 using 22 of 32'; tag = 'protected'; sustained_s = $Sustained }
+        cue = @{ notable = $Notable; detail = 'python.exe x20 using 22 of 32 CPUs'; tag = 'protected'; sustained_s = $Sustained }
     } } | ConvertTo-Json -Depth 5
     [System.IO.File]::WriteAllText($helper.Out, $payload)
     $script:stamp = $script:stamp.AddSeconds(5)
@@ -1662,7 +1662,7 @@ $steps | ConvertTo-Json -Depth 5 -Compress
         "toasts": [{
             "Title": "Background load: CPU 90%",
             "Message": (
-                "python.exe x20 using 22 of 32 while shooter.exe runs. computa leaves it "
+                "python.exe x20 using 22 of 32 CPUs while shooter.exe runs. computa leaves it "
                 "alone (protected). Details: Actions > Background Load."
             ),
             "Type": "Warning",

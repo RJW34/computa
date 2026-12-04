@@ -293,7 +293,7 @@ function Invoke-TrayPreviewCapture {
   {"image": "explorer.exe", "processes": 1, "cores": 0.05, "cpu_percent": 0.2, "tag": null, "started_by": "userinit.exe", "started_by_processes": 1},
   {"image": "audiodg.exe", "processes": 1, "cores": 0.04, "cpu_percent": 0.1, "tag": "protected", "started_by": "svchost.exe", "started_by_processes": 1}
  ],
- "cue": {"notable": true, "text": "CPU 90% - python.exe x20 using 22 of 32", "detail": "python.exe x20 using 22 of 32", "image": "python.exe",
+ "cue": {"notable": true, "text": "CPU 90% - python.exe x20 using 22 of 32 CPUs", "detail": "python.exe x20 using 22 of 32 CPUs", "image": "python.exe",
          "processes": 20, "cores": 22.04, "tag": "protected", "sustained_s": 24.0}}
 "@
         $quiet = @"
@@ -306,7 +306,7 @@ function Invoke-TrayPreviewCapture {
   {"image": "Discord.exe", "processes": 6, "cores": 0.09, "cpu_percent": 0.3, "tag": "protected", "started_by": "explorer.exe", "started_by_processes": 6},
   {"image": "explorer.exe", "processes": 1, "cores": 0.04, "cpu_percent": 0.1, "tag": null, "started_by": "userinit.exe", "started_by_processes": 1}
  ],
- "cue": {"notable": false, "text": "CPU 6% - chrome.exe x21 using 0.6 of 32", "detail": "chrome.exe x21 using 0.6 of 32", "image": "chrome.exe",
+ "cue": {"notable": false, "text": "CPU 6% - chrome.exe x21 using 0.6 of 32 CPUs", "detail": "chrome.exe x21 using 0.6 of 32 CPUs", "image": "chrome.exe",
          "processes": 21, "cores": 0.64, "tag": null, "sustained_s": 0.0}}
 "@
         $script:PreviewLoadSamples = @{ busy = ($busy | ConvertFrom-Json); quiet = ($quiet | ConvertFrom-Json) }

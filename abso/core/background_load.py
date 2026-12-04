@@ -383,7 +383,7 @@ def summarize(
         count = f" x{heaviest['processes']}" if heaviest["processes"] > 1 else ""
         cores = heaviest["cores"]
         cores_text = f"{cores:.0f}" if cores >= 10 else f"{cores:.1f}"
-        detail = f"{heaviest['image']}{count} using {cores_text} of {logical_cpus}"
+        detail = f"{heaviest['image']}{count} using {cores_text} of {logical_cpus} CPUs"
         cue.update(
             notable=(
                 cpu_percent >= LOAD_CUE_SYSTEM_CPU_PERCENT

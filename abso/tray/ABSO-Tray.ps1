@@ -4645,7 +4645,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
 
     // Background-load cue in the same footer strip, also paint-only. While
     // load is notable the strip shows an amber chip ("CPU 90%") and the cue's
-    // detail ("python.exe x20 using 22 of 32") only in space the strip leaves
+    // detail ("python.exe x20 using 22 of 32 CPUs") only in space the strip leaves
     // free: the chip only when the strip's whole text still fits beside it,
     // the detail only when it fits after that text. The strip's own text and
     // chips are never moved, cut or replaced, so a full strip shows no cue.
@@ -10726,7 +10726,7 @@ function Show-BackgroundLoadPanel {
         $tints = @{
             game = $script:Colors.AccentGreen
             moved = $script:Colors.AccentBlue
-            protected = $script:Colors.AccentAmber
+            protected = $script:Colors.TextDim
         }
         $y = 26
         foreach ($row in @($snapshot.groups | Select-Object -First $script:BackgroundLoadPanelRows)) {

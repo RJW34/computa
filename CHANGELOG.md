@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Tray menu footer: when total CPU is at least 55% and one non-game program
   group (protected programs included) uses at least 8% of the machine, the
   strip shows an amber `CPU NN%` chip and, where it fits, the culprit
-  (`python.exe x20 using 22 of 32`). Both are painted only into space the
+  (`python.exe x20 using 22 of 32 CPUs`). Both are painted only into space the
   strip leaves free: its own text and chips are never moved or cut, so a
   full strip shows no cue and a quiet machine's strip is unchanged. The
   numbers come from a fresh snapshot, or from one background sample started
