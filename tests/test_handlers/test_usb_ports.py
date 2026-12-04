@@ -119,23 +119,25 @@ def test_ids_match_case_insensitively():
     assert len(find_hub_placements(tree)) == 2
 
 
-def test_audit_severity_and_text():
+def test_audit_mouse_and_keyboard_alone_on_a_hub_is_info():
     with patch.object(UsbPortsAuditHandler, "_read_nodes", return_value=_tree()):
         issues = UsbPortsAuditHandler().audit()
-    assert [i.severity for i in issues] == ["warning", "warning"]
+    assert [i.severity for i in issues] == ["info", "info"]
     assert issues[0].category == "usb"
     assert issues[0].current_value == (
         "through USB2.1 Hub (0BDA:5411), shared with Razer Cynosa Chroma"
     )
 
 
-def test_audit_alone_on_one_hub_is_info():
-    tree = [n for n in _tree() if "1532" not in n["id"]]
+def test_audit_webcam_on_the_same_hub_is_a_warning():
+    tree = _tree() + [_node(r"USB\VID_046D&PID_085E\444", EXT_HUB, "{cam}", False,
+                            "USB", bus="BRIO 4K Stream Edition")]
+    [mouse] = [p for p in find_hub_placements(tree) if p.name.startswith("G502")]
+    assert mouse.heavy_neighbours == ["BRIO 4K Stream Edition"]
+    assert mouse.shared_with == ["BRIO 4K Stream Edition", "Razer Cynosa Chroma"]
     with patch.object(UsbPortsAuditHandler, "_read_nodes", return_value=tree):
         issues = UsbPortsAuditHandler().audit()
-    assert [(i.severity, i.title) for i in issues] == [
-        ("info", "G502 HERO Gaming Mouse is plugged in through a USB hub")
-    ]
+    assert [i.severity for i in issues] == ["warning", "warning"]
 
 
 def test_unreadable_tree_reports_nothing():

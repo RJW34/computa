@@ -88,6 +88,10 @@ class HubPlacement:
     roles: list[str]
     hubs: list[str]  # outermost last, e.g. ["USB2.1 Hub (0BDA:5411)"]
     shared_with: list[str] = field(default_factory=list)
+    # Neighbours on the same hub that are not mice, keyboards or controllers
+    # (webcams, drives, capture cards, audio interfaces): these carry the
+    # traffic that makes input timing jitter.
+    heavy_neighbours: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +100,7 @@ class HubPlacement:
             "roles": self.roles,
             "hubs": self.hubs,
             "shared_with": self.shared_with,
+            "heavy_neighbours": self.heavy_neighbours,
         }
 
 
@@ -172,20 +177,23 @@ def find_hub_placements(nodes: list[dict[str, Any]]) -> list[HubPlacement]:
 
         nearest = external[0]
         hub_container = str(nearest.get("container") or "").casefold()
-        shared = sorted(
-            label(c)
+        neighbours = [
+            c
             for c in children.get(str(nearest["id"]).casefold(), [])
             if c is not device
             and _DEVICE_NODE.match(str(c["id"]))
             and str(c.get("container") or "").casefold() not in {hub_container, own_container}
-        )
+        ]
         placements.append(
             HubPlacement(
                 name=label(device),
                 vid_pid=vid_pid(device),
                 roles=sorted(roles),
                 hubs=[f"{label(h)} ({vid_pid(h)})" for h in external],
-                shared_with=shared,
+                shared_with=sorted(label(c) for c in neighbours),
+                heavy_neighbours=sorted(
+                    label(c) for c in neighbours if str(c["id"]).casefold() not in inputs
+                ),
             )
         )
     return sorted(placements, key=lambda p: p.name.casefold())
@@ -422,18 +430,18 @@ class UsbPortsAuditHandler(SettingsHandler):
             issues.append(
                 Issue(
                     title=f"{p['name']} is plugged in through a USB hub",
-                    severity="warning" if p["shared_with"] or len(p["hubs"]) > 1 else "info",
+                    severity="warning" if p["heavy_neighbours"] else "info",
                     current_value=current,
                     optimal_value="a USB port on the PC itself (rear I/O)",
                     explanation=(
                         "The device reaches the PC through a separate hub (a monitor, dock, "
-                        "desk hub or keyboard pass-through port). Every low- and full-speed "
-                        "device on a USB 2.0 hub shares its transaction translator, so input "
-                        "timing jitters with the other traffic there, and monitor or dock "
-                        "hubs disconnect their devices when they sleep or reset. At 1000 Hz "
-                        "the cost is small; at 4000-8000 Hz the device needs a port on the "
-                        "PC. Moving the cable to a rear port fixes it; ABSO cannot do that "
-                        "for you."
+                        "desk hub or keyboard pass-through port). At 1000 Hz a hub on its "
+                        "own adds far less than a millisecond, and other mice and keyboards "
+                        "on it add almost no traffic. A webcam, drive, capture card or audio "
+                        "interface on the same hub is what makes input timing jitter, and "
+                        "monitor and dock hubs drop their devices when they sleep or reset. "
+                        "A 4000-8000 Hz device needs a port on the PC. Moving the cable to a "
+                        "rear port fixes it; ABSO cannot do that for you."
                     ),
                     category="usb",
                 )
