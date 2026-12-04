@@ -4643,6 +4643,16 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     public static string HoverDetail = "";
     public static ToolStripItem HoverDetailHost = null;
 
+    // Background-load cue in the same footer strip, also paint-only. While
+    // load is notable the strip shows an amber chip ("CPU 90%") and the cue's
+    // detail ("python.exe x20 using 22 of 32") only in space the strip leaves
+    // free: the chip only when the strip's whole text still fits beside it,
+    // the detail only when it fits after that text. The strip's own text and
+    // chips are never moved, cut or replaced, so a full strip shows no cue.
+    public static string LoadCueChip = "";
+    public static string LoadCue = "";
+    public static ToolStripItem LoadCueHost = null;
+
     // Flat tag chip for the tray's own windows (Background Load panel), drawn
     // exactly like the menu's instrument chips.
     public static void DrawTagChip(Graphics g, Font font, Rectangle rect, string text, Color tint)
@@ -4752,6 +4762,36 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
                         tint = ChipTint(chip, tint);
                         DrawInstrumentChip(e.Graphics, chipFont, chipRect, chip, tint, 120);
                         chipRight = chipX - 4;
+                    }
+
+                    bool showsLoadCue = !showsHoverDetail
+                        && object.ReferenceEquals(e.Item, LoadCueHost)
+                        && !string.IsNullOrEmpty(LoadCueChip);
+                    if (showsLoadCue)
+                    {
+                        int cueChipWidth = Math.Max(34, Math.Min(66, (int)Math.Ceiling(e.Graphics.MeasureString(LoadCueChip, chipFont).Width) + 12));
+                        int labelWidth = (int)Math.Ceiling(e.Graphics.MeasureString(label, e.TextFont).Width);
+                        int cueChipX = chipRight - cueChipWidth;
+                        if (textRect.X + labelWidth + 12 <= cueChipX - 8)
+                        {
+                            Rectangle cueChipRect = new Rectangle(cueChipX, Math.Max(3, (e.Item.Height - 15) / 2), cueChipWidth, 15);
+                            DrawInstrumentChip(e.Graphics, chipFont, cueChipRect, LoadCueChip, Color.FromArgb(255, 245, 184, 64), 120);
+                            chipRight = cueChipX - 4;
+                            string cueText = "  |  " + LoadCue;
+                            int cueWidth = (int)Math.Ceiling(e.Graphics.MeasureString(cueText, e.TextFont).Width);
+                            if (!string.IsNullOrEmpty(LoadCue) && textRect.X + labelWidth + cueWidth <= chipRight - 8)
+                            {
+                                using (var cueFormat = new StringFormat())
+                                using (var cueBrush = new SolidBrush(Color.FromArgb(206, e.Item.ForeColor.R, e.Item.ForeColor.G, e.Item.ForeColor.B)))
+                                {
+                                    cueFormat.FormatFlags = StringFormatFlags.NoWrap;
+                                    cueFormat.LineAlignment = StringAlignment.Center;
+                                    e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                                    e.Graphics.DrawString(cueText, e.TextFont, cueBrush,
+                                        new Rectangle(textRect.X + labelWidth, 0, cueWidth + 2, e.Item.Height), cueFormat);
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -7678,6 +7718,76 @@ function Clear-TrayProfileHoverPreview {
     if ($script:statusBarItem) { $script:statusBarItem.Invalidate() }
 }
 
+# Background-load cue in the footer strip while the menu is open. Paint-only,
+# like the hover detail: the renderer adds it only in free space (see
+# DarkThemeRenderer.LoadCue), so a quiet machine's strip is unchanged.
+$script:TrayLoadCueTimer = $null
+$script:TrayLoadCueTicks = 0
+
+function Set-TrayLoadCueFromSnapshot {
+    param($Snapshot)
+
+    $chip = ""
+    $detail = ""
+    if ($Snapshot -and $Snapshot.cue -and [bool]$Snapshot.cue.notable) {
+        $chip = "CPU {0:0}%" -f [double]$Snapshot.cpu_percent
+        $detail = [string]$Snapshot.cue.detail
+    }
+    if ([DarkThemeRenderer]::LoadCueChip -eq $chip -and [DarkThemeRenderer]::LoadCue -eq $detail) { return }
+    [DarkThemeRenderer]::LoadCueHost = $script:statusBarItem
+    [DarkThemeRenderer]::LoadCueChip = $chip
+    [DarkThemeRenderer]::LoadCue = $detail
+    $script:statusBarItem.Invalidate()
+}
+
+function Get-FreshBackgroundLoadSnapshot {
+    foreach ($role in @("session", "panel", "menu")) {
+        $snapshot = Read-BackgroundLoadSnapshot -Role $role
+        if ($snapshot) { return $snapshot }
+    }
+    return $null
+}
+
+function Stop-TrayLoadCueWatch {
+    if (-not $script:TrayLoadCueTimer) { return }
+    $script:TrayLoadCueTimer.Stop()
+    $script:TrayLoadCueTimer.Dispose()
+    $script:TrayLoadCueTimer = $null
+}
+
+function Start-TrayLoadCueWatch {
+    <#
+    .SYNOPSIS
+    Menu opened: show the cue from any fresh snapshot right away and keep it
+    current for a few seconds. Sampling, when needed, starts on the first
+    timer tick, after the menu has painted; nothing here waits.
+    #>
+    Stop-TrayLoadCueWatch
+    if (-not $script:statusBarItem -or -not ("DarkThemeRenderer" -as [type])) { return }
+    Set-TrayLoadCueFromSnapshot -Snapshot (Get-FreshBackgroundLoadSnapshot)
+    $script:TrayLoadCueTicks = 0
+    $script:TrayLoadCueTimer = New-Object System.Windows.Forms.Timer
+    $script:TrayLoadCueTimer.Interval = 500
+    $script:TrayLoadCueTimer.Add_Tick({ Update-TrayLoadCueWatch })
+    $script:TrayLoadCueTimer.Start()
+}
+
+function Update-TrayLoadCueWatch {
+    $script:TrayLoadCueTicks++
+    $snapshot = Get-FreshBackgroundLoadSnapshot
+    if (-not $snapshot -and $script:TrayLoadCueTicks -eq 1) {
+        # One sample (about 2 s) in the background, at most once per
+        # freshness window however often the menu opens.
+        $menuHelper = $script:BackgroundLoadHelpers["menu"]
+        if (-not $menuHelper -or
+            ([DateTime]::UtcNow - $menuHelper.StartedAt).TotalSeconds -ge $script:BackgroundLoadFreshSeconds) {
+            [void](Start-BackgroundLoadHelper -Role "menu" -IntervalMs 1500 -Top 3 -Samples 1 -GamePid (Get-BackgroundLoadGamePid))
+        }
+    }
+    Set-TrayLoadCueFromSnapshot -Snapshot $snapshot
+    if ($script:TrayLoadCueTicks -ge 20) { Stop-TrayLoadCueWatch }
+}
+
 function Register-TrayProfileHoverPreview {
     param(
         [System.Windows.Forms.ToolStripMenuItem]$Item,
@@ -9212,7 +9322,7 @@ function Start-BackgroundLoadHelper {
 
     $script:BackgroundLoadHelpers[$Role] = @{
         Proc = $proc; Dir = $dir; Out = $out; Stop = $stop; GamePid = $GamePid
-        Data = $null; ReadAt = [DateTime]::MinValue
+        StartedAt = [DateTime]::UtcNow; Data = $null; ReadAt = [DateTime]::MinValue
     }
     return $true
 }
@@ -9293,10 +9403,77 @@ function Get-BackgroundLoadGamePid {
     The game PID the tray already knows for this session, or 0. With 0 the
     backend still finds a running governor session's game in its journal.
     #>
-    $session = $script:BackgroundLoadHelpers["session"]
-    if ($session -and $session.GamePid) { return [int]$session.GamePid }
+    if ($script:BackgroundLoadSession) { return [int]$script:BackgroundLoadSession.GamePid }
     if ($script:CpuBalancerGamePid) { return [int]$script:CpuBalancerGamePid }
     return 0
+}
+
+# Toast cue: while the active profile's game runs, one "session" helper samples
+# every 5 s; when the heaviest non-game group (protected programs included)
+# has kept the machine busy for this long, one toast names it. One toast per
+# game session, then the helper stops. The thresholds themselves are the
+# governor's defaults (LOAD_CUE_* in cpu_balancer.py), applied by the backend.
+$script:BackgroundLoadToastSustainSeconds = 20
+$script:BackgroundLoadSession = $null
+
+function Stop-BackgroundLoadSession {
+    if (-not $script:BackgroundLoadSession) { return }
+    $script:BackgroundLoadSession = $null
+    Stop-BackgroundLoadHelper -Role "session"
+}
+
+function Invoke-BackgroundLoadWatch {
+    <#
+    .SYNOPSIS
+    Launch-sanitizer tick, game alive: keep the session helper running and
+    raise the one background-load toast. Costs a property read and a file
+    stat per tick; never waits, never touches another process.
+    #>
+    try {
+        $session = $script:BackgroundLoadSession
+        if (-not $session) {
+            $gamePid = $script:CpuBalancerGamePid
+            if (-not $gamePid) { $gamePid = Get-ActiveProfileGamePid }
+            if (-not $gamePid) { return }
+            $session = @{ GamePid = [int]$gamePid; Starts = 0; Done = $false }
+            $script:BackgroundLoadSession = $session
+        }
+        if ($session.Done) { return }
+
+        if (-not (Test-BackgroundLoadHelperRunning -Role "session")) {
+            # A helper that died is restarted once; after that the session
+            # goes without the toast rather than respawning every tick.
+            if ($session.Starts -ge 2 -or
+                -not (Start-BackgroundLoadHelper -Role "session" -IntervalMs 5000 -Top 3 -GamePid $session.GamePid)) {
+                Write-TrayLog "BackgroundLoad: session sampling stopped; no load toast this game session" -Level "WARN"
+                $session.Done = $true
+                Stop-BackgroundLoadHelper -Role "session"
+                return
+            }
+            $session.Starts++
+            return
+        }
+
+        $snapshot = Read-BackgroundLoadSnapshot -Role "session"
+        if (-not $snapshot -or -not [bool]$snapshot.cue.notable) { return }
+        if ([double]$snapshot.cue.sustained_s -lt $script:BackgroundLoadToastSustainSeconds) { return }
+
+        $session.Done = $true
+        Stop-BackgroundLoadHelper -Role "session"
+        $gameName = if ($snapshot.game -and $snapshot.game.image) { [string]$snapshot.game.image } else { "the game" }
+        $message = "$($snapshot.cue.detail) while $gameName runs."
+        if ([string]$snapshot.cue.tag -eq "protected") {
+            $message += " computa leaves it alone (protected)."
+        }
+        $message += " Details: Actions > Background Load."
+        Write-TrayLog ("BackgroundLoad: CPU {0:0}% - {1} (notable for {2:0} s)" -f
+            [double]$snapshot.cpu_percent, $snapshot.cue.detail, [double]$snapshot.cue.sustained_s)
+        Show-Notification -Title ("Background load: CPU {0:0}%" -f [double]$snapshot.cpu_percent) `
+            -Message $message -Type "Warning" -ActionName "Load" -ActionColor $script:Colors.AccentAmber
+    }
+    catch {
+        Write-TrayLog "BackgroundLoad: watch error: $($_.Exception.Message)" -Level "WARN"
+    }
 }
 
 function Get-ActiveProfileKillsetSummary {
@@ -9802,6 +9979,7 @@ function Invoke-LaunchSanitizerTick {
             $script:LaunchSanitizerQuietLogged = $false
             Clear-AbsoKeepAwake
             Stop-CpuBalancerForGame
+            Stop-BackgroundLoadSession
             if ($script:LaunchSanitizerTimer -and $script:LaunchSanitizerTimer.Interval -ne $script:LaunchSanitizerIdleIntervalMs) {
                 $script:LaunchSanitizerTimer.Interval = $script:LaunchSanitizerIdleIntervalMs
             }
@@ -9833,6 +10011,7 @@ function Invoke-LaunchSanitizerTick {
             $script:LaunchSanitizerQuietLogged = $false
             Clear-AbsoKeepAwake
             Stop-CpuBalancerForGame
+            Stop-BackgroundLoadSession
             if ($script:LaunchSanitizerTimer -and $script:LaunchSanitizerTimer.Interval -ne $script:LaunchSanitizerIdleIntervalMs) {
                 $script:LaunchSanitizerTimer.Interval = $script:LaunchSanitizerIdleIntervalMs
             }
@@ -9853,6 +10032,7 @@ function Invoke-LaunchSanitizerTick {
             $script:LaunchSanitizerActiveProfileId = $profileId
             Clear-AbsoKeepAwake
             Stop-CpuBalancerForGame
+            Stop-BackgroundLoadSession
             if ($script:LaunchSanitizerTimer -and $script:LaunchSanitizerTimer.Interval -ne $script:LaunchSanitizerIdleIntervalMs) {
                 $script:LaunchSanitizerTimer.Interval = $script:LaunchSanitizerIdleIntervalMs
             }
@@ -9913,6 +10093,10 @@ function Invoke-LaunchSanitizerTick {
         elseif (Test-CpuBalancerRunning) {
             Stop-CpuBalancerForGame
         }
+
+        # Read-only background-load watch: samples, never changes a process.
+        # Handles its own errors so the sweep below always runs.
+        Invoke-BackgroundLoadWatch
 
         $includeOptIn = $false
         if ($script:TrayConfig -and $script:TrayConfig.aggressiveProcessJanitor) {
@@ -10014,6 +10198,7 @@ function Stop-LaunchSanitizerTimer {
     if ($script:GameModeRepairProc) { Complete-GameModeRepair }
     Clear-AbsoKeepAwake
     Stop-CpuBalancerForGame
+    Stop-BackgroundLoadSession
 }
 
 function Show-AboutPanel {
@@ -10861,6 +11046,7 @@ public class HotkeyMessageWindow : NativeWindow {
         [void](Sync-TrayBackendProfileState)
         [void](Request-ActiveProfileVerificationIfStale)
         Start-TrayMenuPulseTimer
+        Start-TrayLoadCueWatch
         try {
             Set-TrayDropDownWidthBudget -DropDown $menu
             if ("DwmHelper" -as [type]) {
@@ -10869,7 +11055,7 @@ public class HotkeyMessageWindow : NativeWindow {
             }
         } catch {}
     })
-    $menu.Add_Closed({ Stop-TrayMenuPulseTimer })
+    $menu.Add_Closed({ Stop-TrayMenuPulseTimer; Stop-TrayLoadCueWatch })
 
     # Also apply DWM to any submenu dropdowns as they open
     $menu.Add_ItemAdded({
@@ -12639,6 +12825,7 @@ finally {
     Stop-BackgroundCatalogRefresh
     Stop-LaunchSanitizerTimer
     # Helpers also exit on their own once this process is gone (--owner-pid).
+    Stop-TrayLoadCueWatch
     Stop-AllBackgroundLoadHelpers
     Stop-ProcessGuardTimer
     Stop-AuditRuntime -KillProcess

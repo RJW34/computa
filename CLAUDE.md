@@ -182,7 +182,11 @@ There is no separate watcher script. Game process watching runs inside
 `cpu-balance` governor / core-partition steerer only while a game is alive.
 The same tick runs the Game Mode watch (`Invoke-GameModeWatch`): one registry
 read, and the narrow `repair-game-mode` command when a recording tool (Medal
-does this at every start) has switched Windows Game Mode off.
+does this at every start) has switched Windows Game Mode off. It also runs the
+read-only background-load watch (`Invoke-BackgroundLoadWatch`): a backend
+`load --stream-to` helper per game session and at most one toast when non-game
+load stays high. The Actions > Background Load window and the menu footer cue
+read the same helper output; none of it changes another process.
 
 ### Key Design Patterns
 

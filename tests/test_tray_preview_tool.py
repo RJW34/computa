@@ -62,3 +62,9 @@ def test_preview_tool_renders_the_background_load_surfaces() -> None:
     assert '"08-background-load-$name"' in tool
     assert 'foreach ($name in @("busy", "quiet"))' in tool
     assert "$script:PythonExe = $null" in tool
+    # Footer strip with and without the load cue, on this machine's strip and
+    # on a full one, and the load toast raised by the real watch.
+    assert '"09-footer-$label-text-$name" -Crop $crop' in tool
+    assert 'foreach ($label in @("own", "full"))' in tool
+    assert "Invoke-BackgroundLoadWatch" in tool
+    assert '"10-toast-background-load"' in tool

@@ -175,7 +175,12 @@ function Write-PreviewLog {
 }
 
 function Save-PreviewControlImage {
-    param([System.Windows.Forms.Control]$Control, [string]$Name)
+    param(
+        [System.Windows.Forms.Control]$Control,
+        [string]$Name,
+        # Optional part of the control to keep, for example one menu row.
+        [System.Drawing.Rectangle]$Crop = [System.Drawing.Rectangle]::Empty
+    )
     if (-not $Control -or $Control.Width -le 0 -or $Control.Height -le 0) {
         Write-PreviewLog "skipped $Name (no control)"
         return
@@ -183,8 +188,11 @@ function Save-PreviewControlImage {
     $bitmap = New-Object System.Drawing.Bitmap($Control.Width, $Control.Height)
     try {
         $Control.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, $Control.Width, $Control.Height)))
-        $bitmap.Save((Join-Path $script:PreviewOutDir "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-        Write-PreviewLog "saved $Name.png ($($Control.Width)x$($Control.Height))"
+        $image = $bitmap
+        if (-not $Crop.IsEmpty) { $image = $bitmap.Clone($Crop, $bitmap.PixelFormat) }
+        $image.Save((Join-Path $script:PreviewOutDir "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-PreviewLog "saved $Name.png ($($image.Width)x$($image.Height))"
+        if ($image -ne $bitmap) { $image.Dispose() }
     }
     finally { $bitmap.Dispose() }
 }
@@ -311,6 +319,55 @@ function Invoke-TrayPreviewCapture {
             $script:BackgroundLoadForm.Close()
             & $pump
         }
+    }
+
+    Invoke-PreviewStep "footer load cue" {
+        $Menu.Opacity = 0
+        $Menu.Show((New-Object System.Drawing.Point(60, 60)))
+        & $pump
+        Update-MenuState
+        Stop-TrayLoadCueWatch
+        $strip = $script:statusBarItem
+        $crop = New-Object System.Drawing.Rectangle(0, $strip.Bounds.Y, $Menu.Width, $strip.Bounds.Height)
+        $ownText = $strip.Text
+        Write-PreviewLog "   footer strip text: '$ownText' chips: '$($strip.AccessibleDescription)'"
+        $ownChips = $strip.AccessibleDescription
+        # The strip as this machine has it, then a full strip (a long status
+        # with two chips), where the cue must not appear at all.
+        foreach ($label in @("own", "full")) {
+            if ($label -eq "full") {
+                $strip.Text = "  Check manual settings: NVIDIA driver Low Latency Mode is not confirmed; expected On."
+                $strip.AccessibleDescription = "ACTION|BACKUP"
+            }
+            foreach ($name in @("quiet", "busy")) {
+                Set-TrayLoadCueFromSnapshot -Snapshot $script:PreviewLoadSamples[$name]
+                & $pump
+                Save-PreviewControlImage -Control $Menu -Name "09-footer-$label-text-$name" -Crop $crop
+            }
+        }
+        $strip.Text = $ownText
+        $strip.AccessibleDescription = $ownChips
+        Set-TrayLoadCueFromSnapshot -Snapshot $null
+        $Menu.Close()
+        & $pump
+    }
+
+    Invoke-PreviewStep "load toast" {
+        # The real watch raises the toast; only its sampling is replaced by
+        # the busy sample (24 s notable, so past the 20 s threshold).
+        $script:EnableBalloonNotifications = $true
+        function script:Test-BackgroundLoadHelperRunning { param($Role) return $true }
+        function script:Read-BackgroundLoadSnapshot { param($Role) return $script:PreviewLoadSamples.busy }
+        function script:Stop-BackgroundLoadHelper { param($Role) }
+        $script:BackgroundLoadSession = @{ GamePid = 4100; Starts = 1; Done = $false }
+        Invoke-BackgroundLoadWatch
+        if ($script:ActiveToasts.Count -gt 0) {
+            Save-PreviewControlImage -Control $script:ActiveToasts[$script:ActiveToasts.Count - 1].Form -Name "10-toast-background-load"
+        }
+        else { Write-PreviewLog "background load toast was not shown" }
+        Close-ThemedToast
+        & $pump
+        $script:BackgroundLoadSession = $null
     }
 
     Invoke-PreviewStep "quick panel" {

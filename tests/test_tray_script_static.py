@@ -4895,3 +4895,37 @@ def test_background_load_panel_is_read_only_and_cleans_up() -> None:
     # Tags and starters come from the backend payload; the tray adds none.
     assert "$row.tag" in panel
     assert "$row.started_by" in panel
+
+
+def test_background_load_cues_are_wired_without_touching_the_governor() -> None:
+    """The footer cue rides the menu's open/close hooks; the toast rides the game tick.
+
+    The watch runs after the governor block (which it never changes), ends with
+    every path that ends a game session, and the renderer adds the cue only in
+    space the strip leaves free.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tick = script.split("function Invoke-LaunchSanitizerTick {", 1)[1].split(
+        "function Start-LaunchSanitizerTimer {", 1
+    )[0]
+    governor_end = tick.index("elseif (Test-CpuBalancerRunning) {")
+    watch_at = tick.index("Invoke-BackgroundLoadWatch")
+    assert governor_end < watch_at < tick.index("$includeOptIn = $false")
+    assert tick.count("Invoke-BackgroundLoadWatch") == 1
+    assert tick.count("Stop-BackgroundLoadSession") == 3
+    stop_timer = script.split("function Stop-LaunchSanitizerTimer {", 1)[1].split("\nfunction ", 1)[0]
+    assert "Stop-BackgroundLoadSession" in stop_timer
+
+    watch = script.split("function Invoke-BackgroundLoadWatch {", 1)[1].split("\nfunction ", 1)[0]
+    assert "catch {" in watch and '-Level "WARN"' in watch
+    assert "Start-CpuBalancerForGame" not in watch
+    assert "$script:BackgroundLoadToastSustainSeconds" in watch
+    assert '-Type "Warning" -ActionName "Load"' in watch
+
+    opened = script.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
+    assert "Start-TrayLoadCueWatch" in opened
+    assert "$menu.Add_Closed({ Stop-TrayMenuPulseTimer; Stop-TrayLoadCueWatch })" in script
+
+    renderer = script.split("bool showsLoadCue = !showsHoverDetail", 1)[1].split("return;", 1)[0]
+    assert "if (textRect.X + labelWidth + 12 <= cueChipX - 8)" in renderer
+    assert "textRect.X + labelWidth + cueWidth <= chipRight - 8" in renderer

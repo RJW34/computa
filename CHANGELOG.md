@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added (2026-12-04 - background load cues)
+- Tray menu footer: when total CPU is at least 55% and one non-game program
+  group (protected programs included) uses at least 8% of the machine, the
+  strip shows an amber `CPU NN%` chip and, where it fits, the culprit
+  (`python.exe x20 using 22 of 32`). Both are painted only into space the
+  strip leaves free: its own text and chips are never moved or cut, so a
+  full strip shows no cue and a quiet machine's strip is unchanged. The
+  numbers come from a fresh snapshot, or from one background sample started
+  after the menu has painted (at most one per 30 s).
+- While the active profile's game runs, one sampling helper (every 5 s)
+  feeds a single toast per game session once that load has lasted 20 s,
+  naming the program group and saying when computa leaves it alone because
+  it is protected. It respects the toast setting. Nothing is throttled,
+  moved or closed; the governor's behaviour is unchanged.
+- The preview tool renders the footer strip with and without the cue (this
+  machine's strip and a full one) and the toast.
+
 ### Added (2026-12-04 - Background Load panel)
 - Tray: Actions > Background Load opens a read-only window with the heaviest
   programs (up to 12): name and process count, cores used, who started them,

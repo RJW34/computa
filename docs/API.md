@@ -555,4 +555,9 @@ session governor's sampler primitives in `abso/core/cpu_balancer.py`.
 `--stream-to <file>` keeps sampling and atomically rewrites the file with each
 envelope, one reading per interval. It needs an end: `--samples N`,
 `--stop-file <path>` (stop when it appears) or `--owner-pid <pid>` (stop when
-that process exits). The tray uses this for its Background Load panel and cues.
+that process exits). The tray uses this for its Background Load panel and cues:
+the panel streams every 2 s while open, the menu footer cue takes one sample
+(`--samples 1`) when the menu opens with no fresh snapshot, and a game session
+streams every 5 s until the one toast (`cue.notable` with `sustained_s` of at
+least 20) has been shown. Every tray helper passes `--owner-pid` with the
+tray's PID.

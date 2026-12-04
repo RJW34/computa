@@ -469,6 +469,7 @@ function Set-AbsoKeepAwake { $script:awake = $true }
 function Start-CpuBalancerForGame { param($ProfileId, $GamePid) $script:governorGame = $GamePid; return $true }
 function Start-LaunchSweepCliProcess { throw 'Empty killset must not launch a backend process' }
 function Invoke-GameModeWatch { param($ProfileId) $script:gameModeWatched = $ProfileId }
+function Invoke-BackgroundLoadWatch { $script:loadWatched = $true }
 $script:activeProfile = 'mock-game'
 $script:Profiles = @{ 'mock-game' = @{ Exes = @('game.exe'); KillsetAlwaysSafe = @(); KillsetOptIn = @(); KeepAwakeWhileGaming = $true; CpuPartitionPolicy = 'PARTITION_POLICY' } }
 $script:TrayConfig = @{ cpuBalancer = RESTRAINT }
@@ -477,7 +478,7 @@ $script:LaunchSanitizerActiveIntervalMs = 10000
 Invoke-LaunchSanitizerTick
 @{ awake = $script:awake; governorGame = $script:governorGame
    gameAlive = $script:LaunchSanitizerGameWasAlive; interval = $script:LaunchSanitizerTimer.Interval
-   gameModeWatched = $script:gameModeWatched
+   gameModeWatched = $script:gameModeWatched; loadWatched = $script:loadWatched
 } | ConvertTo-Json -Compress
 """.replace("PARTITION_POLICY", partition_policy).replace("RESTRAINT", "$true" if restraint else "$false"),
     )
@@ -487,6 +488,7 @@ Invoke-LaunchSanitizerTick
         "gameAlive": True,
         "interval": 10000,
         "gameModeWatched": "mock-game",
+        "loadWatched": True,
     }
 
 
@@ -670,7 +672,8 @@ def test_menu_animation_hooks_and_catalog_poll_have_no_waits() -> None:
     menu_setup = script.split("$menu = New-Object System.Windows.Forms.ContextMenuStrip", 1)[1]
     opened = menu_setup.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
     assert "Start-TrayMenuPulseTimer" in opened
-    assert "$menu.Add_Closed({ Stop-TrayMenuPulseTimer })" in menu_setup
+    assert "Start-TrayLoadCueWatch" in opened
+    assert "$menu.Add_Closed({ Stop-TrayMenuPulseTimer; Stop-TrayLoadCueWatch })" in menu_setup
     ready = menu_setup.split("$script:notifyIcon.ContextMenuStrip = $menu", 1)[1]
     assert "Start-TrayMenuPulseTimer" not in ready
     catalog_poll = script.split("function Start-BackgroundCatalogStage", 1)[1].split(
@@ -1525,4 +1528,149 @@ $steps | ConvertTo-Json -Compress
         "menuArgs": True,
         "noBackend": False,
         "noBackendStarts": 3,
+    }
+
+
+def test_load_cue_is_painted_only_into_free_strip_space(tmp_path: Path) -> None:
+    """A notable load adds a chip and detail to a short strip; a full strip stays pixel-identical."""
+    result = _run_functions(
+        tmp_path,
+        ["Set-TrayLoadCueFromSnapshot"],
+        _COMPILE_MENU_RENDERER
+        + """
+$strip = New-Object System.Windows.Forms.ToolStripMenuItem '  Ready'
+$strip.AccessibleName = '__status_bar__'
+$strip.AccessibleDescription = 'READY'
+$strip.AutoSize = $false
+$strip.Size = New-Object System.Drawing.Size(470, 26)
+$bar = New-Object System.Windows.Forms.ToolStrip
+$bar.Renderer = New-Object DarkThemeRenderer
+$bar.AutoSize = $false
+$bar.GripStyle = [System.Windows.Forms.ToolStripGripStyle]::Hidden
+$bar.Size = New-Object System.Drawing.Size(520, 30)
+[void]$bar.Items.Add($strip)
+$bar.PerformLayout()
+$script:statusBarItem = $strip
+function Get-StripPixels {
+    $bitmap = New-Object System.Drawing.Bitmap(520, 30)
+    $bar.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, 520, 30)))
+    $stream = New-Object System.IO.MemoryStream
+    $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    $bitmap.Dispose()
+    return [Convert]::ToBase64String($stream.ToArray())
+}
+$busy = '{"cpu_percent": 90.2, "cue": {"notable": true, "detail": "python.exe x20 using 22 of 32"}}' | ConvertFrom-Json
+$quiet = '{"cpu_percent": 6.0, "cue": {"notable": false, "detail": "chrome.exe using 0.6 of 32"}}' | ConvertFrom-Json
+$steps = [ordered]@{ laidOut = $strip.Placement.ToString() }
+
+Set-TrayLoadCueFromSnapshot -Snapshot $quiet
+$steps.quietChip = [DarkThemeRenderer]::LoadCueChip
+$shortQuiet = Get-StripPixels
+Set-TrayLoadCueFromSnapshot -Snapshot $busy
+$steps.busyChip = [DarkThemeRenderer]::LoadCueChip
+$steps.busyDetail = [DarkThemeRenderer]::LoadCue
+$steps.host = [object]::ReferenceEquals([DarkThemeRenderer]::LoadCueHost, $strip)
+$steps.shortStripChanges = $shortQuiet -ne (Get-StripPixels)
+
+$strip.Text = '  Check manual settings: NVIDIA driver Low Latency Mode is not confirmed; expected On.'
+$strip.AccessibleDescription = 'ACTION|BACKUP'
+$fullBusy = Get-StripPixels
+Set-TrayLoadCueFromSnapshot -Snapshot $null
+$steps.clearedChip = [DarkThemeRenderer]::LoadCueChip
+$steps.fullStripUnchanged = $fullBusy -eq (Get-StripPixels)
+$steps.stripTextUntouched = $strip.Text.StartsWith('  Check manual settings')
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "laidOut": "Main",
+        "quietChip": "",
+        "busyChip": "CPU 90%",
+        "busyDetail": "python.exe x20 using 22 of 32",
+        "host": True,
+        "shortStripChanges": True,
+        "clearedChip": "",
+        "fullStripUnchanged": True,
+        "stripTextUntouched": True,
+    }
+
+
+def test_background_load_toast_fires_once_per_game_session(tmp_path: Path) -> None:
+    """The tick's watch toasts once after 20 s of notable load, then stops sampling."""
+    result = _run_functions(
+        tmp_path,
+        _LOAD_HELPER_FUNCTIONS + ["Stop-BackgroundLoadSession", "Invoke-BackgroundLoadWatch"],
+        _FAKE_LOAD_HELPER
+        + """
+$script:BackgroundLoadToastSustainSeconds = 20
+$script:BackgroundLoadSession = $null
+$script:Colors = @{ AccentAmber = [System.Drawing.Color]::Orange }
+$script:toasts = @()
+$script:pidLookups = 0
+function Get-ActiveProfileGamePid { $script:pidLookups++; return 4100 }
+function Show-Notification {
+    param($Title, $Message, $Type, $ActionName, $ActionColor)
+    $script:toasts += ,@{ Title = $Title; Message = $Message; Type = $Type; Action = $ActionName }
+}
+function Write-Snapshot([double]$Sustained, [bool]$Notable) {
+    $helper = $script:BackgroundLoadHelpers['session']
+    $payload = @{ success = $true; data = @{
+        cpu_percent = 90.2; game = @{ pid = 4100; image = 'shooter.exe'; processes = 2 }
+        cue = @{ notable = $Notable; detail = 'python.exe x20 using 22 of 32'; tag = 'protected'; sustained_s = $Sustained }
+    } } | ConvertTo-Json -Depth 5
+    [System.IO.File]::WriteAllText($helper.Out, $payload)
+    $script:stamp = $script:stamp.AddSeconds(5)
+    [System.IO.File]::SetLastWriteTimeUtc($helper.Out, $script:stamp)
+}
+$script:stamp = [DateTime]::UtcNow.AddSeconds(-25)
+$steps = [ordered]@{}
+
+Invoke-BackgroundLoadWatch
+$steps.sessionPid = $script:BackgroundLoadSession.GamePid
+$steps.helperArgs = ($script:starts[0].Args -join ' ') -match '--interval-ms 5000 --top 3 --game-pid 4100$'
+Write-Snapshot 10 $true
+Invoke-BackgroundLoadWatch
+$steps.toastsAt10s = $script:toasts.Count
+Write-Snapshot 15 $false
+Invoke-BackgroundLoadWatch
+$steps.toastsWhenQuiet = $script:toasts.Count
+Write-Snapshot 24 $true
+Invoke-BackgroundLoadWatch
+Invoke-BackgroundLoadWatch
+$steps.toasts = @($script:toasts)
+$steps.helperStoppedAfterToast = -not $script:BackgroundLoadHelpers.ContainsKey('session')
+$steps.pidLookups = $script:pidLookups
+$steps.childCount = $script:starts.Count
+
+Stop-BackgroundLoadSession
+Invoke-BackgroundLoadWatch
+$script:starts[1].Child.HasExited = $true
+Invoke-BackgroundLoadWatch
+$script:starts[2].Child.HasExited = $true
+Invoke-BackgroundLoadWatch
+Invoke-BackgroundLoadWatch
+$steps.restartsThenGivesUp = $script:starts.Count
+$steps.gaveUp = $script:BackgroundLoadSession.Done
+$steps | ConvertTo-Json -Depth 5 -Compress
+""",
+    )
+    assert result == {
+        "sessionPid": 4100,
+        "helperArgs": True,
+        "toastsAt10s": 0,
+        "toastsWhenQuiet": 0,
+        "toasts": [{
+            "Title": "Background load: CPU 90%",
+            "Message": (
+                "python.exe x20 using 22 of 32 while shooter.exe runs. computa leaves it "
+                "alone (protected). Details: Actions > Background Load."
+            ),
+            "Type": "Warning",
+            "Action": "Load",
+        }],
+        "helperStoppedAfterToast": True,
+        "pidLookups": 1,
+        "childCount": 1,
+        "restartsThenGivesUp": 3,
+        "gaveUp": True,
     }
