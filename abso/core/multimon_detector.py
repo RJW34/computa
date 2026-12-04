@@ -498,22 +498,19 @@ class MultiMonitorDetector:
         """Analyze environment for edge cases and generate warnings."""
         env = result.environment
 
-        # Warning: Mixed refresh rates
-        if env.has_mixed_refresh:
-            result.warnings.append(MultiMonitorWarning(
-                code="MULTIMON_MIXED_REFRESH",
-                message=f"Mixed refresh rates detected ({env.min_refresh}Hz - {env.max_refresh}Hz)",
-                recommendation=(
-                    "Mixed refresh can affect presentation in some configurations. "
-                    "If stutter occurs, compare display layouts in a controlled test. "
-                    "Topology alone does not prove a fault or a benefit from HAGS."
-                ),
-            ))
+        # Mixed refresh rates are not a warning. Windows has run each display
+        # at its own rate since Windows 10 1903, so a slower secondary display
+        # (often set low on purpose to save power) does not slow the gaming
+        # display. env.has_mixed_refresh stays available to the display
+        # stability scoring and the fullscreen-only VRR capability check.
 
+        # Only the primary (gaming) display is checked against its capability;
+        # a secondary display below its maximum is the user's choice.
         underclocked = [
             monitor
             for monitor in env.monitors
-            if monitor.max_refresh_rate is not None
+            if monitor.is_primary
+            and monitor.max_refresh_rate is not None
             and monitor.max_refresh_rate - monitor.refresh_rate >= 5.0
         ]
         if underclocked:
@@ -561,23 +558,16 @@ class MultiMonitorDetector:
             result.exclusive_fullscreen_safe = False
 
         # Capability detection does not establish live VRR engagement.
-        # Warning: MPO glitch risk on multi-monitor with VRR capability or mixed refresh
+        # Warning: MPO glitch risk on multi-monitor with a VRR-capable display
         vrr_monitors = [m for m in env.monitors if m.is_vrr_capable]
-        if env.is_multi_monitor and (vrr_monitors or env.has_mixed_refresh):
-            triggers: list[str] = []
-            if vrr_monitors:
-                triggers.append("VRR-capable display (current VRR engagement unverified)")
-            if env.has_mixed_refresh:
-                triggers.append(
-                    f"mixed refresh ({env.min_refresh:.0f}Hz - {env.max_refresh:.0f}Hz)"
-                )
+        if env.is_multi_monitor and vrr_monitors:
             result.warnings.append(MultiMonitorWarning(
                 code="MULTIMON_MPO_GLITCH_RISK",
-                message=f"MPO glitch risk: {', '.join(triggers)}",
+                message="MPO glitch risk: VRR-capable display (current VRR engagement unverified)",
                 recommendation=(
                     "Do not auto-toggle MPO for this profile. Fix the display path first "
-                    "(disable overlays, simplify topology, or match refresh rates) if you "
-                    "see black flashes during monitor focus transitions."
+                    "(disable overlays or simplify topology) if you see black flashes "
+                    "during monitor focus transitions."
                 ),
             ))
 

@@ -157,8 +157,11 @@ class TestMultiMonitorDetector:
             if warning.code == "MULTIMON_MPO_GLITCH_RISK"
         )
         assert mpo_warning.message == (
-            "MPO glitch risk: VRR-capable display (current VRR engagement unverified), "
-            "mixed refresh (60Hz - 300Hz)"
+            "MPO glitch risk: VRR-capable display (current VRR engagement unverified)"
+        )
+        # A slower secondary display is a power choice, not a warning.
+        assert all(
+            "refresh" not in warning.message.lower() for warning in result.warnings
         )
 
     @patch.object(MultiMonitorDetector, "_detect_overlays", return_value=None)
@@ -170,36 +173,42 @@ class TestMultiMonitorDetector:
         _mock_desktop_screens,
         _mock_overlays,
     ):
-        """Diagnostics should surface displays running below detected capability."""
+        """Only the primary (gaming) display is checked against its capability."""
+        secondary = {
+            "name": "Secondary Monitor",
+            "resolution": "2560x1440",
+            "refresh_rate": 59.95,
+            "max_refresh_rate": 144,
+            "is_primary": False,
+            "vrr_supported": True,
+        }
+        primary = {
+            "name": "Primary Monitor",
+            "resolution": "2560x1440",
+            "refresh_rate": 300,
+            "is_primary": True,
+            "vrr_supported": True,
+        }
+        mock_detect_monitors.return_value = [secondary, primary]
+        result = MultiMonitorDetector().detect()
+        assert all(
+            warning.code != "MULTIMON_REFRESH_BELOW_CAPABILITY"
+            for warning in result.warnings
+        )
+
         mock_detect_monitors.return_value = [
-            {
-                "name": "Secondary Monitor",
-                "resolution": "2560x1440",
-                "refresh_rate": 59.95,
-                "max_refresh_rate": 144,
-                "is_primary": False,
-                "vrr_supported": True,
-            },
-            {
-                "name": "Primary Monitor",
-                "resolution": "2560x1440",
-                "refresh_rate": 300,
-                "is_primary": True,
-                "vrr_supported": True,
-            },
+            secondary,
+            {**primary, "refresh_rate": 144, "max_refresh_rate": 300},
         ]
-
-        detector = MultiMonitorDetector()
-        result = detector.detect()
-
+        result = MultiMonitorDetector().detect()
         refresh_warning = next(
             warning
             for warning in result.warnings
             if warning.code == "MULTIMON_REFRESH_BELOW_CAPABILITY"
         )
-        assert "Secondary Monitor" in refresh_warning.message
-        assert "59.95Hz" in refresh_warning.message
+        assert "Primary Monitor" in refresh_warning.message
         assert "144Hz" in refresh_warning.message
+        assert "300Hz" in refresh_warning.message
 
     @patch.object(MultiMonitorDetector, "_detect_overlays", return_value=None)
     @patch.object(MultiMonitorDetector, "_enum_desktop_screens", return_value=[])
