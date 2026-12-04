@@ -3831,6 +3831,180 @@ def cpu_balance(
     balancer.run()
 
 
+@cli.command("load")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+@click.option(
+    "--game-pid",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Game process ID; it and its child processes are tagged 'game'.",
+)
+@click.option(
+    "--top",
+    type=click.IntRange(1, 500),
+    default=15,
+    show_default=True,
+    help="How many program groups to list.",
+)
+@click.option(
+    "--interval-ms",
+    type=click.IntRange(500, 60000),
+    default=1500,
+    show_default=True,
+    help="Time between the two process readings.",
+)
+@click.option(
+    "--stream-to",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Keep sampling and rewrite this file with each JSON snapshot. Used by the tray.",
+)
+@click.option(
+    "--samples",
+    type=click.IntRange(min=0),
+    default=0,
+    help="With --stream-to: stop after this many snapshots (0 = until stopped).",
+)
+@click.option(
+    "--stop-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="With --stream-to: stop when this file appears.",
+)
+@click.option(
+    "--owner-pid",
+    type=click.IntRange(min=1),
+    default=None,
+    help="With --stream-to: stop when this process exits.",
+)
+def load(
+    json_output: bool,
+    game_pid: int | None,
+    top: int,
+    interval_ms: int,
+    stream_to: Path | None,
+    samples: int,
+    stop_file: Path | None,
+    owner_pid: int | None,
+) -> None:
+    """Show which programs are using the CPU, grouped by program (read-only).
+
+    Takes two readings of the process list about 1.5 s apart. Each program
+    group shows how many logical CPUs' worth of time it used (1.00 = one
+    logical CPU fully busy), its memory, who started it where the parent chain
+    shows it, and what computa does about it: 'game', 'moved' (to the
+    background cores this session) or 'protected' (computa never closes it or
+    lowers its priority). Nothing is changed, and no display, driver or
+    registry state is read, so it is safe while a game runs. Works without
+    elevation; processes it cannot open are counted as unreadable.
+    """
+    from abso.core.background_load import (
+        LoadSampler,
+        read_steer_journal,
+        stream_snapshots,
+        summarize,
+    )
+    from abso.core.cpu_balancer import CpuBalancerConfig, _gather_extra_excluded
+    from abso.core.partition_steer import default_journal_path
+    from abso.utils.atomic_io import atomic_write_json
+
+    if stream_to is None and (samples or stop_file or owner_pid):
+        raise click.UsageError("--samples, --stop-file and --owner-pid need --stream-to.")
+    if stream_to is not None and not samples and owner_pid is None and stop_file is None:
+        raise click.UsageError("--stream-to needs --samples, --stop-file or --owner-pid to end.")
+
+    # The same never-touch set the governor uses (cpu-balance builds it the same way).
+    try:
+        from abso.core.config import get_config
+
+        excluded_processes = list(get_config().cpu_balancer.excluded_processes)
+    except Exception:
+        excluded_processes = list(CpuBalancerConfig().excluded_processes)
+    protected = _gather_extra_excluded() | {name.lower() for name in excluded_processes}
+    journal = default_journal_path()
+    logical_cpus = os.cpu_count() or 1
+
+    def build(before, after):
+        # Without --game-pid, the game of a running governor session (named
+        # in its steer journal) is the game.
+        journal_game, steered = read_steer_journal(journal, after.processes, game_pid)
+        return summarize(
+            before,
+            after,
+            logical_cpus=logical_cpus,
+            protected=protected,
+            game_pid=game_pid or journal_game,
+            steered=steered,
+            top=top,
+        )
+
+    sampler = LoadSampler()
+    if stream_to is not None:
+        owner_handle = None
+        if owner_pid is not None:
+            owner_handle = sampler.open_owner(owner_pid)
+            if owner_handle is None:
+                raise click.ClickException(f"Cannot watch owner process {owner_pid}.")
+
+        def should_stop() -> bool:
+            if stop_file is not None and stop_file.exists():
+                return True
+            return owner_handle is not None and sampler.owner_exited(owner_handle)
+
+        def write(snapshot: dict[str, Any]) -> None:
+            try:
+                atomic_write_json(stream_to, {"success": True, "data": snapshot}, indent=None)
+            except OSError as exc:
+                # A reader holding the file open makes the swap fail now and
+                # then; the next snapshot replaces it anyway.
+                logger.debug("load snapshot write skipped: %s", exc)
+
+        stream_snapshots(
+            sampler, build, write,
+            interval_s=interval_ms / 1000.0, samples=samples, should_stop=should_stop,
+        )
+        return
+
+    results: list[dict[str, Any]] = []
+    stream_snapshots(
+        sampler, build, results.append,
+        interval_s=interval_ms / 1000.0, samples=1, should_stop=lambda: False,
+    )
+    snapshot = results[0]
+    if json_output:
+        output_json(snapshot)
+        return
+
+    from rich.table import Table
+
+    gib = 1024 ** 3
+    console.print(
+        f"CPU {snapshot['cpu_percent']:.0f}% in use ({snapshot['cores_in_use']:.1f} of "
+        f"{snapshot['logical_cpus']} logical CPUs)  |  RAM free "
+        f"{snapshot['ram_available_bytes'] / gib:.1f} of {snapshot['ram_total_bytes'] / gib:.1f} GB  |  "
+        f"{snapshot['process_count']} processes, {snapshot['unreadable_processes']} unreadable"
+    )
+    table = Table(show_header=True, header_style="bold")
+    table.add_column("Program")
+    table.add_column("Cores", justify="right")
+    table.add_column("RAM", justify="right")
+    table.add_column("Started by")
+    table.add_column("computa")
+    for group in snapshot["groups"]:
+        count = f" x{group['processes']}" if group["processes"] > 1 else ""
+        table.add_row(
+            f"{group['image']}{count}",
+            f"{group['cores']:.2f}",
+            f"{group['ram_bytes'] / 1024 ** 2:,.0f} MB",
+            group["started_by"] or "",
+            group["tag"] or "",
+        )
+    console.print(table)
+    cue = snapshot["cue"]
+    if cue["notable"]:
+        console.print(f"[yellow]Notable background load: {cue['text']}[/yellow]")
+
+
 @cli.command("launch-killset")
 @click.argument("profile_name")
 @click.option(

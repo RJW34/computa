@@ -8,6 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added (2026-12-04 - background load command)
+- `computa load` shows which programs are using the CPU, grouped by program
+  and heaviest first: process count, cores used (1.00 = one logical CPU),
+  memory, I/O rate, who started it where the parent chain shows it, and what
+  computa does about it (`game`, `moved` to the background cores, or
+  `protected`, meaning computa never closes it or lowers its priority).
+  `--json` for scripts and the tray; `--stream-to` keeps sampling into a file.
+- It is read-only: it reads the process list and per-process counters only,
+  never changes a process, makes no display, driver or registry query, and
+  runs without elevation (processes it cannot open are counted, not errors).
+- Its "notable load" cue counts protected programs too. The session governor
+  skips protected images, which is why a pile of agent `python.exe` workers
+  could take most of the CPU during a game without computa saying anything.
+- The governor's process sampling (`enumerate_processes`,
+  `read_process_times`, `read_system_times`) moved to module functions in
+  `cpu_balancer.py` so both use one sampler; what the governor restrains or
+  steers is unchanged.
+
 ### Changed (2026-12-03 - tray menu visuals)
 - Rows in the tray menu and its flyouts sit on bordered panels, one per group
   (a section's profiles, a game's variants, the command rows), and the frame

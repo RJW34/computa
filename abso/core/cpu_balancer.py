@@ -77,6 +77,79 @@ class FILETIME(ctypes.Structure):
 
 
 # ---------------------------------------------------------------------------
+# Process sampling primitives (shared with the read-only ``load`` command)
+# ---------------------------------------------------------------------------
+
+def load_kernel32() -> ctypes.WinDLL:
+    """Return a kernel32 handle with explicit prototypes for the sampler calls.
+
+    ctypes defaults to a C int return/argument. Handles are pointer-sized on
+    Win64, so every native boundary needs a prototype.
+    """
+    kernel32 = ctypes.WinDLL("kernel32")
+    signatures = {
+        "OpenProcess": (wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]),
+        "CloseHandle": (wintypes.BOOL, [wintypes.HANDLE]),
+        "GetPriorityClass": (wintypes.DWORD, [wintypes.HANDLE]),
+        "SetPriorityClass": (wintypes.BOOL, [wintypes.HANDLE, wintypes.DWORD]),
+        "GetSystemTimes": (wintypes.BOOL, [ctypes.POINTER(FILETIME)] * 3),
+        "GetProcessTimes": (
+            wintypes.BOOL, [wintypes.HANDLE] + [ctypes.POINTER(FILETIME)] * 4
+        ),
+        "CreateToolhelp32Snapshot": (wintypes.HANDLE, [wintypes.DWORD, wintypes.DWORD]),
+        "Process32FirstW": (wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]),
+        "Process32NextW": (wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        function = getattr(kernel32, name)
+        function.restype = restype
+        function.argtypes = argtypes
+    return kernel32
+
+
+def enumerate_processes(kernel32: Any) -> list[tuple[int, str, int]]:
+    """List running processes as ``(pid, image, parent_pid)`` tuples."""
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot in (None, -1, ctypes.c_void_p(-1).value):
+        return []
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        processes: list[tuple[int, str, int]] = []
+        if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            while True:
+                processes.append(
+                    (entry.th32ProcessID, entry.szExeFile, entry.th32ParentProcessID)
+                )
+                if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                    break
+        return processes
+    finally:
+        kernel32.CloseHandle(snapshot)
+
+
+def read_process_times(kernel32: Any, handle: int) -> tuple[int, int, int] | None:
+    """Read ``(creation, kernel, user)`` times from one open process handle."""
+    creation, exit_t, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+    if not kernel32.GetProcessTimes(
+        handle, ctypes.byref(creation), ctypes.byref(exit_t),
+        ctypes.byref(kernel), ctypes.byref(user),
+    ):
+        return None
+    return creation.to_int(), kernel.to_int(), user.to_int()
+
+
+def read_system_times(kernel32: Any) -> tuple[int, int, int] | None:
+    """Read the system-wide ``(idle, kernel, user)`` times; kernel includes idle."""
+    idle = FILETIME()
+    kernel = FILETIME()
+    user = FILETIME()
+    if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    return idle.to_int(), kernel.to_int(), user.to_int()
+
+
+# ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
 
@@ -159,6 +232,14 @@ class CpuBalancerConfig:
         "idle",
     ])
     """Processes that must never be restrained (critical OS components)."""
+
+
+# Background-load cue used by the read-only ``load`` command and the tray's
+# cues. Deliberately the governor's own default triggers: "notable" means the
+# machine is as busy as it must be before the governor looks for offenders,
+# and one program group uses as much as one restrainable offender would.
+LOAD_CUE_SYSTEM_CPU_PERCENT: int = CpuBalancerConfig.system_cpu_threshold
+LOAD_CUE_GROUP_CPU_PERCENT: int = CpuBalancerConfig.process_cpu_threshold
 
 
 # ---------------------------------------------------------------------------
@@ -269,27 +350,9 @@ class CpuBalancer:
         self._last_system_times: tuple[int, int, int] | None = None  # idle, kernel, user
         self._last_process_times: dict[int, ProcessCpuSample] = {}
 
-        self._kernel32 = ctypes.WinDLL("kernel32")
+        self._kernel32 = load_kernel32()
+        # HWNDs are pointer-sized on Win64 too, so user32 gets prototypes as well.
         self._user32 = ctypes.WinDLL("user32")
-        # ctypes defaults to a C int return/argument. Handles and HWNDs are
-        # pointer-sized on Win64, so every native boundary needs a prototype.
-        signatures = {
-            "OpenProcess": (wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]),
-            "CloseHandle": (wintypes.BOOL, [wintypes.HANDLE]),
-            "GetPriorityClass": (wintypes.DWORD, [wintypes.HANDLE]),
-            "SetPriorityClass": (wintypes.BOOL, [wintypes.HANDLE, wintypes.DWORD]),
-            "GetSystemTimes": (wintypes.BOOL, [ctypes.POINTER(FILETIME)] * 3),
-            "GetProcessTimes": (
-                wintypes.BOOL, [wintypes.HANDLE] + [ctypes.POINTER(FILETIME)] * 4
-            ),
-            "CreateToolhelp32Snapshot": (wintypes.HANDLE, [wintypes.DWORD, wintypes.DWORD]),
-            "Process32FirstW": (wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]),
-            "Process32NextW": (wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]),
-        }
-        for name, (restype, argtypes) in signatures.items():
-            function = getattr(self._kernel32, name)
-            function.restype = restype
-            function.argtypes = argtypes
         self._user32.GetForegroundWindow.restype = wintypes.HWND
         self._user32.GetForegroundWindow.argtypes = []
         self._user32.GetWindowThreadProcessId.restype = wintypes.DWORD
@@ -453,19 +516,10 @@ class CpuBalancer:
 
     def _get_system_cpu(self) -> float | None:
         """Get system-wide CPU usage percentage via ``GetSystemTimes``."""
-        idle = FILETIME()
-        kernel = FILETIME()
-        user = FILETIME()
-        if not self._kernel32.GetSystemTimes(
-            ctypes.byref(idle),
-            ctypes.byref(kernel),
-            ctypes.byref(user),
-        ):
+        times = read_system_times(self._kernel32)
+        if times is None:
             return None
-
-        idle_val = idle.to_int()
-        kern_val = kernel.to_int()
-        user_val = user.to_int()
+        idle_val, kern_val, user_val = times
 
         if self._last_system_times is None:
             self._last_system_times = (idle_val, kern_val, user_val)
@@ -530,13 +584,7 @@ class CpuBalancer:
 
     def _read_process_times(self, handle: int) -> tuple[int, int, int] | None:
         """Read creation identity and CPU counters from the same open handle."""
-        creation, exit_t, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
-        if not self._kernel32.GetProcessTimes(
-            handle, ctypes.byref(creation), ctypes.byref(exit_t),
-            ctypes.byref(kernel), ctypes.byref(user),
-        ):
-            return None
-        return creation.to_int(), kernel.to_int(), user.to_int()
+        return read_process_times(self._kernel32, handle)
 
     # ------------------------------------------------------------------
     # Foreground / process enumeration helpers
@@ -553,23 +601,7 @@ class CpuBalancer:
 
     def _enumerate_processes(self) -> list[tuple[int, str, int]]:
         """List running processes as ``(pid, image, parent_pid)`` tuples."""
-        snapshot = self._kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snapshot in (None, -1, ctypes.c_void_p(-1).value):
-            return []
-        try:
-            entry = PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-            processes: list[tuple[int, str, int]] = []
-            if self._kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
-                while True:
-                    processes.append(
-                        (entry.th32ProcessID, entry.szExeFile, entry.th32ParentProcessID)
-                    )
-                    if not self._kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
-                        break
-            return processes
-        finally:
-            self._kernel32.CloseHandle(snapshot)
+        return enumerate_processes(self._kernel32)
 
     def _compute_game_descendants(self, parent_map: dict[int, int]) -> frozenset[int]:
         """Return every PID whose parent chain leads back to the game PID.

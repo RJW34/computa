@@ -503,6 +503,55 @@ python -m abso restore 2024-01-15_143052
 # Generate in-game settings report
 python -m abso report slippi-melee
 
+# Which programs are using the CPU, grouped by program (read-only)
+python -m abso load
+python -m abso load --json --game-pid 12345 --top 12
+
 # Interactive mode
 python -m abso
 ```
+
+### `load` (background load, read-only)
+
+`load` takes two readings of the process list (`--interval-ms`, default 1500)
+and groups the processes by image name, heaviest first. It reads only the
+process list, per-process times, memory and I/O counters, system CPU times and
+the memory status: no display, driver, NVIDIA, WMI or registry query, so it is
+safe while a game runs. It needs no elevation; processes it cannot open are
+counted in `unreadable_processes` and per group in `unreadable`. It never
+changes a process. The module is `abso/core/background_load.py`; it reuses the
+session governor's sampler primitives in `abso/core/cpu_balancer.py`.
+
+`--json` returns the usual `{success, data}` envelope. `data` holds:
+
+- `logical_cpus`, `cpu_percent`, `cores_in_use` (`cpu_percent` of
+  `logical_cpus`), `ram_total_bytes`, `ram_available_bytes`,
+  `process_count`, `unreadable_processes`, `interval_s`, `sampled_at`.
+- `game`: `{pid, image, processes}` or `null`. The game is `--game-pid`, or
+  else the game of a running governor session (from its steer journal).
+- `groups`: the `--top` heaviest groups, each with `image`, `processes`,
+  `cores` (1.00 = one logical CPU fully busy), `cpu_percent` (of the whole
+  machine), `ram_bytes` (working set), `io_bytes_per_s` (all file, device and
+  network I/O the processes issued, not only disk), `unreadable`, `tag`,
+  `started_by` (the most common nearest ancestor with another image name that
+  is not a shell or console host; a parent counts only if it was created before
+  the child, because parent PIDs are reused) and `started_by_processes`.
+  `group_count` is the number of groups before `--top`.
+- `tag`: `game` (the game and its descendants), `moved` (placed on the
+  background cores by the governor's core-partition steerer, from its journal),
+  `protected` (on the governor's never-touch list: `NEVER_KILL_IMAGES`,
+  `process_overrides.protect` and the governor's excluded OS processes) or
+  `null`.
+- `cue`: the heaviest group that is not the game, protected programs included,
+  with `text` (for example `CPU 90% - python.exe x20 using 22 of 32`) and
+  `notable`, which is true when total CPU is at least
+  `thresholds.system_cpu_percent` (55) and that group uses at least
+  `thresholds.group_cpu_percent` (8) of the machine. Both numbers are the
+  governor's default triggers (`LOAD_CUE_*` in `cpu_balancer.py`).
+  `sustained_s` is how long the cue has been notable without a break (stream
+  mode only; 0 otherwise).
+
+`--stream-to <file>` keeps sampling and atomically rewrites the file with each
+envelope, one reading per interval. It needs an end: `--samples N`,
+`--stop-file <path>` (stop when it appears) or `--owner-pid <pid>` (stop when
+that process exits). The tray uses this for its Background Load panel and cues.

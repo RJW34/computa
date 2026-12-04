@@ -95,6 +95,9 @@ a = Analysis(
         'abso.core.watchdog',
         'abso.core.watchdog_engine',
         'abso.core.proc_actions',
+        # Read-only `load` command (tray Background Load panel and cues);
+        # imported inside the command, listed for the same reason as above.
+        'abso.core.background_load',
         # Post-apply borderless-VRR enabler reconciliation. Imported lazily
         # inside applier.apply() (PHASE 7.5); list it so the frozen exe contains
         # it -- otherwise the exception-isolated import would silently no-op the

@@ -67,6 +67,7 @@ python -m abso health --json --full-verify
 python -m abso health --json --full-backups
 python -m abso apply-pending <profile> --json
 python -m abso repair-game-mode <profile> --json   # Game Mode only; no verification (tray calls it)
+python -m abso load [--json] [--game-pid N]       # Read-only: programs using the CPU, grouped and tagged; safe while a game runs, no elevation
 python -m abso restore latest      # Restore last backup
 python -m abso profiles            # List available profiles
 
@@ -121,6 +122,7 @@ abso/
 │   ├── cpu_sets.py         # CPU Sets topology (P/E cores, X3D LLC classify)
 │   ├── partition_steer.py  # Automatic core partitioning while a game runs
 │   ├── cpu_balancer.py     # ProBalance-style governor (tray spawns it per game)
+│   ├── background_load.py  # Read-only `load` snapshot: programs grouped and tagged
 │   ├── process_janitor.py  # Launch-time process sweep / kill-set resolution
 │   ├── launch_sweep.py     # LaunchSanitizer policy shared with the tray
 │   ├── game_watcher.py     # WMI process start/stop watcher (tasklist fallback)
