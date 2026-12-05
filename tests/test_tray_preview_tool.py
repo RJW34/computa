@@ -47,6 +47,20 @@ def test_preview_tool_refuses_folder_lookups_it_does_not_redirect() -> None:
         assert f"`$env:{redirected} = " in tool, redirected
 
 
+def test_preview_tool_measures_the_menu_pulse_frame() -> None:
+    """The menu repaints only its animated rows about 11 times a second.
+
+    The tool times that against repainting every row, and checks that the
+    row-by-row frame is the picture a full repaint would give, so a new
+    animation outside `IsPulsingItem` shows up as a mismatch in the log.
+    """
+    tool = PREVIEW_TOOL.read_text(encoding="utf-8")
+
+    assert "$_.Available -and [DarkThemeRenderer]::IsPulsingItem($_)" in tool
+    assert "menu pulse frame: {0:N1} ms for {1} animated rows" in tool
+    assert "menu pulse frame is the picture of a full repaint: {0}" in tool
+
+
 def test_preview_tool_renders_the_background_load_surfaces() -> None:
     """The Background Load panel and its menu row are looked at before they ship.
 

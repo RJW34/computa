@@ -216,6 +216,59 @@ function Invoke-TrayPreviewCapture {
         Update-MenuState
         & $pump
         Save-PreviewControlImage -Control $Menu -Name "01-menu"
+
+        # What one pulse frame costs through the menu's own paint code, against
+        # repainting every row. The pulse runs about 11 times a second while the
+        # menu is open. Painted into the kind of buffer a window paint uses, one
+        # clip per animated row, because a menu that is not on screen does not
+        # answer Update().
+        $paintMethods = foreach ($name in "InvokePaintBackground", "InvokePaint") {
+            [System.Windows.Forms.Control].GetMethod($name, [System.Reflection.BindingFlags]"Instance, NonPublic")
+        }
+        $screen = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+        $buffer = [System.Drawing.BufferedGraphicsManager]::Current.Allocate($screen, $Menu.ClientRectangle)
+        $graphics = $buffer.Graphics
+        $paintClip = {
+            param([System.Drawing.Rectangle]$Clip)
+            $graphics.SetClip($Clip)
+            $paintArgs = [System.Windows.Forms.PaintEventArgs]::new($graphics, $Clip)
+            foreach ($method in $paintMethods) { [void]$method.Invoke($Menu, @($Menu, $paintArgs)) }
+            $paintArgs.Dispose()
+        }
+        $pulsing = @($Menu.Items | Where-Object { $_.Available -and [DarkThemeRenderer]::IsPulsingItem($_) })
+        $frames = 20
+        & $paintClip $Menu.ClientRectangle
+        $timing = [System.Diagnostics.Stopwatch]::StartNew()
+        foreach ($i in 1..$frames) { & $paintClip $Menu.ClientRectangle }
+        $everyRowMs = $timing.Elapsed.TotalMilliseconds / $frames
+        $timing.Restart()
+        foreach ($i in 1..$frames) { foreach ($item in $pulsing) { & $paintClip $item.Bounds } }
+        Write-PreviewLog ("   menu pulse frame: {0:N1} ms for {1} animated rows (repainting all {2} rows: {3:N1} ms)" -f `
+            ($timing.Elapsed.TotalMilliseconds / $frames), $pulsing.Count, @($Menu.Items | Where-Object { $_.Available }).Count, $everyRowMs)
+
+        # Repainting only the animated rows must leave the picture a full repaint
+        # would: a row that animates without being one of them would stand still.
+        $picture = {
+            $bitmap = New-Object System.Drawing.Bitmap($Menu.Width, $Menu.Height)
+            $target = [System.Drawing.Graphics]::FromImage($bitmap)
+            $buffer.Render($target)
+            $stream = New-Object System.IO.MemoryStream
+            $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Bmp)
+            $target.Dispose()
+            $bitmap.Dispose()
+            [Convert]::ToBase64String($stream.ToArray())
+        }
+        $still = & $picture
+        [DarkThemeRenderer]::PulseFrame = 30
+        foreach ($item in $pulsing) { & $paintClip $item.Bounds }
+        $rowByRow = & $picture
+        & $paintClip $Menu.ClientRectangle
+        Write-PreviewLog ("   menu pulse frame is the picture of a full repaint: {0} (and differs from the still frame: {1})" -f `
+            ($rowByRow -eq (& $picture)), ($rowByRow -ne $still))
+        [DarkThemeRenderer]::PulseFrame = 0
+        $buffer.Dispose()
+        $screen.Dispose()
+
         $itemLines = foreach ($item in @($Menu.Items)) {
             "{0,-22} enabled={1,-5} visible={2,-5} bold={3,-5} name='{4}' tag='{5}' text='{6}'" -f `
                 $item.GetType().Name, $item.Enabled, $item.Visible, ($item.Font -and $item.Font.Bold), `

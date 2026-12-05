@@ -8,6 +8,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-05 - tray responsiveness)
+- The tray no longer runs at the priority Task Scheduler started it with. A
+  task registered with the default priority (7) starts its program at
+  below-normal CPU priority with low disk and low memory priority, and a tray
+  restarted from that one inherits all three, so on a busy PC its startup,
+  clicks and hover waited behind everything else. The tray now sets itself to
+  above-normal CPU priority and normal disk and memory priority when it
+  starts (it idles at about 0.2% of one core). The programs it starts get
+  normal priority unless the tray lowers them itself, and a game that a
+  profile runs at high priority still outranks it.
+- The startup task is registered at normal priority (4). An existing task
+  keeps priority 7 until it is registered again; the tray corrects itself
+  either way.
+- Open menu: each animation frame (about 11 a second) repaints only the rows
+  that animate (the banner, the status lines, the active profile row) instead
+  of every row in the menu and its open flyouts. In the preview sandbox a
+  frame costs 3.7 ms instead of 12.0 ms.
+- The restart sound no longer holds the tray's startup for the length of the
+  clip: it plays while startup carries on and its device is closed by a
+  one-shot timer after it ends.
+
+### Fixed (2026-12-05 - tray responsiveness)
+- Menu chips: each row sets its own text rendering mode. Chip labels in the
+  status lines used whatever the row painted before them left behind, so they
+  changed face when a status line was repainted on its own.
+- The preview tool logs the cost of a menu animation frame and checks that
+  repainting only the animated rows gives the picture of a full repaint.
+
 ### Fixed (2026-12-05 - quick panel flicker)
 - Quick panel: the panel, its header chip and the cards are now drawn
   off-screen and shown whole. The pulse repaints them about 12 times a second

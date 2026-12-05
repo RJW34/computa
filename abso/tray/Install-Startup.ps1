@@ -284,7 +284,10 @@ function Register-StartupTask {
     }
 
     $taskPrincipal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Highest
+    # Priority 4 is normal. The default (7) starts the tray at below-normal CPU
+    # priority with low disk and memory priority.
     $taskSettings = New-ScheduledTaskSettingsSet `
+        -Priority 4 `
         -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries `
         -StartWhenAvailable `

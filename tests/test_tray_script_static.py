@@ -2746,8 +2746,20 @@ def test_active_profile_menu_row_has_renderer_driven_pulse() -> None:
     assert "$script:TrayMenuPulseTimer = $null" in script
     assert "$script:TrayMenuPulseFrame = 0" in script
     assert "function Invoke-TrayMenuPulseInvalidation" in script
-    assert "$menu.Invalidate()" in script
-    assert "$item.Owner.Invalidate()" in script
+    # A pulse frame repaints only the items the pulse changes, never a whole strip.
+    pulse_section = script.split("function Invoke-TrayMenuPulseInvalidation", 1)[1].split(
+        "function Stop-TrayMenuPulseTimer", 1
+    )[0]
+    assert "[DarkThemeRenderer]::RepaintPulsingItems($script:notifyIcon.ContextMenuStrip)" in pulse_section
+    assert ".Invalidate()" not in pulse_section
+    assert "public static bool IsPulsingItem(ToolStripItem item)" in script
+    repaint_section = script.split("public static void RepaintPulsingItems(ToolStrip strip)", 1)[1].split(
+        "var parent = item as ToolStripDropDownItem;", 1
+    )[0]
+    assert "if (item.Available && IsPulsingItem(item))" in repaint_section
+    # Each item is painted before the next is invalidated, so a paint never
+    # covers the box around all of them (which is the whole menu).
+    assert repaint_section.index("item.Invalidate();") < repaint_section.index("strip.Update();")
     assert "function Start-TrayMenuPulseTimer" in script
     assert "$script:TrayMenuPulseTimer.Interval = 90" in script
     assert "$script:TrayMenuPulseFrame = ($script:TrayMenuPulseFrame + 1) % 120" in script
@@ -3223,6 +3235,70 @@ def test_quick_panel_close_affordance_uses_generated_icon() -> None:
     assert "$form.Controls.Add($closeBox)" in close_section
     assert "$closeLabel = New-Object System.Windows.Forms.Label" not in script
     assert "$closeLabel.Text      = [string][char]0x00D7" not in script
+
+
+def test_tray_process_leaves_the_priority_task_scheduler_started_it_with() -> None:
+    """A default scheduled task starts the tray below normal, with low disk and memory priority.
+
+    A tray restarted from that one inherits all three. The tray raises its own
+    CPU priority after the elevation relaunch (the unelevated stub exits there)
+    and before any UI is built, and puts disk and memory priority back to
+    normal as soon as the interop type exists.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    priority_line = (
+        "[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = "
+        "[System.Diagnostics.ProcessPriorityClass]::AboveNormal"
+    )
+
+    assert script.count(priority_line) == 1
+    assert script.index("-Verb RunAs") < script.index(priority_line)
+    assert script.index(priority_line) < script.index("Add-Type -AssemblyName System.Drawing")
+    assert "NtSetInformationProcess(self, 33, ref normalDisk, sizeof(int));" in script
+    assert "NtSetInformationProcess(self, 39, ref normalMemory, sizeof(int));" in script
+    assert script.count("[TrayProcessPriority]::RestoreNormalDiskAndMemory()") == 1
+    assert script.index("[TrayProcessPriority]::RestoreNormalDiskAndMemory()") < script.index(
+        "function Apply-DwmWindowEffects"
+    )
+
+
+def test_startup_task_is_registered_at_normal_priority() -> None:
+    """`New-ScheduledTaskSettingsSet` defaults to priority 7, which is below normal."""
+    install_script = INSTALL_SCRIPT.read_text(encoding="utf-8")
+    settings = install_script.split("$taskSettings = New-ScheduledTaskSettingsSet `", 1)[1].split(
+        "Register-ScheduledTask", 1
+    )[0]
+
+    assert "-Priority 4 `" in settings
+
+
+def test_restart_sound_does_not_hold_startup() -> None:
+    """`play ... wait` blocked the tray's startup for the length of the clip."""
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    sound_section = script.split("function Play-RestartSound", 1)[1].split(
+        "function Set-RestartSuccessSoundMarker", 1
+    )[0]
+
+    assert 'mciSendStringW("play $alias", ' in sound_section
+    assert "play $alias wait" not in script
+    # The device is closed after the clip, by the thread that opened it.
+    assert 'mciSendStringW("status $alias length"' in sound_section
+    assert "$closeTimer.Interval = $lengthMs + 500" in sound_section
+    assert 'mciSendStringW("close $($this.Tag)"' in sound_section
+
+
+def test_menu_rows_set_their_own_text_mode() -> None:
+    """One Graphics paints every row of a full repaint.
+
+    A chip label that inherits the text mode of the row above it changes face
+    when its row is repainted alone, which the pulse now does every frame.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    row_start = script.split("protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)", 1)[1].split(
+        "// --- Hero Banner", 1
+    )[0]
+
+    assert "g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;" in row_start
 
 
 def test_quick_panel_pulsed_controls_are_double_buffered() -> None:

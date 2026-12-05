@@ -44,6 +44,15 @@ if (-not $isAdmin) {
     exit 0
 }
 
+# A task registered with Task Scheduler's default priority starts the tray at
+# below-normal CPU priority, and a tray restarted from that one inherits it, so
+# on a busy PC its startup, clicks and hover queued behind everything else.
+# The tray is interactive and idle almost all the time (about 0.2% of one core
+# at rest), so it runs one step above normal. Processes it starts get normal
+# priority, not this one (Windows passes on only below-normal and idle), and a
+# game that a profile runs at high priority still outranks it.
+[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName presentationCore
@@ -117,7 +126,24 @@ public static class DwmHelper {
         DwmExtendFrameIntoClientArea(hwnd, ref margins);
     }
 }
+
+// The same default task priority also starts the tray with low disk priority
+// and low memory priority, and those are inherited across restarts too:
+// Windows trims the tray's memory first and queues its disk reads last, which
+// is slow to come back from. Both go back to what every normal program has.
+public static class TrayProcessPriority {
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetInformationProcess(IntPtr process, int infoClass, ref int value, int length);
+
+    public static void RestoreNormalDiskAndMemory() {
+        IntPtr self = new IntPtr(-1);
+        int normalDisk = 2, normalMemory = 5;
+        NtSetInformationProcess(self, 33, ref normalDisk, sizeof(int));    // ProcessIoPriority
+        NtSetInformationProcess(self, 39, ref normalMemory, sizeof(int));  // ProcessPagePriority
+    }
+}
 "@ -ErrorAction SilentlyContinue
+[TrayProcessPriority]::RestoreNormalDiskAndMemory()
 
 function Apply-DwmWindowEffects {
     <#
@@ -309,14 +335,32 @@ public static class AbsoMci {
 
         [void][AbsoMci]::mciSendStringW("setaudio $alias volume to $volume", $null, 0, [IntPtr]::Zero)
 
+        # No "wait": the clip plays on MCI's own threads while startup carries
+        # on (waiting held the tray's startup for the length of the clip).
         $playBuf = New-Object System.Text.StringBuilder 260
-        $playRc = [AbsoMci]::mciSendStringW("play $alias wait", $playBuf, $playBuf.Capacity, [IntPtr]::Zero)
-        [void][AbsoMci]::mciSendStringW("close $alias", $null, 0, [IntPtr]::Zero)
+        $playRc = [AbsoMci]::mciSendStringW("play $alias", $playBuf, $playBuf.Capacity, [IntPtr]::Zero)
         if ($playRc -ne 0) {
+            [void][AbsoMci]::mciSendStringW("close $alias", $null, 0, [IntPtr]::Zero)
             throw "MCI play failed (code=$playRc, detail='$($playBuf.ToString())')"
         }
 
-        Write-TrayLog "Playing restart sound (synchronous, mciSendString)"
+        # MCI wants the device closed by the thread that opened it, after the
+        # clip has ended: a one-shot timer on this thread does that.
+        $lengthBuf = New-Object System.Text.StringBuilder 64
+        [void][AbsoMci]::mciSendStringW("status $alias length", $lengthBuf, $lengthBuf.Capacity, [IntPtr]::Zero)
+        $lengthMs = 0
+        if (-not [int]::TryParse($lengthBuf.ToString(), [ref]$lengthMs) -or $lengthMs -le 0) { $lengthMs = 15000 }
+        $closeTimer = New-Object System.Windows.Forms.Timer
+        $closeTimer.Interval = $lengthMs + 500
+        $closeTimer.Tag = $alias
+        $closeTimer.Add_Tick({
+            $this.Stop()
+            [void][AbsoMci]::mciSendStringW("close $($this.Tag)", $null, 0, [IntPtr]::Zero)
+            $this.Dispose()
+        })
+        $closeTimer.Start()
+
+        Write-TrayLog "Playing restart sound (not blocking, mciSendString)"
     }
     catch {
         Write-TrayLog "Failed to play restart sound via MCI: $($_.Exception.Message)" -Level "WARN"
@@ -3955,6 +3999,35 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     private static readonly Color TextPaper = Color.FromArgb(255, 225, 244, 240);
     private static readonly Color TextMist = Color.FromArgb(255, 148, 183, 182);
     public static int PulseFrame = 0;
+
+    // The pulse changes only the hero banner, the status lane and checked rows
+    // (every PulseFrame use below is behind one of these tests), so a pulse
+    // frame repaints just those. Repainting the whole strip redrew every
+    // static row about 11 times a second while the menu was open.
+    public static bool IsPulsingItem(ToolStripItem item)
+    {
+        if ((item.Tag as string) == "__hero_banner__" || item.AccessibleName == "__status_bar__") return true;
+        var menuItem = item as ToolStripMenuItem;
+        return menuItem != null && menuItem.Checked;
+    }
+
+    public static void RepaintPulsingItems(ToolStrip strip)
+    {
+        if (strip == null || strip.IsDisposed || !strip.Visible) return;
+        foreach (ToolStripItem item in strip.Items)
+        {
+            if (item.Available && IsPulsingItem(item))
+            {
+                // Painted at once, one item at a time: a deferred paint covers
+                // the box around everything invalidated, and the banner at the
+                // top with the status line at the bottom boxes in every row.
+                item.Invalidate();
+                strip.Update();
+            }
+            var parent = item as ToolStripDropDownItem;
+            if (parent != null && parent.HasDropDownItems && parent.DropDown.Visible) RepaintPulsingItems(parent.DropDown);
+        }
+    }
     private const int SafeMenuMaxWidth = 520;
 
     public DarkThemeRenderer() : base(new DarkColorTable()) { }
@@ -4143,6 +4216,10 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        // Set for every row, not inherited: one Graphics paints all the rows
+        // of a full repaint, so chip labels took the text mode the row above
+        // left behind and changed face when a row was repainted on its own.
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         int w = GetSafeItemWidth(e.Item);
         int h = e.Item.Height;
         if (w < 2 || h < 2) return; // guard against zero-size layout passes
@@ -5441,22 +5518,10 @@ function Get-TraySubmenuDropDownDirection {
 }
 
 function Invoke-TrayMenuPulseInvalidation {
-    try {
-        $invalidatedOwners = New-Object 'System.Collections.Generic.HashSet[System.Windows.Forms.ToolStrip]'
-        if ($script:notifyIcon -and $script:notifyIcon.ContextMenuStrip) {
-            $menu = $script:notifyIcon.ContextMenuStrip
-            if (-not $menu.IsDisposed -and $menu.Visible) {
-                $menu.Invalidate()
-                [void]$invalidatedOwners.Add($menu)
-            }
-        }
-        foreach ($item in @($script:profileMenuItems)) {
-            if (-not $item -or -not $item.Owner) { continue }
-            if (-not $item.Owner.IsDisposed -and $item.Owner.Visible -and $invalidatedOwners.Add($item.Owner)) {
-                $item.Owner.Invalidate()
-            }
-        }
-    } catch {}
+    # One pulse frame: repaint the items the pulse changes, in the menu and in
+    # any open flyout. The renderer decides which those are (IsPulsingItem).
+    if (-not $script:notifyIcon -or -not ("DarkThemeRenderer" -as [type])) { return }
+    [DarkThemeRenderer]::RepaintPulsingItems($script:notifyIcon.ContextMenuStrip)
 }
 
 function Stop-TrayMenuPulseTimer {
