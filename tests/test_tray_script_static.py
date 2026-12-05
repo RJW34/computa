@@ -3225,6 +3225,13 @@ def test_quick_panel_close_affordance_uses_generated_icon() -> None:
     assert "$closeLabel.Text      = [string][char]0x00D7" not in script
 
 
+def test_quick_panel_pulsed_controls_are_double_buffered() -> None:
+    """Every control the pulse timer repaints is buffered, so nothing drops out mid-paint."""
+    script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
+    for control in ("$form", "$headerChip", "$card"):
+        assert f"Enable-QuickPanelDoubleBuffer -Control {control}" in script
+
+
 def test_quick_panel_cards_show_text_status_chips_without_overlap() -> None:
     """Quick panel cards should expose active/variant/favorite state as clipped text chips."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")

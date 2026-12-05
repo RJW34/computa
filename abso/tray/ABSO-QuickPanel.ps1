@@ -127,6 +127,23 @@ function Format-QuickPanelUserFacingText {
     return "$Text"
 }
 
+function Enable-QuickPanelDoubleBuffer {
+    <#
+    .SYNOPSIS
+    Makes a control draw each frame off-screen and show it whole.
+
+    The pulse timer repaints the panel, the header chip and the active card
+    about 12 times a second from script blocks. Unbuffered, Windows first
+    blanks the control and the pieces then appear one by one, so whatever is
+    drawn last (the card's chip, the dot) visibly drops out on a busy PC.
+    #>
+    param([Parameter(Mandatory = $true)][System.Windows.Forms.Control]$Control)
+
+    [System.Windows.Forms.Control].GetProperty(
+        "DoubleBuffered", [System.Reflection.BindingFlags]"Instance, NonPublic"
+    ).SetValue($Control, $true, $null)
+}
+
 function Stop-QuickPanelPulseTimer {
     if ($script:QuickPanelPulseTimer) {
         try { $script:QuickPanelPulseTimer.Stop() } catch {}
@@ -194,7 +211,9 @@ function Get-QuickPanelCardChipText {
             return "CHECK"
         }
         if ($ManualSteps) { return "MANUAL" }
-        return "ACTIVE"
+        # The header chip already says ACTIVE, and the card shows it with its
+        # bar, rail and dot; a second ACTIVE box beside the title only repeats it.
+        return ""
     }
     if ("$Kind" -eq "empty") {
         return "EMPTY"
@@ -632,6 +651,7 @@ function Show-QuickPanel {
     $form.TopMost          = $true
     $form.ShowInTaskbar    = $false
     $form.Opacity          = 0
+    Enable-QuickPanelDoubleBuffer -Control $form
 
     Clear-QuickPanelToolTip
     $toolTip = New-Object System.Windows.Forms.ToolTip
@@ -785,6 +805,7 @@ function Show-QuickPanel {
     $headerChip.Location  = New-Object System.Drawing.Point(($panelWidth - $padX - 108), ($padTop - 1))
     $headerChip.Size      = New-Object System.Drawing.Size(84, 17)
     $headerChip.BackColor = $script:QPPalette.Ink100
+    Enable-QuickPanelDoubleBuffer -Control $headerChip
     $capHeaderChipText = $headerChipText
     $capHeaderChipFont = $script:QPFont_Eyebrow
     $headerChip.Add_Paint({
@@ -918,6 +939,7 @@ function Show-QuickPanel {
         $card.Size     = New-Object System.Drawing.Size(($panelWidth - $padX * 2), $cardHeight)
         $card.Cursor   = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
         $card.BackColor = if ($isActive) { $qpInk300 } else { $qpInk200 }
+        Enable-QuickPanelDoubleBuffer -Control $card
 
         $capCardColor = $gameColor
         $capCardActive = $isActive

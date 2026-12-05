@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-05 - quick panel flicker)
+- Quick panel: the panel, its header chip and the cards are now drawn
+  off-screen and shown whole. The pulse repaints them about 12 times a second
+  from script; unbuffered, Windows blanked each one first and the pieces came
+  back one by one, so the card's dot and chip visibly dropped out on a busy
+  PC. Measured on screen with the card's own paint code: missing in 8 to 10%
+  of samples before, none after.
+- Quick panel: the active card no longer repeats ACTIVE in a chip beside the
+  title; the header chip already says it. Chips that carry state the header
+  does not (FIX, RESTART, CHECK, MANUAL) are unchanged.
+
 ### Added (2026-12-04 - background load cues)
 - Tray menu footer: when total CPU is at least 55% and one non-game program
   group (protected programs included) uses at least 8% of the machine, the

@@ -884,6 +884,29 @@ $text = Get-QuickPanelCardTooltipText -Kind active -ProfileId ow2 -ActiveManualS
     assert "Click applies pending profile fixes" not in result["tooltip"]
 
 
+def test_quick_panel_active_card_has_no_chip_and_pulsed_controls_are_buffered(tmp_path: Path) -> None:
+    """The header chip already says ACTIVE; buffered controls cannot drop out mid-paint."""
+    result = _run_functions(
+        tmp_path,
+        ["Get-QuickPanelCardChipText", "Enable-QuickPanelDoubleBuffer"],
+        """
+$panel = New-Object System.Windows.Forms.Panel
+$getStyle = [System.Windows.Forms.Control].GetMethod('GetStyle', [System.Reflection.BindingFlags]'Instance, NonPublic')
+$buffered = [System.Windows.Forms.ControlStyles]::OptimizedDoubleBuffer
+$before = $getStyle.Invoke($panel, @($buffered))
+Enable-QuickPanelDoubleBuffer -Control $panel
+@{
+    active = Get-QuickPanelCardChipText -Kind active
+    fix = Get-QuickPanelCardChipText -Kind active -PendingApply $true
+    before = $before
+    after = $getStyle.Invoke($panel, @($buffered))
+} | ConvertTo-Json -Compress
+""",
+        module=TRAY_SCRIPT.with_name("ABSO-QuickPanel.ps1"),
+    )
+    assert result == {"active": "", "fix": "FIX", "before": False, "after": True}
+
+
 def test_game_mode_watch_repairs_once_per_change_and_spaces_repairs_apart(tmp_path: Path) -> None:
     """A recording tool switching Game Mode off gets one repair, not one per tick."""
     result = _run_functions(
