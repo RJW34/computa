@@ -16,7 +16,8 @@ The sandboxed copy differs from the real tray in these ways only:
   and game logos, so nothing of the real install is written;
 - no backend process is ever started, no hotkeys are registered, no timers for
   game watching run, no sounds play, and the tray icon is never shown;
-- windows are drawn with zero opacity, so nothing appears on screen;
+- windows are drawn with zero opacity, so nothing appears on screen, and a
+  fatal error goes to the log instead of the tray's error dialog;
 - instead of entering the message loop it captures the images and exits.
 
 Run from a normal (non-elevated) Windows PowerShell 5.1:
@@ -150,6 +151,12 @@ $text = Edit-SandboxScript $text `
     ('    Invoke-TrayPreviewCapture -Menu $menu' + $nl + '    $script:notifyIcon.Visible = $false') `
     "capture instead of the message loop"
 $text = $text.Replace('$script:notifyIcon.Visible = $true', '$script:notifyIcon.Visible = $false')
+# A failed preview is reported from the tray log; the real tray's fatal-error
+# dialog would land on the desktop of whoever runs this tool.
+$text = Edit-SandboxScript $text `
+    ('        [System.Windows.Forms.MessageBox]::Show(' + $nl + '            "computa Tray encountered a fatal error') `
+    ('        Write-Output (' + $nl + '            "computa Tray encountered a fatal error') `
+    "no fatal-error dialog"
 $startCall = $nl + '    Start-TrayApp' + $nl
 $text = Edit-SandboxScript $text $startCall ($nl + "    . '$captureScript'" + $startCall) "capture functions"
 [System.IO.File]::WriteAllText($trayScript, $text, (New-Object System.Text.UTF8Encoding($true)))

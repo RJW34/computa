@@ -1406,11 +1406,11 @@ def test_profile_launcher_uses_readable_spacing_and_plain_choice_labels() -> Non
     assert 'New-Object System.Drawing.Font("Bahnschrift"' not in script
     assert 'New-Object System.Drawing.Font("Cascadia' not in script
     assert "$script:TrayMenuMinimumWidth = 420" in script
-    assert "$script:statusItem.Size = New-Object System.Drawing.Size(480, 48)" in script
+    assert "$script:statusItem.Size = New-Object System.Drawing.Size(480, 70)" in script
     assert "$script:statusItem.Font = $script:FontMenuRowBold" in script
     assert "$searchBox.Size = New-Object System.Drawing.Size(388, 26)" in script
     assert "$searchBox.Font = $script:FontMenuRow" in script
-    assert "Font heroFont = ResolveHeroFont(13.0f, FontStyle.Regular);" in script
+    assert "heroTitleFont = ResolveHeroFont(12.6f, FontStyle.Bold);" in script
     # Category titles render LARGER than their rows (user-directed inversion
     # of the old wayfinding-stays-small pyramid): Bahnschrift caps at 11.6
     # over 10.6 content rows; minor section eyebrows stay small etched mono.
@@ -1640,7 +1640,7 @@ def test_profiles_section_header_stays_quiet_without_game_marks() -> None:
 def test_tray_top_level_rows_use_icons_without_fake_padding() -> None:
     """Top-level tray rows with real icons should not rely on leading spaces."""
     script = TRAY_SCRIPT.read_text(encoding="utf-8")
-    assert '$header.Text = "computa   v$($script:AppVersion)"' in script
+    assert '$header.Text = "computa|v$($script:AppVersion)"' in script
     assert '$header.Image = New-ActionBitmap -Action "Brand" -Color $script:Colors.AccentGold' in script
     assert '$actionsMenu.Text = "Actions"' in script
     assert '$actionsMenu.Image = New-ActionBitmap -Action "Actions" -Color $script:Colors.AccentAmber' in script
@@ -2395,18 +2395,22 @@ def test_status_dashboard_uses_active_game_medallion() -> None:
         1,
     )[0]
 
-    assert "Image heroImage = e.Item.Image;" in renderer_section
-    assert "bool hasHeroImage = heroImage != null;" in renderer_section
-    assert "double heroWave = (Math.Sin(PulseFrame / 6.0) + 1.0) / 2.0;" in renderer_section
-    assert "int heroGlowAlpha = 36 + (int)(heroWave * 28);" in renderer_section
-    assert "int heroRingAlpha = 120 + (int)(heroWave * 70);" in renderer_section
-    assert "int orbitStart = (PulseFrame * 9) % 360;" in renderer_section
-    assert "g.DrawArc(orbitPen, medallionX - 2, medallionY - 2, medallionSize + 3, medallionSize + 3, orbitStart, 82);" in renderer_section
-    assert "int sweepX = medallionX + medallionSize + 8 + ((PulseFrame * 6) % Math.Max(1, w - medallionX - medallionSize - 88));" in renderer_section
-    assert "g.DrawLine(sweepPen, sweepX, 6, Math.Min(w - 18, sweepX + 48), 6);" in renderer_section
-    assert "g.DrawImage(heroImage, imageRect);" in renderer_section
-    assert "int textX = hasHeroImage ? 54 : 28;" in renderer_section
-    assert "Fallback glowing dot" in renderer_section
+    # The card is painted by PaintHeroCard: the squares' panel with the
+    # state's color on its edge, the game's logo (its tile face art, so a
+    # logo read later arrives through SetGameArt) and no motion at all.
+    assert "PaintHeroCard(g, (ToolStripMenuItem)e.Item, w, h);" in renderer_section
+    card_section = script.split("private static void PaintHeroCard(", 1)[1].split(
+        "private static void PaintTile(", 1
+    )[0]
+    assert "Image art = face != null && face.Art != null ? face.Art : item.Image;" in card_section
+    assert 'bool settled = eyebrow == "ACTIVE PROFILE";' in card_section
+    assert "int inset = TileMenuStrip.EdgePadding + 1;" in card_section
+    assert "PulseFrame" not in card_section
+    assert "PulseFrame" not in renderer_section.split("// --- Status lane", 1)[0]
+    pulse_section = script.split("public static bool IsPulsingItem(", 1)[1].split("}", 1)[0]
+    assert "__hero_banner__" not in pulse_section
+    assert '[DarkThemeRenderer]::SetTileFace($script:statusItem, "", "", $gameGroup, (Get-TrayGameLogo -GameGroup $gameGroup))' in script
+    assert '$script:statusItem.AccessibleDescription = "ACTIVE PROFILE"' in script
 
     assert "function Set-TrayStatusHeroImage" in script
     status_hero_section = script.split("function Set-TrayStatusHeroImage", 1)[1].split(
@@ -3986,23 +3990,17 @@ def test_tray_system_info_uses_multidisplay_refresh_summary() -> None:
     assert "EnumDisplaySettings" in script
     assert "[System.Windows.Forms.Screen]::AllScreens" in script
     assert "function Get-TrayDisplaySummary" in script
-    assert "function New-TrayDisplayTopologyBitmap" in script
     assert 'DisplaySummary = "Display status not reported"' in script
     assert 'return "Display status not reported"' in script
     assert '"Display unknown"' not in script
     assert '"$screenCount displays - $($rateLabels -join \'/\') mixed"' in script
-    assert "$displayCount = 0" in script
-    assert "$isMixed = ($summary -match '(?i)\\bmixed\\b' -or $summary -match '\\d+\\s*Hz\\s*/\\s*\\d+\\s*Hz')" in script
-    assert "$hasRate = ($summary -match '\\d+\\s*Hz')" in script
-    assert "$summary -notmatch '(?i)unknown|not reported'" in script
-    assert "$accent = if ($isMixed) { $script:Colors.AccentAmber } elseif ($hasRate) { $script:Colors.AccentTeal } else { $Color }" in script
-    assert "$g.FillEllipse($accentBrush, 10, 0, 5, 5)" in script
-    assert "$sysInfoText = \"$($sysInfo.GPU)  |  $($sysInfo.DisplaySummary)\"" in script
-    assert "$sysInfoItem.AccessibleName = \"__status_bar__\"" in script
-    assert "$sysInfoItem.AccessibleDescription = Get-TraySystemInfoChipText -GpuName $sysInfo.GPU -DisplaySummary $sysInfo.DisplaySummary" in script
-    assert "$sysInfoItem.Image = New-TrayDisplayTopologyBitmap -DisplaySummary $sysInfo.DisplaySummary -Color $script:Colors.TextDisabled" in script
-    assert '$sysInfoItem.Image = New-ActionBitmap -Action "Display" -Color $script:Colors.TextDisabled' not in script
-    assert "$sysInfoText = \"$($sysInfo.GPU)  |  $($sysInfo.RefreshRate)\"" not in script
+    # GPU and displays are the brand line's right side; the old strip, its
+    # chips and its drawn display mark are gone.
+    assert '$header.Tag = "__brand_header__"' in script
+    assert '$header.AccessibleDescription = "$($sysInfo.GPU)  $([char]0x00B7)  $($sysInfo.DisplaySummary)"' in script
+    assert "$sysInfoItem" not in script
+    assert "function Get-TraySystemInfoChipText" not in script
+    assert "function New-TrayDisplayTopologyBitmap" not in script
     system_info_section = script.split("function Get-SystemInfo", 1)[1].split(
         "function ConvertTo-TrayDateTime",
         1,
@@ -4013,17 +4011,6 @@ def test_tray_system_info_uses_multidisplay_refresh_summary() -> None:
     assert 'GPU = "Unknown GPU"' not in system_info_section
     assert 'Monitor = "Unknown"' not in system_info_section
     assert 'RefreshRate = "?"' not in system_info_section
-    system_chip_section = script.split("function Get-TraySystemInfoChipText", 1)[1].split(
-        "function ConvertTo-TrayDateTime",
-        1,
-    )[0]
-    assert "$gpuReported = (-not [string]::IsNullOrWhiteSpace($gpuText) -and $gpuText -notmatch '(?i)unknown|not reported')" in system_chip_section
-    assert "$displayReported = (-not [string]::IsNullOrWhiteSpace($displayText) -and $displayText -notmatch '(?i)unknown|not reported')" in system_chip_section
-    assert '[void]$chips.Add("GPU")' in system_chip_section
-    assert '[void]$chips.Add("DISPLAY")' in system_chip_section
-    assert '[void]$chips.Add("MIXED")' in system_chip_section
-    assert '[void]$chips.Add("HZ")' in system_chip_section
-    assert '[void]$chips.Add("NO-DATA")' in system_chip_section
 
 
 def test_tray_last_action_status_uses_timestamped_failure_state() -> None:

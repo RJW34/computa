@@ -4000,13 +4000,13 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     private static readonly Color TextMist = Color.FromArgb(255, 148, 183, 182);
     public static int PulseFrame = 0;
 
-    // The pulse changes only the hero banner, the status lane and checked rows
+    // The pulse changes only the status lane and checked rows
     // (every PulseFrame use below is behind one of these tests), so a pulse
     // frame repaints just those. Repainting the whole strip redrew every
     // static row about 11 times a second while the menu was open.
     public static bool IsPulsingItem(ToolStripItem item)
     {
-        if ((item.Tag as string) == "__hero_banner__" || item.AccessibleName == "__status_bar__") return true;
+        if (item.AccessibleName == "__status_bar__") return true;
         var menuItem = item as ToolStripMenuItem;
         return menuItem != null && menuItem.Checked && !TileMenuStrip.IsTile(item);
     }
@@ -4230,130 +4230,16 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
             if (TileMenuStrip.IsTile(e.Item)) { PaintTile(g, (ToolStripMenuItem)e.Item); return; }
 
             // --- Hero Banner: active profile status item ---
+            // The active profile as a card in the squares' panel style: the
+            // game's own logo (or its drawn mark), an eyebrow that says what
+            // state the profile is in, the game in bold (bold marks only the
+            // active profile) and the variant or the state's detail under it.
+            // Nothing on it moves; its color is the state's.
             var tag = e.Item.Tag as string;
+            if (tag == "__brand_header__") { PaintBrandHeader(g, e.Item, w, h); return; }
             if (tag == "__hero_banner__")
             {
-                Color tint = e.Item.ForeColor;
-                double heroWave = (Math.Sin(PulseFrame / 6.0) + 1.0) / 2.0;
-                int heroGlowAlpha = 36 + (int)(heroWave * 28);
-                int heroRingAlpha = 120 + (int)(heroWave * 70);
-                // Full-width gradient background in category color (alpha 20 -> 8)
-                var fullRect = new Rectangle(0, 0, w, h);
-                using (var brush = new LinearGradientBrush(
-                    new Rectangle(0, 0, Math.Max(1, w), Math.Max(1, h)),
-                    Color.FromArgb(20, tint.R, tint.G, tint.B),
-                    Color.FromArgb(8, tint.R, tint.G, tint.B),
-                    LinearGradientMode.Horizontal))
-                {
-                    g.FillRectangle(brush, fullRect);
-                }
-
-                // 4px left accent bar (full alpha, rounded)
-                int barH = h - 12;
-                if (barH > 2)
-                {
-                    using (var brush = new SolidBrush(Color.FromArgb(220, tint.R, tint.G, tint.B)))
-                    {
-                        FillRoundRect(g, brush, new Rectangle(2, 6, 4, barH), 2);
-                    }
-                }
-
-                Image heroImage = e.Item.Image;
-                bool hasHeroImage = heroImage != null;
-                if (hasHeroImage)
-                {
-                    int medallionSize = Math.Min(32, Math.Max(24, h - 14));
-                    int medallionX = 12;
-                    int medallionY = Math.Max(4, (h - medallionSize) / 2);
-                    using (var glowBrush = new SolidBrush(Color.FromArgb(heroGlowAlpha, tint.R, tint.G, tint.B)))
-                    {
-                        g.FillEllipse(glowBrush, medallionX - 4, medallionY - 4, medallionSize + 8, medallionSize + 8);
-                    }
-                    using (var backingBrush = new LinearGradientBrush(
-                        new Rectangle(medallionX, medallionY, medallionSize, medallionSize),
-                        Color.FromArgb(215, 11, 35, 42),
-                        Color.FromArgb(230, 5, 19, 23),
-                        LinearGradientMode.ForwardDiagonal))
-                    {
-                        g.FillEllipse(backingBrush, medallionX, medallionY, medallionSize, medallionSize);
-                    }
-                    using (var ringPen = new Pen(Color.FromArgb(160, tint.R, tint.G, tint.B), 1.2f))
-                    {
-                        g.DrawEllipse(ringPen, medallionX, medallionY, medallionSize - 1, medallionSize - 1);
-                    }
-                    int orbitStart = (PulseFrame * 9) % 360;
-                    using (var orbitPen = new Pen(Color.FromArgb(heroRingAlpha, tint.R, tint.G, tint.B), 1.45f))
-                    {
-                        orbitPen.StartCap = LineCap.Round;
-                        orbitPen.EndCap = LineCap.Round;
-                        g.DrawArc(orbitPen, medallionX - 2, medallionY - 2, medallionSize + 3, medallionSize + 3, orbitStart, 82);
-                    }
-                    int imageSize = Math.Max(16, medallionSize - 10);
-                    var imageRect = new Rectangle(
-                        medallionX + ((medallionSize - imageSize) / 2),
-                        medallionY + ((medallionSize - imageSize) / 2),
-                        imageSize,
-                        imageSize);
-                    g.DrawImage(heroImage, imageRect);
-                    int sweepX = medallionX + medallionSize + 8 + ((PulseFrame * 6) % Math.Max(1, w - medallionX - medallionSize - 88));
-                    using (var sweepPen = new Pen(Color.FromArgb(32 + (int)(heroWave * 42), tint.R, tint.G, tint.B), 1.1f))
-                    {
-                        sweepPen.StartCap = LineCap.Round;
-                        sweepPen.EndCap = LineCap.Round;
-                        g.DrawLine(sweepPen, sweepX, 6, Math.Min(w - 18, sweepX + 48), 6);
-                    }
-                }
-                else
-                {
-                    // Fallback glowing dot (10px circle with outer glow ring)
-                    int dotX = 12;
-                    int dotY = (h / 2) - 5;
-                    using (var glowBrush = new SolidBrush(Color.FromArgb(heroGlowAlpha, tint.R, tint.G, tint.B)))
-                    {
-                        g.FillEllipse(glowBrush, dotX - 3, dotY - 3, 16, 16);
-                    }
-                    using (var dotBrush = new SolidBrush(Color.FromArgb(200, tint.R, tint.G, tint.B)))
-                    {
-                        g.FillEllipse(dotBrush, dotX, dotY, 10, 10);
-                    }
-                    using (var specBrush = new SolidBrush(Color.FromArgb(80, 255, 255, 255)))
-                    {
-                        g.FillEllipse(specBrush, dotX + 2, dotY + 1, 4, 3);
-                    }
-                }
-
-                // Render text manually (profile name + subtitle)
-                string text = e.Item.Text ?? "";
-                string[] parts = text.Split('|');
-                string name = parts.Length > 0 ? parts[0].Trim() : "";
-                string subtitle = parts.Length > 1 ? parts[1].Trim() : "";
-
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
-                int textX = hasHeroImage ? 54 : 28;
-                // Profile name: same Windows UI face as every tray label.
-                Color brightTint = Color.FromArgb(255,
-                    Math.Min(255, tint.R + 40),
-                    Math.Min(255, tint.G + 40),
-                    Math.Min(255, tint.B + 40));
-                Font heroFont = ResolveHeroFont(13.0f, FontStyle.Regular);
-                using (heroFont)
-                using (var brush = new SolidBrush(brightTint))
-                {
-                    g.DrawString(name, heroFont, brush, textX, 4);
-                }
-
-                // Subtitle: same UI face, scaled down for hierarchy.
-                if (!string.IsNullOrEmpty(subtitle))
-                {
-                    Color dimTint = Color.FromArgb(180, tint.R, tint.G, tint.B);
-                    Font eyebrowFont = ResolveEyebrowFont(8.3f);
-                    using (eyebrowFont)
-                    using (var brush = new SolidBrush(dimTint))
-                    {
-                        g.DrawString(subtitle.ToUpperInvariant(), eyebrowFont, brush, textX, 28);
-                    }
-                }
+                PaintHeroCard(g, (ToolStripMenuItem)e.Item, w, h);
                 return;
             }
 
@@ -4743,7 +4629,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
     {
         if (e.Image == null || TileMenuStrip.IsTile(e.Item)) return;
-        if ((e.Item.Tag as string) == "__hero_banner__") return; // painted inside its own medallion
+        if ((e.Item.Tag as string) == "__hero_banner__" || (e.Item.Tag as string) == "__brand_header__") return; // painted with the header
         if (object.ReferenceEquals(e.Item, HoverDetailHost) && !string.IsNullOrEmpty(HoverDetail)) return; // the strip's mark belongs to the active profile
         try
         {
@@ -4849,6 +4735,143 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
         }
         if (line.Length > 0) lines.Add(line);
         return lines;
+    }
+
+    // --- Menu header ------------------------------------------------------
+    // The brand line (mark, name, version, and this PC's GPU and displays
+    // on the right) and under it the active profile's card.
+    private static Font heroEyebrowFont;
+    private static Font heroTitleFont;
+    private static Font heroDetailFont;
+    private static Font brandNameFont;
+    private static Font brandMonoFont;
+
+    private static void EnsureHeaderFonts()
+    {
+        if (heroTitleFont != null) return;
+        heroEyebrowFont = ResolveEyebrowFont(7.2f);
+        heroTitleFont = ResolveHeroFont(12.6f, FontStyle.Bold);
+        heroDetailFont = ResolveHeroFont(9.2f, FontStyle.Regular);
+        brandNameFont = ResolveHeroFont(10.8f, FontStyle.Bold);
+        brandMonoFont = ResolveEyebrowFont(7.6f);
+    }
+
+    private static void DrawHeaderText(Graphics g, string text, Font font, Color color, Rectangle box, StringAlignment alignment)
+    {
+        if (string.IsNullOrEmpty(text) || box.Width < 8) return;
+        using (var brush = new SolidBrush(color))
+        using (var format = new StringFormat())
+        {
+            format.Alignment = alignment;
+            format.LineAlignment = StringAlignment.Center;
+            format.Trimming = StringTrimming.EllipsisCharacter;
+            format.FormatFlags = StringFormatFlags.NoWrap;
+            g.DrawString(text, font, brush, box, format);
+        }
+    }
+
+    private static void PaintBrandHeader(Graphics g, ToolStripItem item, int w, int h)
+    {
+        EnsureHeaderFonts();
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using (var back = new SolidBrush(item.BackColor))
+        {
+            g.FillRectangle(back, 0, 0, w, h);
+        }
+        int x = TileMenuStrip.EdgePadding + 2;
+        if (item.Image != null)
+        {
+            int mark = 16;
+            g.DrawImage(item.Image, new Rectangle(x, (h - mark) / 2, mark, mark));
+            x += mark + 8;
+        }
+        string[] parts = (item.Text ?? "").Split('|');
+        string name = parts[0].Trim();
+        string version = parts.Length > 1 ? parts[1].Trim() : "";
+        string machine = (item.AccessibleDescription ?? "").Trim();
+        int nameWidth = (int)Math.Ceiling(g.MeasureString(name, brandNameFont).Width);
+        DrawHeaderText(g, name, brandNameFont, TextPaper, new Rectangle(x, 0, nameWidth + 4, h), StringAlignment.Near);
+        x += nameWidth + 4;
+        int versionWidth = (int)Math.Ceiling(g.MeasureString(version, brandMonoFont).Width);
+        DrawHeaderText(g, version, brandMonoFont, TextMist, new Rectangle(x, 1, versionWidth + 4, h), StringAlignment.Near);
+        x += versionWidth + 16;
+        DrawHeaderText(g, machine, brandMonoFont, TextMist, new Rectangle(x, 1, w - TileMenuStrip.EdgePadding - 2 - x, h), StringAlignment.Far);
+        using (var rule = new Pen(PanelEdge, 1f))
+        {
+            g.DrawLine(rule, TileMenuStrip.EdgePadding + 1, h - 1, w - TileMenuStrip.EdgePadding - 2, h - 1);
+        }
+    }
+
+    private static void PaintHeroCard(Graphics g, ToolStripMenuItem item, int w, int h)
+    {
+        EnsureHeaderFonts();
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        Color tint = Color.FromArgb(255, item.ForeColor);
+        using (var back = new SolidBrush(item.BackColor))
+        {
+            g.FillRectangle(back, 0, 0, w, h);
+        }
+        // Edges line up with the squares below.
+        int inset = TileMenuStrip.EdgePadding + 1;
+        var card = new Rectangle(inset, 6, w - 2 * inset - 1, h - 11);
+        using (var fill = new SolidBrush(MixColor(PanelFill, tint, 0.07)))
+        {
+            FillRoundRect(g, fill, card, 6);
+        }
+        using (var edge = new Pen(tint, 1.6f))
+        {
+            DrawRoundRect(g, edge, card, 6);
+        }
+
+        TileFace face;
+        TileFaces.TryGetValue(item, out face);
+        Image art = face != null && face.Art != null ? face.Art : item.Image;
+        int textX = card.X + 14;
+        if (art != null)
+        {
+            int artSize = Math.Min(40, card.Height - 12);
+            var artRect = new Rectangle(card.X + 12, card.Y + (card.Height - artSize) / 2, artSize, artSize);
+            var interpolation = g.InterpolationMode;
+            var offset = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(art, artRect);
+            g.InterpolationMode = interpolation;
+            g.PixelOffsetMode = offset;
+            textX = artRect.Right + 12;
+        }
+
+        // Text is "<profile name>|<state detail>"; the name splits into the
+        // game and the variant at its first " - ".
+        string[] parts = (item.Text ?? "").Split('|');
+        string name = parts[0].Trim();
+        string stateDetail = parts.Length > 1 ? parts[1].Trim() : "";
+        string variant = "";
+        int dash = name.IndexOf(" - ", StringComparison.Ordinal);
+        if (dash > 0)
+        {
+            variant = name.Substring(dash + 3).Trim();
+            name = name.Substring(0, dash).Trim();
+        }
+        string eyebrow = (item.AccessibleDescription ?? "").Trim();
+        bool settled = eyebrow == "ACTIVE PROFILE";
+        string detail = settled && variant.Length > 0 ? variant : stateDetail;
+        if (detail.Length == 0) detail = variant;
+
+        int textWidth = card.Right - 30 - textX;
+        DrawHeaderText(g, eyebrow, heroEyebrowFont, settled ? MixColor(TextMist, tint, 0.45) : tint,
+            new Rectangle(textX, card.Y + 5, textWidth, 13), StringAlignment.Near);
+        DrawHeaderText(g, name, heroTitleFont, TextPaper,
+            new Rectangle(textX, card.Y + 17, textWidth, 22), StringAlignment.Near);
+        DrawHeaderText(g, detail, heroDetailFont, TextMist,
+            new Rectangle(textX, card.Y + 38, textWidth, 16), StringAlignment.Near);
+
+        using (var halo = new SolidBrush(Color.FromArgb(60, tint)))
+        using (var dot = new SolidBrush(tint))
+        {
+            g.FillEllipse(halo, card.Right - 19, card.Y + 7, 11, 11);
+            g.FillEllipse(dot, card.Right - 17, card.Y + 9, 7, 7);
+        }
     }
 
     private static void PaintTile(Graphics g, ToolStripMenuItem item)
@@ -4983,7 +5006,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     {
         // Skip default text rendering for hero banner items (text is painted in background pass)
         var tag = e.Item.Tag as string;
-        if (tag == "__hero_banner__" || TileMenuStrip.IsTile(e.Item)) return;
+        if (tag == "__hero_banner__" || tag == "__brand_header__" || TileMenuStrip.IsTile(e.Item)) return;
 
         if (e.Item.AccessibleName == "__status_bar__")
         {
@@ -5611,7 +5634,9 @@ public class TileMenuStrip : ContextMenuStrip
             int x = item.Margin.Left;
             if (item is ToolStripMenuItem)
             {
-                if (item.AutoSize) size.Width = width;
+                // Every row spans the menu; a fixed-size row (the header)
+                // keeps only its height.
+                size.Width = width;
             }
             else if (!(item is ToolStripSeparator))
             {
@@ -7611,116 +7636,6 @@ function Get-TrayDisplaySummary {
     return "Display status not reported"
 }
 
-function New-TrayDisplayTopologyBitmap {
-    <#
-    .SYNOPSIS
-    Builds a compact system-info icon from the already computed display summary.
-    It does not probe display state; it only visualizes text like
-    "2 displays - 300Hz/60Hz mixed" or "300Hz".
-    #>
-    param(
-        [AllowNull()][string]$DisplaySummary,
-        [System.Drawing.Color]$Color = [System.Drawing.Color]::White
-    )
-
-    $summary = if ([string]::IsNullOrWhiteSpace($DisplaySummary)) { "Display status not reported" } else { "$DisplaySummary" }
-    $displayCount = 0
-    if ($summary -match '^\s*(\d+)\s+displays\b') {
-        try { $displayCount = [Math]::Max(0, [int]$matches[1]) } catch { $displayCount = 0 }
-    }
-    elseif ($summary -match '\d+\s*Hz' -or $summary -notmatch '(?i)unknown|not reported') {
-        $displayCount = 1
-    }
-    $isMixed = ($summary -match '(?i)\bmixed\b' -or $summary -match '\d+\s*Hz\s*/\s*\d+\s*Hz')
-    $hasRate = ($summary -match '\d+\s*Hz')
-
-    $bmp = New-TrayMenuMarkBitmap
-    $g = Get-TrayMenuMarkGraphics -Bitmap $bmp
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.Clear([System.Drawing.Color]::Transparent)
-
-    $glowBrush = New-Object System.Drawing.SolidBrush(
-        [System.Drawing.Color]::FromArgb(34, $Color.R, $Color.G, $Color.B)
-    )
-    $screenBrush = New-Object System.Drawing.SolidBrush(
-        [System.Drawing.Color]::FromArgb(230, $Color.R, $Color.G, $Color.B)
-    )
-    $dimBrush = New-Object System.Drawing.SolidBrush(
-        [System.Drawing.Color]::FromArgb(120, $Color.R, $Color.G, $Color.B)
-    )
-    $innerBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(190, 5, 19, 23))
-    $accent = if ($isMixed) { $script:Colors.AccentAmber } elseif ($hasRate) { $script:Colors.AccentTeal } else { $Color }
-    # Defensive: never let a missing/undefined theme color reach SolidBrush (a
-    # null color throws "constructor not found" and takes down tray startup).
-    if ($null -eq $accent) { $accent = $Color }
-    $accentBrush = New-Object System.Drawing.SolidBrush($accent)
-    $accentPen = New-Object System.Drawing.Pen($accent, 1.05)
-    $accentPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $accentPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $standBrush = New-Object System.Drawing.SolidBrush($Color)
-    $textBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $font = New-Object System.Drawing.Font("Segoe UI", 5.5, [System.Drawing.FontStyle]::Bold)
-    $format = New-Object System.Drawing.StringFormat
-    $format.Alignment = [System.Drawing.StringAlignment]::Center
-    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
-
-    try {
-        $g.FillEllipse($glowBrush, 1, 1, 14, 14)
-
-        if ($displayCount -le 0) {
-            $g.FillRectangle($dimBrush, 3, 4, 10, 7)
-            $g.FillRectangle($innerBrush, 4, 5, 8, 4)
-            $g.DrawString("?", $font, $textBrush, (New-Object System.Drawing.RectangleF(3, 3, 10, 9)), $format)
-        }
-        elseif ($displayCount -gt 1) {
-            $g.FillRectangle($dimBrush, 2, 4, 8, 6)
-            $g.FillRectangle($innerBrush, 3, 5, 6, 3)
-            $g.FillRectangle($screenBrush, 6, 2, 9, 8)
-            $g.FillRectangle($innerBrush, 7, 3, 7, 5)
-            $g.FillRectangle($standBrush, 5, 11, 2, 2)
-            $g.FillRectangle($standBrush, 11, 10, 2, 3)
-            $g.FillRectangle($standBrush, 3, 13, 6, 1)
-            $g.FillRectangle($standBrush, 9, 13, 6, 1)
-        }
-        else {
-            $g.FillRectangle($screenBrush, 2, 3, 12, 8)
-            $g.FillRectangle($innerBrush, 3, 4, 10, 5)
-            $g.FillRectangle($standBrush, 7, 11, 2, 2)
-            $g.FillRectangle($standBrush, 5, 13, 6, 1)
-        }
-
-        if ($hasRate) {
-            $g.DrawLine($accentPen, 4, 7, 6, 5.5)
-            $g.DrawLine($accentPen, 6, 5.5, 8, 8.2)
-            $g.DrawLine($accentPen, 8, 8.2, 11, 5.6)
-        }
-
-        if ($isMixed) {
-            $g.FillEllipse($accentBrush, 10, 0, 5, 5)
-            $g.DrawLine($accentPen, 12.5, 1.2, 12.5, 3.0)
-            $g.DrawLine($accentPen, 12.5, 3.8, 12.5, 3.9)
-        }
-        elseif ($displayCount -gt 1) {
-            $g.FillEllipse($accentBrush, 11, 1, 4, 4)
-        }
-    }
-    finally {
-        $format.Dispose()
-        $font.Dispose()
-        $textBrush.Dispose()
-        $standBrush.Dispose()
-        $accentPen.Dispose()
-        $accentBrush.Dispose()
-        $innerBrush.Dispose()
-        $dimBrush.Dispose()
-        $screenBrush.Dispose()
-        $glowBrush.Dispose()
-        $g.Dispose()
-    }
-
-    return $bmp
-}
-
 function Get-SystemInfo {
     $info = @{
         GPU = "GPU not reported"
@@ -7771,32 +7686,6 @@ function Get-SystemInfo {
     }
 
     return $info
-}
-
-function Get-TraySystemInfoChipText {
-    param(
-        [AllowNull()][string]$GpuName,
-        [AllowNull()][string]$DisplaySummary
-    )
-
-    $chips = [System.Collections.Generic.List[string]]::new()
-    $gpuText = if ([string]::IsNullOrWhiteSpace($GpuName)) { "" } else { "$GpuName" }
-    $displayText = if ([string]::IsNullOrWhiteSpace($DisplaySummary)) { "" } else { "$DisplaySummary" }
-    $gpuReported = (-not [string]::IsNullOrWhiteSpace($gpuText) -and $gpuText -notmatch '(?i)unknown|not reported')
-    $displayReported = (-not [string]::IsNullOrWhiteSpace($displayText) -and $displayText -notmatch '(?i)unknown|not reported')
-
-    if ($gpuReported) { [void]$chips.Add("GPU") }
-    if ($displayReported) {
-        [void]$chips.Add("DISPLAY")
-        if ($displayText -match '(?i)\bmixed\b' -or $displayText -match '\d+\s*Hz\s*/\s*\d+\s*Hz') {
-            [void]$chips.Add("MIXED")
-        }
-        elseif ($displayText -match '\d+\s*Hz') {
-            [void]$chips.Add("HZ")
-        }
-    }
-    if ($chips.Count -eq 0) { [void]$chips.Add("NO-DATA") }
-    return (@($chips) -join "|")
 }
 
 function ConvertTo-TrayDateTime {
@@ -8156,6 +8045,7 @@ function Set-TrayStatusHeroImage {
     if (-not $script:statusItem) { return }
     if ([string]::IsNullOrWhiteSpace($ProfileId)) {
         Set-MenuItemImageSafe -Item $script:statusItem -NewImage $null
+        [DarkThemeRenderer]::SetTileFace($script:statusItem, "", "", $null, $null)
         return
     }
 
@@ -8214,6 +8104,9 @@ function Set-TrayStatusHeroImage {
     }
 
     Set-MenuItemImageSafe -Item $script:statusItem -NewImage $heroImage
+    # The card shows the game's own logo where there is one (state lives in
+    # the card's eyebrow and color); a logo read later arrives via SetGameArt.
+    [DarkThemeRenderer]::SetTileFace($script:statusItem, "", "", $gameGroup, (Get-TrayGameLogo -GameGroup $gameGroup))
 }
 
 function Set-TrayActiveStatusItemFromState {
@@ -8221,6 +8114,7 @@ function Set-TrayActiveStatusItemFromState {
 
     if ($script:BackendProfileStateUnavailable) {
         $script:statusItem.Text = "Profile state unavailable|Session actions paused; backend state unreadable"
+        $script:statusItem.AccessibleDescription = "STATE UNREADABLE"
         $script:statusItem.ForeColor = $script:Colors.AccentAmber
         return
     }
@@ -8228,6 +8122,7 @@ function Set-TrayActiveStatusItemFromState {
     $activeRecord = Get-ActiveTrayProfileRecord
     if (-not $activeRecord.Id) {
         $script:statusItem.Text = "Ready|No profile active"
+        $script:statusItem.AccessibleDescription = "STATUS"
         $script:statusItem.ForeColor = $script:Colors.AccentGreen
         Set-TrayStatusHeroImage -ProfileId $null -Profile $null
         return
@@ -8249,18 +8144,21 @@ function Set-TrayActiveStatusItemFromState {
     if ($pendingApplyText) {
         $pendingStatusLabel = if ($script:ActiveProfileVerificationStatus -eq "mismatch") { "Profile mismatch" } else { "Pending profile fix" }
         $script:statusItem.Text = "$profileDisplayName|${pendingStatusLabel}: $pendingApplyText"
+        $script:statusItem.AccessibleDescription = $pendingStatusLabel.ToUpperInvariant()
         $script:statusItem.ForeColor = $script:Colors.AccentAmber
         Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $activeRecord.Profile -ActiveBadge -PendingApplyBadge
         return
     }
     if ($rebootPendingText) {
         $script:statusItem.Text = "$profileDisplayName|Windows restart required: $rebootPendingText"
+        $script:statusItem.AccessibleDescription = "RESTART WINDOWS"
         $script:statusItem.ForeColor = $script:Colors.AccentAmber
         Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $activeRecord.Profile -ActiveBadge -WindowsRestartBadge
         return
     }
     if ($verificationProgressText) {
         $script:statusItem.Text = "$profileDisplayName|Checking profile state..."
+        $script:statusItem.AccessibleDescription = "CHECKING"
         $script:statusItem.ForeColor = $script:Colors.AccentBlue
         Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $activeRecord.Profile -ActiveBadge -VerificationBadge
         return
@@ -8268,6 +8166,7 @@ function Set-TrayActiveStatusItemFromState {
 
     if (-not $activeRecord.InCatalog) {
         $script:statusItem.Text = "$($activeRecord.DisplayName)|Active profile not in current profile list"
+        $script:statusItem.AccessibleDescription = "NOT IN PROFILE LIST"
         $script:statusItem.ForeColor = $script:Colors.AccentAmber
         Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $null -ActiveBadge
         return
@@ -8276,6 +8175,7 @@ function Set-TrayActiveStatusItemFromState {
     $manualStepText = Get-ActiveProfileManualStepText
     if ($manualStepText) {
         $script:statusItem.Text = "$profileDisplayName|$manualStepText"
+        $script:statusItem.AccessibleDescription = "MANUAL STEP"
         $script:statusItem.ForeColor = $script:Colors.AccentAmber
         Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $activeRecord.Profile -ActiveBadge
         return
@@ -8285,6 +8185,7 @@ function Set-TrayActiveStatusItemFromState {
     $statusName = Get-TrayProfileObjectDisplayName -Profile $p -Fallback $activeRecord.Id
     $statusSub = Format-TrayDisplayCopy -Text "$($p.Sub)"
     $script:statusItem.Text = "$statusName|$statusSub"
+    $script:statusItem.AccessibleDescription = "ACTIVE PROFILE"
     $script:statusItem.ForeColor = Get-TrayProfileAccentColor -ProfileId $activeRecord.Id -Profile $p -Fallback $script:Colors.AccentGreen
     Set-TrayStatusHeroImage -ProfileId $activeRecord.Id -Profile $p -ActiveBadge
 }
@@ -11771,23 +11672,27 @@ public class HotkeyMessageWindow : NativeWindow {
 
     # ─── HEADER ───
 
+    # The brand line: mark, name and version, and this PC's GPU and displays
+    # on the right. The renderer paints all of it (Tag __brand_header__).
+    $sysInfo = Get-SystemInfo
     $header = New-Object System.Windows.Forms.ToolStripMenuItem
-    $header.Text = "computa   v$($script:AppVersion)"
+    $header.Tag = "__brand_header__"
+    $header.Text = "computa|v$($script:AppVersion)"
+    $header.AccessibleDescription = "$($sysInfo.GPU)  $([char]0x00B7)  $($sysInfo.DisplaySummary)"
+    $header.AutoSize = $false
+    $header.Size = New-Object System.Drawing.Size(480, 32)
     $header.Enabled = $false
     $header.BackColor = $script:Colors.BackgroundDark
     $header.ForeColor = $script:Colors.AccentGold
-    $header.Font = [DarkThemeRenderer]::ResolveHeroFont(12.6, [System.Drawing.FontStyle]::Bold)
     $header.Image = New-ActionBitmap -Action "Brand" -Color $script:Colors.AccentGold
     $menu.Items.Add($header) | Out-Null
 
-    # ─── STATUS DASHBOARD ───
-
-    $sysInfo = Get-SystemInfo
+    # ─── ACTIVE PROFILE CARD ───
 
     $script:statusItem = New-Object System.Windows.Forms.ToolStripMenuItem
     $script:statusItem.Tag = "__hero_banner__"
     $script:statusItem.AutoSize = $false
-    $script:statusItem.Size = New-Object System.Drawing.Size(480, 48)
+    $script:statusItem.Size = New-Object System.Drawing.Size(480, 70)
     $script:statusItem.Padding = New-Object System.Windows.Forms.Padding(0)
     $script:statusItem.Margin = New-Object System.Windows.Forms.Padding(0)
     $script:statusItem.Enabled = $false
@@ -11795,19 +11700,6 @@ public class HotkeyMessageWindow : NativeWindow {
     $script:statusItem.Font = $script:FontMenuRowBold
     Set-TrayActiveStatusItemFromState
     $menu.Items.Add($script:statusItem) | Out-Null
-
-    # System info line (GPU + display topology summary)
-    $sysInfoText = "$($sysInfo.GPU)  |  $($sysInfo.DisplaySummary)"
-    $sysInfoItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $sysInfoItem.Text = $sysInfoText
-    $sysInfoItem.AccessibleName = "__status_bar__"
-    $sysInfoItem.AccessibleDescription = Get-TraySystemInfoChipText -GpuName $sysInfo.GPU -DisplaySummary $sysInfo.DisplaySummary
-    $sysInfoItem.Enabled = $false
-    $sysInfoItem.BackColor = $script:Colors.BackgroundDark
-    $sysInfoItem.ForeColor = $script:Colors.TextDisabled
-    $sysInfoItem.Font = $script:FontMono
-    $sysInfoItem.Image = New-TrayDisplayTopologyBitmap -DisplaySummary $sysInfo.DisplaySummary -Color $script:Colors.TextDisabled
-    $menu.Items.Add($sysInfoItem) | Out-Null
 
     # Audit status item (hidden until audit is run)
     $script:auditStatusItem = New-Object System.Windows.Forms.ToolStripMenuItem

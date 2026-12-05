@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-05 - tray menu header)
+- The top of the tray menu is two parts instead of three. The brand line
+  carries the mark, name and version, with the GPU and displays on its
+  right; the separate GPU strip and its GPU / DISPLAY / MIXED chips are gone.
+- The active profile is a card drawn like the squares and lined up with
+  them: the game's own logo (its drawn mark when there is none), an eyebrow
+  that names the state (ACTIVE PROFILE, PENDING PROFILE FIX, RESTART
+  WINDOWS, CHECKING, ...) in the state's color, the game in bold and the
+  variant or the state's detail under it. The pulsing glow, orbit and sweep
+  are gone, so the card is no longer repainted by the menu's pulse.
+- Rows with a fixed height now span the menu's full width.
+
+### Fixed (2026-12-05 - tray menu header)
+- The preview tool no longer shows the tray's fatal-error dialog when the
+  sandboxed copy fails; the error is in its log.
+
 ### Changed (2026-12-05 - tray menu as squares)
 - The tray menu shows squares instead of rows. Each recent profile, each game
   and each command (Actions, Settings, Restart Tray, About, Exit) is a square;
