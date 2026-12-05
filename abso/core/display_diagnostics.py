@@ -252,7 +252,7 @@ def build_recommended_actions(
             "changes_display_state": True,
             "detail": (
                 "Review Windows/NVIDIA display settings "
-                "and set active displays to their highest stable refresh rates. "
+                "and set the gaming display to its highest stable refresh rate. "
                 "ABSO does not change live display modes automatically."
             ),
         })

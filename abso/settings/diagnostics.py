@@ -77,7 +77,6 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         self._check_memory_profile(data.get("memory_profile"), issues)
         self._check_resizable_bar(data.get("resizable_bar"), issues)
         self._check_directstorage(data.get("directstorage"), issues)
-        self._check_display_topology(data.get("display_topology"), issues)
 
         return issues
 
@@ -568,34 +567,6 @@ class DiagnosticsSettingsHandler(SettingsHandler):
                         "Most DirectStorage-enabled games ship the runtime; if a "
                         "game reports missing DirectStorage, verify the game's "
                         "redistributable install."
-                    ),
-                    category="diagnostics",
-                    evidence_tier=EvidenceTier.EMPIRICAL,
-                )
-            )
-
-    def _check_display_topology(
-        self, topology: dict[str, Any] | None, issues: list[Issue]
-    ) -> None:
-        if not topology:
-            return
-        refresh_rates = topology.get("refresh_rates") or []
-        if len(refresh_rates) < 2:
-            return
-        # Round to integer Hz before comparing so 59.94/60 etc. don't trip.
-        rounded = sorted({int(round(hz)) for hz in refresh_rates})
-        if len(rounded) > 1:
-            issues.append(
-                Issue(
-                    title="Mixed refresh rates across active displays",
-                    severity="info",
-                    current_value=", ".join(f"{hz}Hz" for hz in rounded),
-                    optimal_value="Match the gaming display's refresh rate, or disable secondary displays",
-                    explanation=(
-                        "Mixed-refresh multi-monitor setups can cost frametime "
-                        "stability and VRR reliability on the primary gaming "
-                        "display. If you play on one monitor, consider switching "
-                        "non-gaming monitors off or matching refresh rates."
                     ),
                     category="diagnostics",
                     evidence_tier=EvidenceTier.EMPIRICAL,

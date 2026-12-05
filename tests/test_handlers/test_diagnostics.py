@@ -48,12 +48,13 @@ def test_audit_quiet_when_no_issues() -> None:
     assert issues == []
 
 
-def test_audit_flags_mixed_refresh_multi_monitor() -> None:
+def test_audit_does_not_flag_mixed_refresh_multi_monitor() -> None:
+    """A slower secondary display is a power choice, not a gaming problem."""
     topology = {"count": 2, "refresh_rates": [60.0, 300.0]}
     handler, detect = _make_handler_with_stub_detect(display_topology=topology)
     with patch.object(handler, "detect", return_value=detect):
         issues = handler.audit()
-    assert any("Mixed refresh rates" in i.title for i in issues)
+    assert not any("refresh" in i.title.lower() for i in issues)
 
 
 def test_audit_flags_disabled_resizable_bar() -> None:
