@@ -1908,3 +1908,51 @@ $steps | ConvertTo-Json -Compress
         "loadedSize": "96x96",
         "fileNotHeldOpen": True,
     }
+
+
+def test_game_logo_comes_from_a_shortcut_for_a_game_the_backend_does_not_detect(tmp_path: Path) -> None:
+    """A game with no detection rule (a user's own profile, say) takes the icon
+    of its desktop or Start menu shortcut: a .lnk matched by its target
+    executable or by the game's name (a launcher shortcut such as Riot's), or
+    a Steam .url matched by the start of its name, where the game's own
+    shortcut beats a longer one such as its editor's. PowerShell's executable stands in for the
+    icon files; everything is written under tmp_path.
+    """
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + """
+$out = 'OUT_DIR'
+$shortcuts = Join-Path $out 'Desktop'
+New-Item -ItemType Directory -Force -Path (Join-Path $shortcuts 'Games') | Out-Null
+$powershell = (Get-Command powershell.exe).Source
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut((Join-Path $shortcuts 'Some Game.lnk'))
+$link.TargetPath = $powershell
+$link.Save()
+$link = $shell.CreateShortcut((Join-Path $shortcuts 'Games/VALORANT.lnk'))
+$link.TargetPath = (Get-Command cmd.exe).Source
+$link.IconLocation = "$powershell,0"
+$link.Save()
+Set-Content -LiteralPath (Join-Path $shortcuts 'PUBG BATTLEGROUNDS.url') -Value @('[InternetShortcut]', 'URL=steam://rungameid/578080', "IconFile=$powershell", 'IconIndex=0')
+Set-Content -LiteralPath (Join-Path $shortcuts 'broken.lnk') -Value 'not a shortcut'
+Set-Content -LiteralPath (Join-Path $shortcuts 'PUBG BATTLEGROUNDS Editor.url') -Value @('[InternetShortcut]', 'URL=steam://rungameid/1', 'IconFile=C:/no/such/editor.ico')
+$wants = [string[]]@(
+    "SomeGame.exe;powershell.exe|Not The Name|$out/by-exe.png",
+    "|Valorant|$out/by-name.png",
+    "TslGame.exe|PUBG|$out/steam-url.png",
+    "r5apex.exe|Apex Legends|$out/not-installed.png"
+)
+$steps = [ordered]@{}
+$first = [GameLogo]::SaveAllAsync([string[]]@(), [string[]]@($shortcuts, (Join-Path $out 'missing-folder')), $wants)
+$steps.written = @($first.Result | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object)
+$second = [GameLogo]::SaveAllAsync([string[]]@(), [string[]]@($shortcuts), $wants)
+$steps.unchangedIsNotReadAgain = @($second.Result).Count
+$steps | ConvertTo-Json -Compress
+""".replace("OUT_DIR", str(tmp_path).replace("'", "''")),
+    )
+    assert result == {
+        "written": ["by-exe.png", "by-name.png", "steam-url.png"],
+        "unchangedIsNotReadAgain": 0,
+    }

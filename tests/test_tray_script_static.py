@@ -5069,7 +5069,12 @@ def test_game_logos_come_from_this_pc_only() -> None:
     for source in (logo_class, logo_functions):
         for forbidden in ("http", "WebClient", "Invoke-WebRequest", "Invoke-RestMethod", "System.Net"):
             assert forbidden not in source, forbidden
-    assert "PrivateExtractIcons(executable, 0, 256, 256, icons, ids, 1, 0)" in logo_class
+    assert "PrivateExtractIcons(iconFile, index, 256, 256, icons, ids, 1, 0)" in logo_class
+    # Games without a detection rule are looked for among the user's own
+    # desktop and Start menu shortcuts; nothing else is searched.
+    for folder in ("Desktop", "CommonDesktopDirectory", "Programs", "CommonPrograms"):
+        assert f'[Environment]::GetFolderPath("{folder}")' in logo_functions, folder
+    assert "[GameLogo]::SaveAllAsync([string[]]@($entries), [string[]]$shortcutFolders, [string[]]@($wants))" in logo_functions
     assert "System.IO.FileAttributes.ReparsePoint" in logo_class
     assert "System.Threading.Tasks.Task.Run(" in logo_class
     assert 'Join-Path (Join-Path (Get-TrayConfigDir) "game-logos") $name' in logo_functions

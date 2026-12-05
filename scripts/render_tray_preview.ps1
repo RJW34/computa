@@ -94,7 +94,11 @@ foreach ($scriptFile in Get-ChildItem -Path $trayCopy -Filter "*.ps1") {
     $rewritten = $source.
         Replace('[Environment]::GetFolderPath("LocalApplicationData")', '$env:LOCALAPPDATA').
         Replace('[Environment]::GetFolderPath("ApplicationData")', '$env:APPDATA').
-        Replace('[Environment]::GetFolderPath("Startup")', '(Join-Path $env:APPDATA "Startup")')
+        Replace('[Environment]::GetFolderPath("Startup")', '(Join-Path $env:APPDATA "Startup")').
+        Replace('[Environment]::GetFolderPath("Desktop")', '(Join-Path $env:USERPROFILE "Desktop")').
+        Replace('[Environment]::GetFolderPath("CommonDesktopDirectory")', '(Join-Path $env:USERPROFILE "PublicDesktop")').
+        Replace('[Environment]::GetFolderPath("Programs")', '(Join-Path $env:APPDATA "Start Menu\Programs")').
+        Replace('[Environment]::GetFolderPath("CommonPrograms")', '(Join-Path $env:USERPROFILE "CommonPrograms")')
     if ($rewritten -match 'GetFolderPath\(') {
         throw "Preview sandbox: $($scriptFile.Name) resolves a folder through GetFolderPath that this tool does not redirect. Add it to render_tray_preview.ps1 before running."
     }

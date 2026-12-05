@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added (2026-12-05 - logos from shortcuts)
+- A game the backend has no detection rule for, such as one a user wrote
+  their own profile for (Valorant, League of Legends, Apex Legends, PUBG),
+  now gets its logo from its own shortcut. After reading the installed
+  games' executables, the tray looks through the desktop and Start menu
+  shortcuts (the user's and the shared ones, `.lnk` and Steam's `.url`) for
+  each remaining game: the shortcut whose target is one of the profile's
+  executables, else the one with the game's name, else the shortest one
+  whose name starts with the game's (or the other way round). The icon the
+  shortcut shows is saved like the others in `game-logos`; nothing is
+  downloaded.
+
 ### Changed (2026-12-05 - tray menu header)
 - The top of the tray menu is two parts instead of three. The brand line
   carries the mark, name and version, with the GPU and displays on its

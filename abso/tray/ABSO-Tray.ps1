@@ -3984,6 +3984,7 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 public class DarkThemeRenderer : ToolStripProfessionalRenderer
@@ -5700,9 +5701,15 @@ public static class GameLogo
     // The largest icon the executable carries, up to 256 pixels.
     private static bool Save(string executable, string pngPath)
     {
+        return Save(executable, 0, pngPath);
+    }
+
+    // The icon at that index of an .exe, .dll or .ico file, up to 256 pixels.
+    private static bool Save(string iconFile, int index, string pngPath)
+    {
         var icons = new IntPtr[1];
         var ids = new uint[1];
-        uint found = PrivateExtractIcons(executable, 0, 256, 256, icons, ids, 1, 0);
+        uint found = PrivateExtractIcons(iconFile, index, 256, 256, icons, ids, 1, 0);
         if (found == 0 || found == 0xFFFFFFFF || icons[0] == IntPtr.Zero) return false;
         try
         {
@@ -5725,6 +5732,17 @@ public static class GameLogo
     // than its png is left alone.
     public static System.Threading.Tasks.Task<string[]> SaveAllAsync(string[] entries)
     {
+        return SaveAllAsync(entries, new string[0], new string[0]);
+    }
+
+    // Then, for the games the backend did not find installed (a game with no
+    // detection rule, such as one a user wrote a profile for), the icon of
+    // the game's own shortcut in the given folders: a launcher's desktop
+    // .lnk or a Steam .url. Each want is "exe;exe|name;name|png path"; a
+    // shortcut matches when its target is one of the executables or its
+    // name is one of the names (letters and digits only, any case).
+    public static System.Threading.Tasks.Task<string[]> SaveAllAsync(string[] entries, string[] shortcutFolders, string[] shortcutWants)
+    {
         return System.Threading.Tasks.Task.Run(() =>
         {
             var written = new System.Collections.Generic.List<string>();
@@ -5737,8 +5755,172 @@ public static class GameLogo
                     System.IO.File.GetLastWriteTimeUtc(parts[2]) >= System.IO.File.GetLastWriteTimeUtc(executable)) continue;
                 if (Save(executable, parts[2])) written.Add(parts[2]);
             }
+            if (shortcutWants.Length == 0) return written.ToArray();
+
+            var shortcuts = new System.Collections.Generic.List<Shortcut>();
+            foreach (string folder in shortcutFolders)
+            {
+                foreach (string file in ListShortcutFiles(folder))
+                {
+                    Shortcut shortcut = ReadShortcut(file);
+                    if (shortcut != null) shortcuts.Add(shortcut);
+                }
+            }
+            foreach (string want in shortcutWants)
+            {
+                string[] parts = want.Split('|');
+                string png = parts[2];
+                if (written.Contains(png)) continue;
+                var exes = new System.Collections.Generic.HashSet<string>(
+                    parts[0].Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+                var names = new System.Collections.Generic.HashSet<string>();
+                foreach (string name in parts[1].Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string key = NameKey(name);
+                    if (key.Length >= 3) names.Add(key);
+                }
+                // The target executable wins, then the same name, then a name
+                // that starts with the other ("Overwatch" for "Overwatch 2",
+                // "PUBG: BATTLEGROUNDS" for "PUBG"), the shortest first so a
+                // game's own shortcut beats its "... Modkit" or "... Editor".
+                Shortcut byExe = null, byName = null, byPrefix = null;
+                foreach (Shortcut shortcut in shortcuts)
+                {
+                    if (shortcut.Target.Length > 0 && exes.Contains(System.IO.Path.GetFileName(shortcut.Target))) { byExe = shortcut; break; }
+                    if (byName == null && names.Contains(shortcut.NameKey)) byName = shortcut;
+                    if (shortcut.NameKey.Length < 4 || (byPrefix != null && byPrefix.NameKey.Length <= shortcut.NameKey.Length)) continue;
+                    foreach (string name in names)
+                    {
+                        if (name.Length >= 4 && (shortcut.NameKey.StartsWith(name, StringComparison.Ordinal) || name.StartsWith(shortcut.NameKey, StringComparison.Ordinal)))
+                        {
+                            byPrefix = shortcut;
+                            break;
+                        }
+                    }
+                }
+                Shortcut match = byExe ?? byName ?? byPrefix;
+                if (match == null || !System.IO.File.Exists(match.IconFile)) continue;
+                if (System.IO.File.Exists(png) &&
+                    System.IO.File.GetLastWriteTimeUtc(png) >= System.IO.File.GetLastWriteTimeUtc(match.IconFile)) continue;
+                if (Save(match.IconFile, match.IconIndex, png)) written.Add(png);
+            }
             return written.ToArray();
         });
+    }
+
+    private sealed class Shortcut
+    {
+        public string NameKey;
+        public string Target = "";
+        public string IconFile = "";
+        public int IconIndex;
+    }
+
+    private static string NameKey(string name)
+    {
+        var key = new System.Text.StringBuilder();
+        foreach (char c in name.ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(c)) key.Append(c);
+        }
+        return key.ToString();
+    }
+
+    // .lnk and .url files in the folder and up to four folders below it,
+    // without following links.
+    private static System.Collections.Generic.List<string> ListShortcutFiles(string root)
+    {
+        var files = new System.Collections.Generic.List<string>();
+        if (string.IsNullOrEmpty(root) || !System.IO.Directory.Exists(root)) return files;
+        var level = new System.Collections.Generic.List<string> { root };
+        for (int depth = 0; depth <= 4 && level.Count > 0; depth++)
+        {
+            var next = new System.Collections.Generic.List<string>();
+            foreach (string folder in level)
+            {
+                try
+                {
+                    foreach (string file in System.IO.Directory.GetFiles(folder))
+                    {
+                        string extension = System.IO.Path.GetExtension(file).ToLowerInvariant();
+                        if (extension == ".lnk" || extension == ".url") files.Add(file);
+                    }
+                    foreach (string sub in System.IO.Directory.GetDirectories(folder))
+                    {
+                        if ((System.IO.File.GetAttributes(sub) & System.IO.FileAttributes.ReparsePoint) == 0) next.Add(sub);
+                    }
+                }
+                catch (UnauthorizedAccessException) { }  // a folder this account may not list
+                catch (System.IO.IOException) { }        // a folder that went away or cannot be read
+            }
+            level = next;
+        }
+        return files;
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLinkObject { }
+
+    // Only the members up to GetIconLocation, in the interface's order.
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder file, int size, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr idList);
+        void SetIDList(IntPtr idList);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder name, int size);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder dir, int size);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder args, int size);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short hotkey);
+        void SetHotkey(short hotkey);
+        void GetShowCmd(out int showCmd);
+        void SetShowCmd(int showCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder iconPath, int size, out int iconIndex);
+    }
+
+    // A shortcut's target and the icon it shows. Null for a file that cannot
+    // be read as one (any shortcut on the desktop may be broken or foreign).
+    private static Shortcut ReadShortcut(string file)
+    {
+        var shortcut = new Shortcut { NameKey = NameKey(System.IO.Path.GetFileNameWithoutExtension(file)) };
+        try
+        {
+            if (file.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string line in System.IO.File.ReadAllLines(file))
+                {
+                    if (line.StartsWith("IconFile=", StringComparison.OrdinalIgnoreCase)) shortcut.IconFile = line.Substring(9).Trim();
+                    else if (line.StartsWith("IconIndex=", StringComparison.OrdinalIgnoreCase)) int.TryParse(line.Substring(10).Trim(), out shortcut.IconIndex);
+                }
+            }
+            else
+            {
+                object link = new ShellLinkObject();
+                try
+                {
+                    ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(file, 0);
+                    var text = new System.Text.StringBuilder(1024);
+                    ((IShellLinkW)link).GetPath(text, text.Capacity, IntPtr.Zero, 0);
+                    shortcut.Target = text.ToString();
+                    text.Clear();
+                    int index;
+                    ((IShellLinkW)link).GetIconLocation(text, text.Capacity, out index);
+                    shortcut.IconFile = text.ToString();
+                    shortcut.IconIndex = index;
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(link);
+                }
+                if (shortcut.IconFile.Length == 0) { shortcut.IconFile = shortcut.Target; shortcut.IconIndex = 0; }
+            }
+        }
+        catch (Exception) { return null; }
+        shortcut.IconFile = Environment.ExpandEnvironmentVariables(shortcut.IconFile);
+        return shortcut;
     }
 
     // Read into memory, so the file is not held open, and scaled once to the
@@ -7147,8 +7329,40 @@ function Complete-TrayGameLogoRefreshIfReady {
                     "$($game.install_path)|$($game.executable)|$file"
                 }
             }
+            # Every other game with a profile (one the backend has no detection
+            # rule for, such as a user's own profile) is looked for among the
+            # desktop and Start menu shortcuts, by executable or by name.
+            $wantedGroups = [ordered]@{}
+            foreach ($profileId in $script:Profiles.Keys) {
+                $gameGroup = Get-GameGroup -ProfileId $profileId
+                if ([string]::IsNullOrWhiteSpace($gameGroup)) { continue }
+                $file = Get-TrayGameLogoPath -GameGroup $gameGroup -FromExecutable
+                if ($script:GameLogoGroupByFile.ContainsKey($file)) { continue }
+                if (-not $wantedGroups.Contains($file)) {
+                    $wantedGroups[$file] = @{ Group = $gameGroup; Exes = @(); Names = @($gameGroup) }
+                }
+                $profile = $script:Profiles[$profileId]
+                $wantedGroups[$file].Exes += @($profile.Exes | Where-Object { $_ })
+                foreach ($name in @($profile.GroupName, ("$($profile.Name)" -replace '(:|\s+-\s+|\s*\().*$', ''))) {
+                    if (-not [string]::IsNullOrWhiteSpace("$name")) { $wantedGroups[$file].Names += "$name" }
+                }
+            }
+            $wants = foreach ($file in $wantedGroups.Keys) {
+                $want = $wantedGroups[$file]
+                if ($want.Exes.Count -eq 0 -and $want.Names.Count -eq 0) { continue }
+                $script:GameLogoGroupByFile[$file] = $want.Group
+                "$((@($want.Exes) | Select-Object -Unique) -join ';')|$((@($want.Names) | Select-Object -Unique) -join ';')|$file"
+            }
+            $shortcutFolders = @(
+                [Environment]::GetFolderPath("Desktop"),
+                [Environment]::GetFolderPath("CommonDesktopDirectory"),
+                [Environment]::GetFolderPath("Programs"),
+                [Environment]::GetFolderPath("CommonPrograms")
+            )
             [void][System.IO.Directory]::CreateDirectory((Join-Path (Get-TrayConfigDir) "game-logos"))
-            $script:GameLogoTask = [GameLogo]::SaveAllAsync([string[]]@($entries))
+            $script:GameLogoInstalledCount = @($entries).Count
+            $script:GameLogoShortcutCount = @($wants).Count
+            $script:GameLogoTask = [GameLogo]::SaveAllAsync([string[]]@($entries), [string[]]$shortcutFolders, [string[]]@($wants))
             return
         }
 
@@ -7162,7 +7376,7 @@ function Complete-TrayGameLogoRefreshIfReady {
             [DarkThemeRenderer]::SetGameArt($script:notifyIcon.ContextMenuStrip, $gameGroup, (Get-TrayGameLogo -GameGroup $gameGroup))
             if ($oldLogo) { $oldLogo.Dispose() }
         }
-        Write-TrayLog "Game logos: $($script:GameLogoGroupByFile.Count) installed games matched, $($written.Count) logo files written"
+        Write-TrayLog "Game logos: $($script:GameLogoInstalledCount) installed games matched, $($script:GameLogoShortcutCount) others looked for among shortcuts, $($written.Count) logo files written"
         Stop-TrayGameLogoRefresh
     }
     catch {
