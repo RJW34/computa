@@ -82,3 +82,21 @@ def test_preview_tool_renders_the_background_load_surfaces() -> None:
     assert 'foreach ($label in @("own", "full"))' in tool
     assert "Invoke-BackgroundLoadWatch" in tool
     assert '"10-toast-background-load"' in tool
+
+
+def test_preview_tool_shows_the_squares_with_logos_and_checks_their_grid() -> None:
+    """The render shows real logos without starting the tray's logo refresh.
+
+    The refresh starts the backend, which the preview never does; the tool
+    copies a logo folder into the sandbox instead. It also logs the squares'
+    geometry and pictures each flyout against the menu, because where a
+    flyout opens is part of the layout.
+    """
+    tool = PREVIEW_TOOL.read_text(encoding="utf-8")
+
+    assert "function Start-TrayGameLogoRefresh { }" in tool
+    assert 'Copy-Item -Path $LogoDir -Destination (Join-Path $sandboxRoaming "ABSO\\game-logos") -Recurse' in tool
+    assert "squares off the grid: $($offGrid.Count)" in tool
+    assert "lowest item ends at {4}" in tool
+    assert "function Save-PreviewMenuWithFlyout" in tool
+    assert "if (-not $Menu.Visible) {" in tool

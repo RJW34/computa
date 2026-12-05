@@ -12,8 +12,8 @@ the settings window and the Background Load panel (with fixed sample data).
 The sandboxed copy differs from the real tray in these ways only:
 - no elevation and its own mutex name, so it starts beside the live tray;
 - LOCALAPPDATA, APPDATA and TEMP point into the sandbox, which is seeded with
-  copies of this user's tray-config.json, active-profile state and catalog
-  cache, so nothing of the real install is written;
+  copies of this user's tray-config.json, active-profile state, catalog cache
+  and game logos, so nothing of the real install is written;
 - no backend process is ever started, no hotkeys are registered, no timers for
   game watching run, no sounds play, and the tray icon is never shown;
 - windows are drawn with zero opacity, so nothing appears on screen;
@@ -28,6 +28,10 @@ Folder that receives the PNG files and preview.log.
 .PARAMETER TrayDir
 The tray source folder to render. Defaults to this repository's abso\tray.
 
+.PARAMETER LogoDir
+Folder of game logos to show on the menu's squares. Defaults to this user's
+own game-logos folder; a game with no file there shows its drawn mark.
+
 .PARAMETER KeepSandbox
 Leave the temp sandbox in place (its path is printed) for debugging.
 
@@ -38,6 +42,7 @@ anchor has moved or a folder lookup is not redirected; the test suite runs this.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [string]$TrayDir = "",
+    [string]$LogoDir = "",
     [switch]$KeepSandbox,
     [switch]$CheckOnly
 )
@@ -65,6 +70,8 @@ Copy-Item -Path (Join-Path $TrayDir "*") -Destination $trayCopy -Recurse -Force
 # recents, theme and active profile. The originals are only read.
 $realConfig = Join-Path $env:APPDATA "ABSO\tray-config.json"
 if (Test-Path $realConfig) { Copy-Item $realConfig (Join-Path $sandboxRoaming "ABSO\tray-config.json") }
+if (-not $LogoDir) { $LogoDir = Join-Path $env:APPDATA "ABSO\game-logos" }
+if (Test-Path $LogoDir) { Copy-Item -Path $LogoDir -Destination (Join-Path $sandboxRoaming "ABSO\game-logos") -Recurse }
 $realAppRoot = Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer"
 $realState = Join-Path $realAppRoot ".abso_state.json"
 if (Test-Path $realState) {
@@ -158,6 +165,7 @@ function Invoke-TrayCommandFile { }
 function Invoke-RestartSuccessSoundIfPending { }
 function Start-StartupIconSelfHeal { }
 function Start-BackgroundCatalogRefresh { }
+function Start-TrayGameLogoRefresh { }
 function Register-GlobalHotkeys { param($WindowHandle, $Config, $Actions) return $null }
 function Play-SoundFile { }
 function Play-SuccessSound { }
@@ -197,6 +205,22 @@ function Save-PreviewControlImage {
     finally { $bitmap.Dispose() }
 }
 
+function Save-PreviewMenuWithFlyout {
+    # The menu and an open flyout in one picture, placed as they are on
+    # screen, to show where the flyout opens against the menu.
+    param([System.Windows.Forms.Control]$Menu, [System.Windows.Forms.Control]$Flyout, [string]$Name)
+    $area = [System.Drawing.Rectangle]::Union($Menu.Bounds, $Flyout.Bounds)
+    $bitmap = New-Object System.Drawing.Bitmap($area.Width, $area.Height)
+    try {
+        foreach ($control in @($Menu, $Flyout)) {
+            $control.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(($control.Left - $area.Left), ($control.Top - $area.Top), $control.Width, $control.Height)))
+        }
+        $bitmap.Save((Join-Path $script:PreviewOutDir "$Name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-PreviewLog "saved $Name.png ($($bitmap.Width)x$($bitmap.Height))"
+    }
+    finally { $bitmap.Dispose() }
+}
+
 function Invoke-PreviewStep {
     param([string]$Name, [scriptblock]$Action)
     try { & $Action }
@@ -216,6 +240,16 @@ function Invoke-TrayPreviewCapture {
         Update-MenuState
         & $pump
         Save-PreviewControlImage -Control $Menu -Name "01-menu"
+
+        # The squares: how many, how large, and whether the height the menu
+        # asked for is the height its items were arranged into.
+        $squares = @($Menu.Items | Where-Object { $_.Available -and [TileMenuStrip]::IsTile($_) })
+        $lowest = ($Menu.Items | Where-Object { $_.Available } | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum
+        Write-PreviewLog ("   squares: {0} of {1} px in a menu {2}x{3}; lowest item ends at {4}, left padding {5}; screen work area {6} px tall" -f `
+            $squares.Count, $Menu.TileSize, $Menu.Width, $Menu.Height, $lowest, $Menu.Padding.Left, `
+            [System.Windows.Forms.Screen]::FromControl($Menu).WorkingArea.Height)
+        $offGrid = @($squares | Where-Object { $_.Width -ne $Menu.TileSize -or $_.Height -ne $Menu.TileSize -or $_.Bounds.Right -gt ($Menu.Width - [TileMenuStrip]::EdgePadding) })
+        Write-PreviewLog "   squares off the grid: $($offGrid.Count)"
 
         # What one pulse frame costs through the menu's own paint code, against
         # repainting every row. The pulse runs about 11 times a second while the
@@ -283,6 +317,12 @@ function Invoke-TrayPreviewCapture {
             $flyoutIndex++
             $slug = ("$($item.Text)" -replace '[^A-Za-z0-9]+', '-').Trim('-').ToLowerInvariant()
             if (-not $slug) { $slug = "item$flyoutIndex" }
+            # A menu that is not the foreground window closes itself, and the
+            # tray places a flyout against the open menu only.
+            if (-not $Menu.Visible) {
+                $Menu.Show((New-Object System.Drawing.Point(60, 60)))
+                & $pump
+            }
             $item.DropDown.Opacity = 0
             $item.Select()
             $item.ShowDropDown()
@@ -302,7 +342,9 @@ function Invoke-TrayPreviewCapture {
                 }
             }
             Save-PreviewControlImage -Control $item.DropDown -Name ("03-flyout-{0:d2}-{1}" -f $flyoutIndex, $slug)
+            Save-PreviewMenuWithFlyout -Menu $Menu -Flyout $item.DropDown -Name ("03c-menu-with-flyout-{0:d2}-{1}" -f $flyoutIndex, $slug)
             Write-PreviewLog ("   flyout {0}: mark size {1}, row height {2}" -f $slug, $item.DropDown.ImageScalingSize, $(if ($item.DropDown.Items.Count -gt 1) { $item.DropDown.Items[1].Height } else { 0 }))
+            Write-PreviewLog ("   flyout {0}: opens {1} at {2} against its square at {3}" -f $slug, $item.DropDownDirection, $item.DropDown.Bounds, $Menu.RectangleToScreen($item.Bounds))
             $item.HideDropDown()
         }
         $Menu.Close()
@@ -322,6 +364,8 @@ function Invoke-TrayPreviewCapture {
         if ($loadRow) { $loadRow.Select(); & $pump }
         else { Write-PreviewLog "Actions flyout has no Background Load row" }
         Save-PreviewControlImage -Control $actions.DropDown -Name "07-actions-flyout"
+        Save-PreviewMenuWithFlyout -Menu $Menu -Flyout $actions.DropDown -Name "07c-menu-with-actions-flyout"
+        Write-PreviewLog ("   actions flyout: opens {0} at {1} against its square at {2}" -f $actions.DropDownDirection, $actions.DropDown.Bounds, $Menu.RectangleToScreen($actions.Bounds))
         $actions.HideDropDown()
         $Menu.Close()
         & $pump

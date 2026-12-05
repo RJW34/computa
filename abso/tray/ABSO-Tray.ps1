@@ -4008,7 +4008,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     {
         if ((item.Tag as string) == "__hero_banner__" || item.AccessibleName == "__status_bar__") return true;
         var menuItem = item as ToolStripMenuItem;
-        return menuItem != null && menuItem.Checked;
+        return menuItem != null && menuItem.Checked && !TileMenuStrip.IsTile(item);
     }
 
     public static void RepaintPulsingItems(ToolStrip strip)
@@ -4227,6 +4227,8 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
 
         try
         {
+            if (TileMenuStrip.IsTile(e.Item)) { PaintTile(g, (ToolStripMenuItem)e.Item); return; }
+
             // --- Hero Banner: active profile status item ---
             var tag = e.Item.Tag as string;
             if (tag == "__hero_banner__")
@@ -4677,6 +4679,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     // Custom checked item: glowing dot with ring
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
+        if (TileMenuStrip.IsTile(e.Item)) return;
         try
         {
             var g = e.Graphics;
@@ -4739,7 +4742,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
     {
-        if (e.Image == null) return;
+        if (e.Image == null || TileMenuStrip.IsTile(e.Item)) return;
         if ((e.Item.Tag as string) == "__hero_banner__") return; // painted inside its own medallion
         if (object.ReferenceEquals(e.Item, HoverDetailHost) && !string.IsNullOrEmpty(HoverDetail)) return; // the strip's mark belongs to the active profile
         try
@@ -4762,6 +4765,213 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
         catch { base.OnRenderItemImage(e); }
     }
 
+    // A square carries its own "opens a list" mark in its corner; the row
+    // arrow would sit in the middle of it.
+    protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+    {
+        if (TileMenuStrip.IsTile(e.Item)) return;
+        base.OnRenderArrow(e);
+    }
+
+    // --- Squares (root menu) ------------------------------------------------
+    // What a square shows: the game's logo, its name, and for a single
+    // profile the variant under it. Every square gets the same panel; only
+    // the active one carries the accent edge and dot, and only a square that
+    // opens a list of choices carries the corner mark.
+    public sealed class TileFace
+    {
+        public string Title;
+        public string Detail;
+        public string GameKey;
+        public Image Art;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ToolStripItem, TileFace> TileFaces =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<ToolStripItem, TileFace>();
+    private static readonly string[] TileStateChips = new[] { "FIX", "RESTART", "CHECK", "MANUAL" };
+    private static Font tileTitleFont;
+    private static Font tileDetailFont;
+    private static Font tileChipFont;
+
+    public static void SetTileFace(ToolStripItem item, string title, string detail, string gameKey, Image art)
+    {
+        TileFaces.Remove(item);
+        TileFaces.Add(item, new TileFace { Title = title, Detail = detail, GameKey = gameKey, Art = art });
+    }
+
+    // A logo that arrives after the menu is built (read from the game's own
+    // files in the background) goes onto every square of that game.
+    public static void SetGameArt(ToolStrip strip, string gameKey, Image art)
+    {
+        foreach (ToolStripItem item in strip.Items)
+        {
+            TileFace face;
+            if (TileFaces.TryGetValue(item, out face) && face.GameKey == gameKey)
+            {
+                face.Art = art;
+                item.Invalidate();
+            }
+        }
+    }
+
+    private static bool IsActiveTile(ToolStripMenuItem item)
+    {
+        if (item.Checked) return true;
+        if (item.AccessibleName != "__game_group_row__") return false;
+        foreach (ToolStripItem choice in item.DropDownItems)
+        {
+            var choiceItem = choice as ToolStripMenuItem;
+            if (choiceItem != null && choiceItem.Checked) return true;
+        }
+        return false;
+    }
+
+    // Lines broken between words, at most maxLines of them. What does not
+    // fit stays on the last line, which ends in an ellipsis when it is drawn.
+    // A single word wider than the square breaks after its hyphen.
+    private static System.Collections.Generic.List<string> WrapTileText(Graphics g, string text, Font font, int width, int maxLines)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        if (maxLines < 1) return lines;
+        string line = "";
+        foreach (string word in text.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string longer = line.Length == 0 ? word : line + " " + word;
+            if (lines.Count == maxLines - 1 || g.MeasureString(longer, font).Width <= width) { line = longer; continue; }
+            if (line.Length > 0) lines.Add(line);
+            int hyphen = word.IndexOf('-');
+            if (lines.Count < maxLines - 1 && hyphen > 0 && hyphen < word.Length - 1 && g.MeasureString(word, font).Width > width)
+            {
+                lines.Add(word.Substring(0, hyphen + 1));
+                line = word.Substring(hyphen + 1);
+            }
+            else line = word;
+        }
+        if (line.Length > 0) lines.Add(line);
+        return lines;
+    }
+
+    private static void PaintTile(Graphics g, ToolStripMenuItem item)
+    {
+        if (tileTitleFont == null)
+        {
+            tileTitleFont = ResolveHeroFont(9.0f, FontStyle.Regular);
+            tileDetailFont = ResolveHeroFont(7.6f, FontStyle.Regular);
+            tileChipFont = ResolveEyebrowFont(6.8f);
+        }
+        int w = item.Width;
+        int h = item.Height;
+        TileFace face;
+        TileFaces.TryGetValue(item, out face);
+        bool command = item.AccessibleName == "__flyout_command__" || item.AccessibleName == "__menu_command__";
+        bool active = IsActiveTile(item);
+        bool hot = item.Enabled && (item.Selected || item.Pressed);
+        Color accent = Color.FromArgb(255, item.ForeColor);
+        int ink = item.Enabled ? 255 : 110;
+
+        var box = new Rectangle(1, 1, w - 3, h - 3);
+        using (var fill = new SolidBrush(hot ? MixColor(PanelFill, accent, 0.16) : PanelFill))
+        {
+            FillRoundRect(g, fill, box, 6);
+        }
+        Color edge = active ? accent : (hot ? MixColor(PanelLift, accent, 0.5) : PanelEdge);
+        using (var pen = new Pen(edge, active ? 1.6f : 1f))
+        {
+            DrawRoundRect(g, pen, box, 6);
+        }
+
+        Image art = face != null && face.Art != null ? face.Art : item.Image;
+        int artSize = (int)Math.Round(h * (command ? 0.28 : 0.42));
+        int artTop = (int)Math.Round(h * (command ? 0.17 : 0.07));
+        if (art != null)
+        {
+            var interpolation = g.InterpolationMode;
+            var offset = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(art, new Rectangle((w - artSize) / 2, artTop, artSize, artSize));
+            g.InterpolationMode = interpolation;
+            g.PixelOffsetMode = offset;
+        }
+
+        string title = face != null && !string.IsNullOrEmpty(face.Title) ? face.Title : (item.Text ?? "");
+        string detail = face != null ? (face.Detail ?? "") : "";
+        string chip = null;
+        bool stateChip = false;
+        if (!command)
+        {
+            foreach (string part in (item.AccessibleDescription ?? "").Split(new char[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part == "RECENT") continue;
+                if (Array.IndexOf(TileStateChips, part) >= 0) { chip = part; stateChip = true; }
+                else if (chip == null) chip = part;
+            }
+        }
+
+        const int chipHeight = 12;
+        int textLeft = 4;
+        int textWidth = w - 8;
+        int titleStep = tileTitleFont.Height - 2;
+        int detailStep = tileDetailFont.Height - 1;
+        int y = artTop + artSize + (command ? 5 : 2);
+        int limit = h - 4;
+        using (var format = new StringFormat())
+        {
+            format.Alignment = StringAlignment.Center;
+            format.LineAlignment = StringAlignment.Near;
+            format.Trimming = StringTrimming.EllipsisCharacter;
+            format.FormatFlags = StringFormatFlags.NoWrap;
+            Color titleColor = command && !hot ? TextMist : TextPaper;
+            using (var titleBrush = new SolidBrush(Color.FromArgb(ink, titleColor)))
+            {
+                // With a variant under it the name keeps to one line: the
+                // logo already says which game, the variant says which profile.
+                int titleLines = Math.Min(detail.Length > 0 ? 1 : 3, (limit - y) / titleStep);
+                foreach (string line in WrapTileText(g, title, tileTitleFont, textWidth, titleLines))
+                {
+                    g.DrawString(line, tileTitleFont, titleBrush, new RectangleF(textLeft, y, textWidth, tileTitleFont.Height), format);
+                    y += titleStep;
+                }
+            }
+            // A state chip (fix, restart) takes the variant's second line.
+            int detailLines = Math.Min(stateChip ? 1 : 2, (limit - (stateChip ? chipHeight + 2 : 0) - y) / detailStep);
+            bool showsDetail = detail.Length > 0 && detailLines > 0;
+            if (showsDetail)
+            {
+                using (var detailBrush = new SolidBrush(Color.FromArgb(ink, TextMist)))
+                {
+                    foreach (string line in WrapTileText(g, detail, tileDetailFont, textWidth, detailLines))
+                    {
+                        g.DrawString(line, tileDetailFont, detailBrush, new RectangleF(textLeft, y, textWidth, tileDetailFont.Height), format);
+                        y += detailStep;
+                    }
+                }
+            }
+            if (chip != null && (stateChip || !showsDetail) && y + chipHeight <= limit)
+            {
+                int chipWidth = Math.Min(textWidth, (int)Math.Ceiling(g.MeasureString(chip, tileChipFont).Width) + 6);
+                DrawInstrumentChip(g, tileChipFont, new Rectangle((w - chipWidth) / 2, limit - chipHeight, chipWidth, chipHeight), chip, ChipTint(chip, accent), 120);
+            }
+        }
+
+        if (active)
+        {
+            using (var halo = new SolidBrush(Color.FromArgb(60, accent)))
+            using (var dot = new SolidBrush(accent))
+            {
+                g.FillEllipse(halo, w - 17, 6, 11, 11);
+                g.FillEllipse(dot, w - 15, 8, 7, 7);
+            }
+        }
+        if (item.HasDropDownItems)
+        {
+            using (var mark = new SolidBrush(Color.FromArgb(hot ? 230 : 150, TextMist)))
+            {
+                g.FillPolygon(mark, new Point[] { new Point(w - 13, h - 7), new Point(w - 7, h - 7), new Point(w - 7, h - 13) });
+            }
+        }
+    }
+
     // Dark image margin (skip default rendering)
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
     {
@@ -4773,7 +4983,7 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     {
         // Skip default text rendering for hero banner items (text is painted in background pass)
         var tag = e.Item.Tag as string;
-        if (tag == "__hero_banner__") return;
+        if (tag == "__hero_banner__" || TileMenuStrip.IsTile(e.Item)) return;
 
         if (e.Item.AccessibleName == "__status_bar__")
         {
@@ -5310,6 +5520,225 @@ public class DarkThemeRenderer : ToolStripProfessionalRenderer
     }
 }
 
+// The root menu as squares. Every square is still an ordinary menu item, so
+// its click, flyout, hover detail and the search filter work as they did;
+// this strip only decides where items go. Runs of square items fill rows from
+// the left, and every other item (banner, status strips, search box, section
+// and category headers, separators) keeps a full row of its own, which is
+// what splits the squares into their sections.
+public class TileMenuStrip : ContextMenuStrip
+{
+    public const int EdgePadding = 12;
+    public const int Gap = 8;
+    public const int Columns = 5;
+    public const int ColumnsWhenTooTall = 6;
+
+    private sealed class TileEngine : System.Windows.Forms.Layout.LayoutEngine
+    {
+        public override bool Layout(object container, LayoutEventArgs e)
+        {
+            ((TileMenuStrip)container).Arrange(true);
+            return false;
+        }
+    }
+
+    // Shared and created with the type: the base constructor already asks for
+    // the layout engine, before any field of this instance could be assigned.
+    private static readonly TileEngine Engine = new TileEngine();
+    private int columns = Columns;
+
+    public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine { get { return Engine; } }
+
+    // The stock menu indents everything that is not a menu row by the width
+    // of its icon column, and moves menu rows back by the same amount every
+    // time their bounds are set. With no indent, items stay where Arrange
+    // puts them.
+    protected override Padding DefaultPadding { get { return new Padding(0, 2, 0, 2); } }
+
+    public static bool IsTile(ToolStripItem item)
+    {
+        if (!(item is ToolStripMenuItem) || !(item.Owner is TileMenuStrip)) return false;
+        string name = item.AccessibleName;
+        return name == "__profile_menu_item__" || name == "__game_group_row__" ||
+            name == "__flyout_command__" || name == "__menu_command__";
+    }
+
+    public int TileSize
+    {
+        get { return (MenuWidth() - 2 * EdgePadding - (columns - 1) * Gap) / columns; }
+    }
+
+    private int MenuWidth()
+    {
+        return MaximumSize.Width > 0 ? MaximumSize.Width : 520;
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        columns = Columns;
+        int height = Arrange(false);
+        // Taller than the screen: one more column makes every square smaller.
+        Screen screen = Visible ? Screen.FromRectangle(Bounds) : Screen.FromPoint(Cursor.Position);
+        if (height > screen.WorkingArea.Height)
+        {
+            columns = ColumnsWhenTooTall;
+            height = Arrange(false);
+        }
+        return new Size(MenuWidth(), height);
+    }
+
+    // One pass gives both the height the menu asks for and the placement, so
+    // the two cannot disagree. Returns the height of the arranged menu.
+    private int Arrange(bool place)
+    {
+        int width = MenuWidth();
+        int tile = TileSize;
+        int y = Padding.Top;
+        int column = 0;
+        foreach (ToolStripItem item in Items)
+        {
+            if (!item.Available) continue;
+            if (IsTile(item))
+            {
+                if (column == columns) { column = 0; y += tile + Gap; }
+                if (place) Place(item, EdgePadding + column * (tile + Gap), y, tile, tile);
+                column++;
+                continue;
+            }
+            if (column > 0) { column = 0; y += tile + Gap; }
+
+            Size size = item.AutoSize ? item.GetPreferredSize(Size.Empty) : item.Size;
+            int x = item.Margin.Left;
+            if (item is ToolStripMenuItem)
+            {
+                if (item.AutoSize) size.Width = width;
+            }
+            else if (!(item is ToolStripSeparator))
+            {
+                // The search box lines up with the squares.
+                x += EdgePadding;
+                size.Width = width - 2 * EdgePadding - item.Margin.Horizontal;
+            }
+            y += item.Margin.Top;
+            if (place) Place(item, x, y, size.Width, size.Height);
+            y += size.Height + item.Margin.Bottom;
+        }
+        if (column > 0) y += tile + Gap;
+        return y + Padding.Bottom;
+    }
+
+    private void Place(ToolStripItem item, int x, int y, int width, int height)
+    {
+        if (item.Width != width || item.Height != height) item.Size = new Size(width, height);
+        if (item.Bounds.X != x || item.Bounds.Y != y) SetItemLocation(item, new Point(x, y));
+    }
+}
+
+// The games' own logos, read out of the executables installed on this PC and
+// kept as PNG files beside the tray's settings. Nothing ships with the tray
+// and nothing is downloaded: a game that is not installed has no logo here.
+public static class GameLogo
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint PrivateExtractIcons(string file, int index, int width, int height, IntPtr[] icons, uint[] ids, uint count, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+
+    // The install folder and up to four folders below it, nearest level
+    // first, without following links.
+    private static string FindExecutable(string root, string name)
+    {
+        var level = new System.Collections.Generic.List<string> { root };
+        for (int depth = 0; depth <= 4 && level.Count > 0; depth++)
+        {
+            var next = new System.Collections.Generic.List<string>();
+            foreach (string folder in level)
+            {
+                string candidate = System.IO.Path.Combine(folder, name);
+                if (System.IO.File.Exists(candidate)) return candidate;
+                try
+                {
+                    foreach (string sub in System.IO.Directory.GetDirectories(folder))
+                    {
+                        if ((System.IO.File.GetAttributes(sub) & System.IO.FileAttributes.ReparsePoint) == 0) next.Add(sub);
+                    }
+                }
+                catch (UnauthorizedAccessException) { }  // a folder this account may not list
+                catch (System.IO.IOException) { }        // a folder that went away or cannot be read
+            }
+            level = next;
+        }
+        return null;
+    }
+
+    // The largest icon the executable carries, up to 256 pixels.
+    private static bool Save(string executable, string pngPath)
+    {
+        var icons = new IntPtr[1];
+        var ids = new uint[1];
+        uint found = PrivateExtractIcons(executable, 0, 256, 256, icons, ids, 1, 0);
+        if (found == 0 || found == 0xFFFFFFFF || icons[0] == IntPtr.Zero) return false;
+        try
+        {
+            using (Icon icon = Icon.FromHandle(icons[0]))
+            using (Bitmap picture = icon.ToBitmap())
+            {
+                picture.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        finally
+        {
+            DestroyIcon(icons[0]);
+        }
+        return true;
+    }
+
+    // Off the UI thread, because finding an executable walks a game's folders
+    // on disk. Each entry is "install folder|executable name|png path"; the
+    // result is the png paths written. A game whose executable is not newer
+    // than its png is left alone.
+    public static System.Threading.Tasks.Task<string[]> SaveAllAsync(string[] entries)
+    {
+        return System.Threading.Tasks.Task.Run(() =>
+        {
+            var written = new System.Collections.Generic.List<string>();
+            foreach (string entry in entries)
+            {
+                string[] parts = entry.Split('|');
+                string executable = FindExecutable(parts[0], parts[1]);
+                if (executable == null) continue;
+                if (System.IO.File.Exists(parts[2]) &&
+                    System.IO.File.GetLastWriteTimeUtc(parts[2]) >= System.IO.File.GetLastWriteTimeUtc(executable)) continue;
+                if (Save(executable, parts[2])) written.Add(parts[2]);
+            }
+            return written.ToArray();
+        });
+    }
+
+    // Read into memory, so the file is not held open, and scaled once to the
+    // size squares draw from, keeping its proportions.
+    public static Image Load(string pngPath)
+    {
+        const int side = 96;
+        using (var stream = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(pngPath)))
+        using (Image source = Image.FromStream(stream))
+        {
+            double scale = Math.Min((double)side / source.Width, (double)side / source.Height);
+            int width = Math.Max(1, (int)Math.Round(source.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(source.Height * scale));
+            var scaled = new Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(scaled))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(source, new Rectangle((side - width) / 2, (side - height) / 2, width, height));
+            }
+            return scaled;
+        }
+    }
+}
+
 public class DarkColorTable : ProfessionalColorTable
 {
     public override Color MenuBorder { get { return Color.FromArgb(255, 26, 88, 90); } }
@@ -5491,12 +5920,29 @@ function Get-TraySubmenuDropDownDirection {
         $workArea = $screen.WorkingArea
 
         $dropWidth = 0
+        $dropHeight = 0
         try {
             $preferred = $Item.DropDown.GetPreferredSize([System.Drawing.Size]::Empty)
             $dropWidth = [int]$preferred.Width
+            $dropHeight = [int]$preferred.Height
         } catch {}
         $widthBudget = Get-TrayMenuWidthBudget
         if ($dropWidth -le 0 -or $dropWidth -gt $widthBudget) { $dropWidth = $widthBudget }
+
+        if ([TileMenuStrip]::IsTile($Item)) {
+            # A square's choices open under it, or over it when there is more
+            # room above, so the pointer reaches them without crossing other
+            # squares. They hang from the square's left edge unless that would
+            # leave this screen; then from its right edge.
+            $square = $owner.RectangleToScreen($Item.Bounds)
+            $roomBelow = $workArea.Bottom - $square.Bottom
+            $below = ($roomBelow -ge $dropHeight) -or ($roomBelow -ge ($square.Top - $workArea.Top))
+            $rightward = ($square.Left + $dropWidth) -le $workArea.Right
+            if ($below -and $rightward) { return [System.Windows.Forms.ToolStripDropDownDirection]::BelowRight }
+            if ($below) { return [System.Windows.Forms.ToolStripDropDownDirection]::BelowLeft }
+            if ($rightward) { return [System.Windows.Forms.ToolStripDropDownDirection]::AboveRight }
+            return [System.Windows.Forms.ToolStripDropDownDirection]::AboveLeft
+        }
 
         $seamMargin = 4
         $spaceRight = $workArea.Right - $ownerBounds.Right
@@ -5513,6 +5959,7 @@ function Get-TraySubmenuDropDownDirection {
         }
         return [System.Windows.Forms.ToolStripDropDownDirection]::Right
     } catch {
+        Write-TrayLog "Flyout direction for '$($Item.Text)' fell back to the default: $($_.Exception.Message)" -Level "WARN"
         return $default
     }
 }
@@ -6548,6 +6995,176 @@ function Get-TrayRecentMenuProfileIds {
     return $ids
 }
 
+# ============================================================================
+# GAME LOGOS ON THE MENU'S SQUARES
+# ============================================================================
+# A square shows the game's own logo when there is one in the game-logos
+# folder beside tray-config.json:
+#   <game>.png      a picture the user put there; it always wins
+#   <game>.exe.png  read from the installed game's executable (see
+#                   Start-TrayGameLogoRefresh)
+# <game> is the profile's game group id. Nothing is bundled with the tray and
+# nothing is downloaded; a game with no file keeps the drawn mark.
+
+$script:GameLogos = @{}
+$script:GameMarks = @{}
+
+function Get-TrayGameLogoPath {
+    param([string]$GameGroup, [switch]$FromExecutable)
+
+    $extension = if ($FromExecutable) { ".exe.png" } else { ".png" }
+    $name = ($GameGroup -replace '[^A-Za-z0-9._-]', '_') + $extension
+    return (Join-Path (Join-Path (Get-TrayConfigDir) "game-logos") $name)
+}
+
+function Get-TrayGameLogo {
+    param([string]$GameGroup)
+
+    if ([string]::IsNullOrWhiteSpace($GameGroup)) { return $null }
+    if (-not $script:GameLogos.ContainsKey($GameGroup)) {
+        $logo = $null
+        foreach ($path in @((Get-TrayGameLogoPath -GameGroup $GameGroup), (Get-TrayGameLogoPath -GameGroup $GameGroup -FromExecutable))) {
+            if (-not [System.IO.File]::Exists($path)) { continue }
+            # The file may be anything the user saved there.
+            try { $logo = [GameLogo]::Load($path); break }
+            catch { Write-TrayLog "Game logo $path could not be read: $($_.Exception.Message)" -Level "WARN" }
+        }
+        $script:GameLogos[$GameGroup] = $logo
+    }
+    return $script:GameLogos[$GameGroup]
+}
+
+function Set-TrayMenuTileFace {
+    # What a profile's or a game's square in the root menu shows. The variant
+    # line is for a square that stands for one profile of a game that has
+    # several (a recent or a favorite).
+    param(
+        [System.Windows.Forms.ToolStripMenuItem]$Item,
+        [string]$ProfileId,
+        [switch]$ShowVariant
+    )
+
+    $gameGroup = Get-GameGroup -ProfileId $ProfileId
+    # A square has room for the game's name, not for a qualifier after a dash
+    # or in brackets ("- G-SYNC HDR", "(Slippi)"); the banner and the flyout
+    # header give the name in full.
+    $title = (Get-GameGroupName -ProfileId $ProfileId) -replace '\s+-\s+.*$', '' -replace '\s*\([^)]*\)\s*$', ''
+    $detail = if ($ShowVariant -and $script:Profiles[$ProfileId].Variant) { Get-ProfileVariantLabel -ProfileId $ProfileId } else { "" }
+    $art = Get-TrayGameLogo -GameGroup $gameGroup
+    if (-not $art) {
+        # No logo on disk: the drawn mark, the same plain one for every square
+        # of the game (a row's own image also carries sync and mode badges).
+        if (-not $script:GameMarks.ContainsKey($gameGroup)) {
+            $script:GameMarks[$gameGroup] = New-TrayGameGroupMedallionBitmap `
+                -GameGroup $gameGroup `
+                -Color ([System.Drawing.Color]::FromArgb(255, $Item.ForeColor)) `
+                -Category "$($script:Profiles[$ProfileId].Cat)"
+        }
+        $art = $script:GameMarks[$gameGroup]
+    }
+    [DarkThemeRenderer]::SetTileFace($Item, $title, $detail, $gameGroup, $art)
+}
+
+function Stop-TrayGameLogoRefresh {
+    if ($script:GameLogoTimer) {
+        $script:GameLogoTimer.Stop()
+        $script:GameLogoTimer.Dispose()
+        $script:GameLogoTimer = $null
+    }
+    if ($script:GameLogoProc) {
+        if (-not $script:GameLogoProc.HasExited) { $script:GameLogoProc.Kill() }
+        $script:GameLogoProc.Dispose()
+        $script:GameLogoProc = $null
+    }
+    if ($script:GameLogoOutputFile) {
+        Remove-Item -LiteralPath $script:GameLogoOutputFile -Force -ErrorAction SilentlyContinue
+        $script:GameLogoOutputFile = $null
+    }
+    $script:GameLogoTask = $null
+}
+
+function Complete-TrayGameLogoRefreshIfReady {
+    try {
+        # DoEvents during apply/restore can dispatch this timer.
+        if ($script:MutatingOperationInProgress) { return }
+
+        # First tick: ask the backend which games are installed. The command
+        # only reads (launcher manifests, the registry, folder listings).
+        if (-not $script:GameLogoProc) {
+            $script:GameLogoOutputFile = [System.IO.Path]::GetTempFileName()
+            $script:GameLogoStartedAt = [DateTime]::UtcNow
+            $script:GameLogoProc = Start-Process -FilePath $script:PythonExe `
+                -ArgumentList (Get-AbsoBackendArgs -CommandArgs @("games", "--json")) `
+                -NoNewWindow -PassThru -WorkingDirectory $script:ProjectRoot `
+                -RedirectStandardOutput $script:GameLogoOutputFile
+            if (-not $script:GameLogoProc) { throw "games command did not start" }
+            # PS 5.1 requires caching the handle to retain the exit code after exit.
+            $null = $script:GameLogoProc.Handle
+            $script:GameLogoTimer.Interval = 500
+            return
+        }
+        if (([DateTime]::UtcNow - $script:GameLogoStartedAt).TotalSeconds -ge 120) { throw "timed out after 120s" }
+
+        # Backend done: hand each installed game that a profile covers to the
+        # worker thread, which finds the executable and reads its icon.
+        if (-not $script:GameLogoTask) {
+            if (-not $script:GameLogoProc.HasExited) { return }
+            $payload = Get-Content -LiteralPath $script:GameLogoOutputFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if (-not $payload.success) { throw "games command failed" }
+            $script:GameLogoGroupByFile = @{}
+            $entries = foreach ($game in @($payload.data.games)) {
+                foreach ($profileId in $script:Profiles.Keys) {
+                    if (@($script:Profiles[$profileId].Exes) -notcontains "$($game.executable)") { continue }
+                    $gameGroup = Get-GameGroup -ProfileId $profileId
+                    $file = Get-TrayGameLogoPath -GameGroup $gameGroup -FromExecutable
+                    if ($script:GameLogoGroupByFile.ContainsKey($file)) { continue }
+                    $script:GameLogoGroupByFile[$file] = $gameGroup
+                    "$($game.install_path)|$($game.executable)|$file"
+                }
+            }
+            [void][System.IO.Directory]::CreateDirectory((Join-Path (Get-TrayConfigDir) "game-logos"))
+            $script:GameLogoTask = [GameLogo]::SaveAllAsync([string[]]@($entries))
+            return
+        }
+
+        if (-not $script:GameLogoTask.IsCompleted) { return }
+        if ($script:GameLogoTask.IsFaulted) { throw $script:GameLogoTask.Exception.InnerException }
+        $written = @($script:GameLogoTask.Result)
+        foreach ($file in $written) {
+            $gameGroup = $script:GameLogoGroupByFile[$file]
+            $oldLogo = $script:GameLogos[$gameGroup]
+            $script:GameLogos.Remove($gameGroup)
+            [DarkThemeRenderer]::SetGameArt($script:notifyIcon.ContextMenuStrip, $gameGroup, (Get-TrayGameLogo -GameGroup $gameGroup))
+            if ($oldLogo) { $oldLogo.Dispose() }
+        }
+        Write-TrayLog "Game logos: $($script:GameLogoGroupByFile.Count) installed games matched, $($written.Count) logo files written"
+        Stop-TrayGameLogoRefresh
+    }
+    catch {
+        Write-TrayLog "Game logo refresh failed: $($_.Exception.Message)" -Level "WARN"
+        Stop-TrayGameLogoRefresh
+    }
+}
+
+function Start-TrayGameLogoRefresh {
+    <#
+    .SYNOPSIS
+    Once per tray start, read the logos of the installed games out of their
+    executables into the game-logos folder, and put new ones on the menu.
+
+    .DESCRIPTION
+    Runs after startup has settled, as a backend child process followed by a
+    worker thread, with a timer polling for each to finish; nothing waits on
+    the UI thread. A logo is read again only when the game's executable is
+    newer than the file from last time.
+    #>
+    if (-not $script:PythonExe -or $script:GameLogoTimer) { return }
+    $script:GameLogoTimer = New-Object System.Windows.Forms.Timer
+    $script:GameLogoTimer.Interval = 10000
+    $script:GameLogoTimer.Add_Tick({ Complete-TrayGameLogoRefreshIfReady })
+    $script:GameLogoTimer.Start()
+}
+
 function Update-TrayRecentMenuSection {
     <#
     .SYNOPSIS
@@ -6612,6 +7229,8 @@ function Update-TrayRecentMenuSection {
                 $item.ForeColor = Dim-Color -Color (Get-TrayProfileMenuAccent -ProfileId $rId -Profile $p) -Alpha 210
                 $item.Font = $script:FontMenuRow
                 Set-TrayProfileMenuItemMetadata -Item $item -ProfileId $rId -Profile $p -ExtraChipText "RECENT"
+                $item.Checked = ($rId -eq $script:activeProfile)
+                Set-TrayMenuTileFace -Item $item -ProfileId $rId -ShowVariant
                 $item.Add_Click({
                     param($s, $ev)
                     Apply-Profile $s.Tag
@@ -11091,7 +11710,7 @@ public class HotkeyMessageWindow : NativeWindow {
     # CONTEXT MENU
     # ═══════════════════════════════════════════════════════════════════════
 
-    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $menu = New-Object TileMenuStrip
     $menu.BackColor = $script:Colors.Background
     $menu.ForeColor = $script:Colors.Text
     $menu.ShowImageMargin = $true
@@ -11737,6 +12356,7 @@ public class HotkeyMessageWindow : NativeWindow {
             $item.ForeColor = $gameColor
             $item.Font = $script:FontMenuRow
             Set-TrayProfileMenuItemMetadata -Item $item -ProfileId $favId -Profile $p
+            Set-TrayMenuTileFace -Item $item -ProfileId $favId -ShowVariant
             $item.Add_Click({
                 param($s, $ev)
                 Apply-Profile $s.Tag
@@ -11938,6 +12558,7 @@ public class HotkeyMessageWindow : NativeWindow {
             if ($profileIds.Count -eq 1) {
                 # Single profile — show directly with optional sync badge
                 $item = New-ProfileMenuItem -ProfileId $profileIds[0] -ShowBadge $true
+                Set-TrayMenuTileFace -Item $item -ProfileId $profileIds[0]
                 $menu.Items.Add($item) | Out-Null
                 $script:profileMenuItems += $item
             }
@@ -11959,6 +12580,7 @@ public class HotkeyMessageWindow : NativeWindow {
                 $profileVariantChip = ""
                 $submenuItem.ToolTipText = "Open profile choices for $($groupInfo.Name): $($profileIds.Count)"
                 Set-TrayGameGroupRowVisualState -Item $submenuItem
+                Set-TrayMenuTileFace -Item $submenuItem -ProfileId $profileIds[0]
 
                 $flyoutHeader = New-GameFlyoutHeaderItem `
                     -GroupInfo $groupInfo `
@@ -12653,27 +13275,13 @@ public class HotkeyMessageWindow : NativeWindow {
 
     $menu.Items.Add($settingsMenu) | Out-Null
 
-    # ─── STATUS BAR ───
-
-    $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
-
-    $script:statusBarItem = New-Object System.Windows.Forms.ToolStripMenuItem
-    $script:statusBarItem.Text = "  Ready"
-    $script:statusBarItem.AccessibleName = "__status_bar__"
-    $script:statusBarItem.AccessibleDescription = "READY"
-    $script:statusBarItem.Enabled = $false
-    $script:statusBarItem.BackColor = $script:Colors.BackgroundDark
-    $script:statusBarItem.ForeColor = [System.Drawing.Color]::FromArgb(255, 95, 127, 127)
-    $script:statusBarItem.Font = $script:FontMono
-    $script:statusBarItem.Image = New-ActionBitmap -Action "Info" -Color $script:statusBarItem.ForeColor
-    $menu.Items.Add($script:statusBarItem) | Out-Null
-
     # ─── EXIT SECTION ───
-
-    $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+    # Restart, About and Exit follow Actions and Settings with nothing in
+    # between, so the five commands share one band of squares.
 
     # Restart
     $restartItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $restartItem.AccessibleName = "__menu_command__"
     $restartItem.Text = "Restart Tray"
     $restartItem.BackColor = $script:Colors.Background
     $restartItem.ForeColor = $script:Colors.TextDim
@@ -12720,6 +13328,7 @@ public class HotkeyMessageWindow : NativeWindow {
 
     # About
     $aboutItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $aboutItem.AccessibleName = "__menu_command__"
     $aboutItem.Text = "About computa"
     $aboutItem.BackColor = $script:Colors.Background
     $aboutItem.ForeColor = $script:Colors.TextDim
@@ -12730,6 +13339,7 @@ public class HotkeyMessageWindow : NativeWindow {
 
     # Exit
     $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $exitItem.AccessibleName = "__menu_command__"
     $exitItem.Text = "Exit"
     $exitItem.BackColor = $script:Colors.Background
     $exitItem.ForeColor = $script:Colors.TextDim
@@ -12745,6 +13355,21 @@ public class HotkeyMessageWindow : NativeWindow {
         [System.Windows.Forms.Application]::Exit()
     })
     $menu.Items.Add($exitItem) | Out-Null
+
+    # ─── STATUS BAR ───
+
+    $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+
+    $script:statusBarItem = New-Object System.Windows.Forms.ToolStripMenuItem
+    $script:statusBarItem.Text = "  Ready"
+    $script:statusBarItem.AccessibleName = "__status_bar__"
+    $script:statusBarItem.AccessibleDescription = "READY"
+    $script:statusBarItem.Enabled = $false
+    $script:statusBarItem.BackColor = $script:Colors.BackgroundDark
+    $script:statusBarItem.ForeColor = [System.Drawing.Color]::FromArgb(255, 95, 127, 127)
+    $script:statusBarItem.Font = $script:FontMono
+    $script:statusBarItem.Image = New-ActionBitmap -Action "Info" -Color $script:statusBarItem.ForeColor
+    $menu.Items.Add($script:statusBarItem) | Out-Null
 
     $script:notifyIcon.ContextMenuStrip = $menu
     Update-MenuState
@@ -12831,6 +13456,8 @@ public class HotkeyMessageWindow : NativeWindow {
 
     # ─── LAUNCH SANITIZER (kill overlays/capture/sync while game is alive) ───
     Start-LaunchSanitizerTimer
+
+    Start-TrayGameLogoRefresh
 
     # Do not run full profile verification automatically on tray startup.
     # Even though ``state --json --verify`` is read-only, it still exercises

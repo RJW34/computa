@@ -669,7 +669,7 @@ Refresh-TrayStateAfterFailedApply
 
 def test_menu_animation_hooks_and_catalog_poll_have_no_waits() -> None:
     script = TRAY_SCRIPT.read_text(encoding="utf-8")
-    menu_setup = script.split("$menu = New-Object System.Windows.Forms.ContextMenuStrip", 1)[1]
+    menu_setup = script.split("$menu = New-Object TileMenuStrip", 1)[1]
     opened = menu_setup.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
     assert "Start-TrayMenuPulseTimer" in opened
     assert "Start-TrayLoadCueWatch" in opened
@@ -1132,6 +1132,11 @@ function Set-TrayProfileMenuItemMetadata {
     param($Item, $ProfileId, $Profile, $ExtraChipText)
     $Item.AccessibleDescription = "$ExtraChipText active=$($ProfileId -eq $script:activeProfile)"
 }
+$script:faces = @()
+function Set-TrayMenuTileFace {
+    param($Item, $ProfileId, [switch]$ShowVariant)
+    $script:faces += "$ProfileId variant=$ShowVariant checked=$($Item.Checked)"
+}
 function Register-TrayProfileHoverPreview { param($Item, $ProfileId) }
 function Set-MenuItemImageSafe { param($Item, $NewImage) }
 function Apply-Profile { param($ProfileId) }
@@ -1163,6 +1168,7 @@ $steps = [ordered]@{}
 
 Update-TrayRecentMenuSection
 $steps.atStartup = Get-MenuLayout
+$steps.squareFaces = $script:faces -join ' | '
 $steps.headerChip = $menu.Items[1].ToolTipText
 $firstRow = $menu.Items[2]
 
@@ -1191,6 +1197,11 @@ $steps | ConvertTo-Json -Compress
     )
     assert result == {
         "atStartup": "ABOVE > RECENT > name:ow-a > name:slippi-a > name:slippi-b > --- > PROFILES",
+        # Each recent is a square: the active one is checked, and all show their variant.
+        "squareFaces": (
+            "ow-a variant=True checked=True | slippi-a variant=True checked=False | "
+            "slippi-b variant=True checked=False"
+        ),
         "headerChip": "3 rows / 2 games",
         "untouchedWhenUnchanged": True,
         "afterApply": "ABOVE > RECENT > name:rivals-a > name:ow-a > name:slippi-a > --- > PROFILES",
@@ -1696,4 +1707,204 @@ $steps | ConvertTo-Json -Depth 5 -Compress
         "childCount": 1,
         "restartsThenGivesUp": 3,
         "gaveUp": True,
+    }
+
+
+_BUILD_SQUARES_MENU = """
+$ink = [System.Drawing.Color]::FromArgb(255, 7, 24, 29)
+$menu = New-Object TileMenuStrip
+$menu.Renderer = New-Object DarkThemeRenderer
+$menu.BackColor = $ink
+$menu.MaximumSize = New-Object System.Drawing.Size(520, 0)
+function Add-Row {
+    param([string]$Text, [string]$Name = '', [bool]$Enabled = $true)
+    $item = New-Object System.Windows.Forms.ToolStripMenuItem $Text
+    $item.AccessibleName = $Name
+    $item.Enabled = $Enabled
+    $item.BackColor = $ink
+    $null = $menu.Items.Add($item)
+    return $item
+}
+"""
+
+
+def test_root_menu_places_squares_in_rows_between_full_width_rows(tmp_path: Path) -> None:
+    """Runs of square items fill rows of five; every other item keeps its own row.
+
+    Checked on the real layout class: square size and positions, a header
+    splitting two runs, the menu asking for exactly the height its items take,
+    a hidden square closing the gap, and the same item names inside a flyout
+    not being squares.
+    """
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + _BUILD_SQUARES_MENU
+        + """
+$header = Add-Row 'SHOOTERS' '__category_header__' $false
+$squares = foreach ($n in 1..7) { Add-Row "game $n" '__profile_menu_item__' }
+$second = Add-Row 'OTHER' '__category_header__' $false
+$group = Add-Row 'grouped game' '__game_group_row__'
+$choice = New-Object System.Windows.Forms.ToolStripMenuItem 'choice'
+$choice.AccessibleName = '__profile_menu_item__'
+$null = $group.DropDownItems.Add($choice)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$commands = foreach ($name in 'Actions', 'Settings') { Add-Row $name '__flyout_command__' }
+$commands += foreach ($name in 'Restart', 'About', 'Exit') { Add-Row $name '__menu_command__' }
+$null = $menu.Handle
+$menu.PerformLayout()
+
+function Get-Box { param($Item) $b = $Item.Bounds; "$($b.X),$($b.Y - $header.Bounds.Bottom) $($b.Width)x$($b.Height)" }
+$steps = [ordered]@{}
+$steps.menuWidth = $menu.Width
+$steps.leftPadding = $menu.Padding.Left
+$steps.squareSize = $menu.TileSize
+$steps.header = "$($header.Bounds.X) $($header.Bounds.Width)"
+$steps.firstRow = ($squares[0..4] | ForEach-Object { Get-Box $_ }) -join ' | '
+$steps.secondRow = ($squares[5..6] | ForEach-Object { Get-Box $_ }) -join ' | '
+$steps.nextHeaderBelowSquares = $second.Bounds.Y - $squares[5].Bounds.Bottom
+$steps.groupUnderItsHeader = "$($group.Bounds.X),$($group.Bounds.Y - $second.Bounds.Bottom)"
+$steps.commandsShareARow = (@($commands | ForEach-Object { $_.Bounds.Y } | Sort-Object -Unique)).Count
+$steps.commandColumns = ($commands | ForEach-Object { $_.Bounds.X }) -join ','
+$lowest = ($menu.Items | ForEach-Object { $_.Bounds.Bottom } | Measure-Object -Maximum).Maximum
+$steps.heightIsLowestItemPlusGapAndPadding = $menu.Height - $lowest
+$steps.flyoutChoiceIsASquare = [TileMenuStrip]::IsTile($choice)
+$steps.groupIsASquare = [TileMenuStrip]::IsTile($group)
+
+$heightBefore = $menu.Height
+$squares[1].Visible = $false
+$squares[6].Visible = $false
+$menu.PerformLayout()
+$steps.hiddenSquareClosesTheGap = "$(Get-Box $squares[2]) then $(Get-Box $squares[5])"
+$steps.oneRowLessWhenARowEmpties = $heightBefore - $menu.Height
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "menuWidth": 520,
+        "leftPadding": 0,
+        "squareSize": 92,
+        "header": "0 520",
+        "firstRow": "12,0 92x92 | 112,0 92x92 | 212,0 92x92 | 312,0 92x92 | 412,0 92x92",
+        "secondRow": "12,100 92x92 | 112,100 92x92",
+        "nextHeaderBelowSquares": 8,
+        "groupUnderItsHeader": "12,0",
+        "commandsShareARow": 1,
+        "commandColumns": "12,112,212,312,412",
+        "heightIsLowestItemPlusGapAndPadding": 10,
+        "flyoutChoiceIsASquare": False,
+        "groupIsASquare": True,
+        "hiddenSquareClosesTheGap": "112,0 92x92 then 412,0 92x92",
+        "oneRowLessWhenARowEmpties": 100,
+    }
+
+
+def test_root_menu_shrinks_its_squares_when_it_is_taller_than_the_screen(tmp_path: Path) -> None:
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + _BUILD_SQUARES_MENU
+        + """
+$few = foreach ($n in 1..10) { Add-Row "game $n" '__profile_menu_item__' }
+$null = $menu.Handle
+$menu.PerformLayout()
+$steps = [ordered]@{ fitsTheScreen = $menu.TileSize }
+foreach ($n in 11..200) { $null = Add-Row "game $n" '__profile_menu_item__' }
+$menu.PerformLayout()
+$steps.tallerThanTheScreen = $menu.TileSize
+$steps.sixthColumn = @($menu.Items)[5].Bounds.X
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {"fitsTheScreen": 92, "tallerThanTheScreen": 76, "sixthColumn": 432}
+
+
+def test_square_paints_its_panel_and_marks_only_the_active_one(tmp_path: Path) -> None:
+    """Read by pixel from the real renderer.
+
+    Every square has the same panel fill and edge. The active one (a checked
+    profile, or a game whose flyout holds the checked profile) has its edge in
+    the item's own colour instead. A paint error would leave the square
+    unpainted, which this also catches.
+    """
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + _BUILD_SQUARES_MENU
+        + """
+$accent = [System.Drawing.Color]::FromArgb(255, 250, 140, 20)
+$plain = Add-Row 'plain' '__profile_menu_item__'
+$active = Add-Row 'active' '__profile_menu_item__'
+$active.Checked = $true
+$game = Add-Row 'game' '__game_group_row__'
+$choice = New-Object System.Windows.Forms.ToolStripMenuItem 'choice'
+$choice.Checked = $true
+$null = $game.DropDownItems.Add($choice)
+foreach ($item in $plain, $active, $game) { $item.ForeColor = $accent }
+$art = New-Object System.Drawing.Bitmap(96, 96)
+$paint = [System.Drawing.Graphics]::FromImage($art)
+$paint.Clear([System.Drawing.Color]::FromArgb(255, 200, 30, 30))
+$paint.Dispose()
+[DarkThemeRenderer]::SetTileFace($plain, 'Plain Game', '', 'plain-game', $art)
+$null = $menu.Handle
+$menu.PerformLayout()
+$bitmap = New-Object System.Drawing.Bitmap($menu.Width, $menu.Height)
+$menu.DrawToBitmap($bitmap, (New-Object System.Drawing.Rectangle(0, 0, $menu.Width, $menu.Height)))
+function Read-Pixel { param($Item, $X, $Y) $c = $bitmap.GetPixel($Item.Bounds.X + $X, $Item.Bounds.Y + $Y); "$($c.R),$($c.G),$($c.B)" }
+$steps = [ordered]@{}
+foreach ($entry in @{ plain = $plain; active = $active; game = $game }.GetEnumerator()) {
+    $steps[$entry.Key] = "fill=$(Read-Pixel $entry.Value 3 70) edge=$(Read-Pixel $entry.Value 1 46)"
+}
+$steps.logoDrawn = Read-Pixel $plain 46 24
+$steps.pulses = "$([DarkThemeRenderer]::IsPulsingItem($active))"
+$bitmap.Dispose()
+$steps | ConvertTo-Json -Compress
+""",
+    )
+    assert result == {
+        "plain": "fill=9,31,37 edge=18,60,66",
+        "active": "fill=9,31,37 edge=250,140,20",
+        "game": "fill=9,31,37 edge=250,140,20",
+        "logoDrawn": "200,30,30",
+        "pulses": "False",
+    }
+
+
+def test_game_logo_is_read_from_an_executable_once_and_loaded_at_square_size(tmp_path: Path) -> None:
+    """The logo reader finds the executable below a folder, saves its icon as a
+    PNG, leaves an up-to-date PNG alone, and loads it at the size squares use.
+    PowerShell's own executable stands in for a game; it is only read.
+    """
+    result = _run_functions(
+        tmp_path,
+        [],
+        _COMPILE_MENU_RENDERER
+        + """
+$windowsPowerShell = Split-Path -Parent (Split-Path -Parent (Get-Command powershell.exe).Source)
+$png = Join-Path 'OUT_DIR' 'stand-in.exe.png'
+$missing = Join-Path 'OUT_DIR' 'missing.exe.png'
+$entries = [string[]]@("$windowsPowerShell|powershell.exe|$png", "$windowsPowerShell|no-such-game.exe|$missing")
+$steps = [ordered]@{}
+$first = [GameLogo]::SaveAllAsync($entries)
+$steps.written = @($first.Result | ForEach-Object { Split-Path -Leaf $_ })
+$steps.missingGameWritesNothing = -not (Test-Path $missing)
+$second = [GameLogo]::SaveAllAsync($entries)
+$steps.unchangedGameIsNotReadAgain = @($second.Result).Count
+$logo = [GameLogo]::Load($png)
+$steps.loadedSize = "$($logo.Width)x$($logo.Height)"
+$logo.Dispose()
+Remove-Item -LiteralPath $png
+$steps.fileNotHeldOpen = -not (Test-Path $png)
+$steps | ConvertTo-Json -Compress
+""".replace("OUT_DIR", str(tmp_path).replace("'", "''")),
+    )
+    assert result == {
+        "written": ["stand-in.exe.png"],
+        "missingGameWritesNothing": True,
+        "unchangedGameIsNotReadAgain": 0,
+        "loadedSize": "96x96",
+        "fileNotHeldOpen": True,
     }

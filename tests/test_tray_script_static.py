@@ -1366,7 +1366,7 @@ def test_tray_menu_renderer_uses_bounded_chip_layout() -> None:
         "function Invoke-TrayMenuPulseInvalidation",
         1,
     )[0]
-    menu_creation_section = script.split("$menu = New-Object System.Windows.Forms.ContextMenuStrip", 1)[1].split(
+    menu_creation_section = script.split("$menu = New-Object TileMenuStrip", 1)[1].split(
         "# ─── HEADER ───",
         1,
     )[0]
@@ -5012,3 +5012,87 @@ def test_background_load_cues_are_wired_without_touching_the_governor() -> None:
     renderer = script.split("bool showsLoadCue = !showsHoverDetail", 1)[1].split("return;", 1)[0]
     assert "if (textRect.X + labelWidth + 12 <= cueChipX - 8)" in renderer
     assert "textRect.X + labelWidth + cueWidth <= chipRight - 8" in renderer
+
+
+def test_root_menu_squares_keep_every_item_an_ordinary_menu_item() -> None:
+    """The squares are a layout, not new controls.
+
+    Clicks, flyouts, hover detail, the search filter and the recents rebuild
+    all act on menu items, so the root menu stays a ContextMenuStrip whose
+    items are placed by `TileMenuStrip`; nothing replaces the items.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    strip = script.split("public class TileMenuStrip : ContextMenuStrip", 1)[1].split(
+        "public static class GameLogo", 1
+    )[0]
+
+    assert "$menu = New-Object TileMenuStrip" in script
+    assert "public override System.Windows.Forms.Layout.LayoutEngine LayoutEngine { get { return Engine; } }" in strip
+    assert "private static readonly TileEngine Engine = new TileEngine();" in strip
+    assert "protected override Padding DefaultPadding { get { return new Padding(0, 2, 0, 2); } }" in strip
+    # One pass serves the size the menu asks for and the placement.
+    assert strip.count("Arrange(false)") == 2
+    assert strip.count("Arrange(true)") == 1
+    # A square is a root menu item only: the same names are used inside flyouts.
+    assert "!(item.Owner is TileMenuStrip)" in strip
+    for name in ("__profile_menu_item__", "__game_group_row__", "__flyout_command__", "__menu_command__"):
+        assert f'name == "{name}"' in strip, name
+
+    renderer = script.split("public class DarkThemeRenderer", 1)[1].split("public class TileMenuStrip", 1)[0]
+    assert "if (TileMenuStrip.IsTile(e.Item)) { PaintTile(g, (ToolStripMenuItem)e.Item); return; }" in renderer
+    for handler in ("OnRenderItemCheck", "OnRenderItemImage", "OnRenderItemText", "OnRenderArrow"):
+        body = renderer.split(f"protected override void {handler}(", 1)[1].split("protected override void", 1)[0]
+        assert "TileMenuStrip.IsTile(e.Item)" in body, handler
+    # A checked square does not join the pulse: its edge and dot are still.
+    assert "return menuItem != null && menuItem.Checked && !TileMenuStrip.IsTile(item);" in renderer
+
+
+def test_root_menu_ends_with_one_band_of_commands_then_the_status_strip() -> None:
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tail = script.split("$menu.Items.Add($actionsMenu) | Out-Null", 1)[1].split(
+        "$script:notifyIcon.ContextMenuStrip = $menu", 1
+    )[0]
+    added = [line.strip() for line in tail.splitlines() if line.strip().startswith("$menu.Items.Add(")]
+
+    assert added == [
+        "$menu.Items.Add($settingsMenu) | Out-Null",
+        "$menu.Items.Add($restartItem) | Out-Null",
+        "$menu.Items.Add($aboutItem) | Out-Null",
+        "$menu.Items.Add($exitItem) | Out-Null",
+        "$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null",
+        "$menu.Items.Add($script:statusBarItem) | Out-Null",
+    ]
+    for item in ("$restartItem", "$aboutItem", "$exitItem"):
+        assert f'{item}.AccessibleName = "__menu_command__"' in tail, item
+
+
+def test_game_logos_come_from_this_pc_only() -> None:
+    """Logos are read from installed games or supplied by the user; none ship.
+
+    The repository is public and the logos are other companies' artwork, so
+    the tray carries no logo files and fetches none: it reads each installed
+    game's icon out of its executable into the user's own settings folder.
+    """
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    logo_class = script.split("public static class GameLogo", 1)[1].split("public class DarkColorTable", 1)[0]
+    logo_functions = script.split("# GAME LOGOS ON THE MENU'S SQUARES", 1)[1].split(
+        "function Update-TrayRecentMenuSection", 1
+    )[0]
+
+    for source in (logo_class, logo_functions):
+        for forbidden in ("http", "WebClient", "Invoke-WebRequest", "Invoke-RestMethod", "System.Net"):
+            assert forbidden not in source, forbidden
+    assert "PrivateExtractIcons(executable, 0, 256, 256, icons, ids, 1, 0)" in logo_class
+    assert "System.IO.FileAttributes.ReparsePoint" in logo_class
+    assert "System.Threading.Tasks.Task.Run(" in logo_class
+    assert 'Join-Path (Join-Path (Get-TrayConfigDir) "game-logos") $name' in logo_functions
+    # The user's own picture is looked for first.
+    assert (
+        "@((Get-TrayGameLogoPath -GameGroup $GameGroup), (Get-TrayGameLogoPath -GameGroup $GameGroup -FromExecutable))"
+        in logo_functions
+    )
+    # The backend is asked once, with the read-only games listing, off the UI thread.
+    assert '-ArgumentList (Get-AbsoBackendArgs -CommandArgs @("games", "--json"))' in logo_functions
+    assert "WaitForExit" not in logo_functions
+    assert "Start-Sleep" not in logo_functions
+    assert not list((REPO_ROOT / "abso" / "tray").rglob("game-logos"))

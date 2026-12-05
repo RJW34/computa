@@ -8,6 +8,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-05 - tray menu as squares)
+- The tray menu shows squares instead of rows. Each recent profile, each game
+  and each command (Actions, Settings, Restart Tray, About, Exit) is a square;
+  the RECENT and category headers stay as full-width lines and split the
+  squares into their sections, one category per band, five squares to a row.
+  The commands share one band at the bottom and the status strip sits under
+  them. A square shows the game's mark, its name, and for a recent or a
+  favorite the variant; the active profile's square and its game's square
+  carry an accent edge and a dot, and a square that opens a list of choices
+  has a corner mark.
+- Every square is still an ordinary menu item, so clicks, the choice lists,
+  hover detail, search and the recent list work as before. A game's choices
+  now open under its square (over it when there is more room above) instead
+  of beside the menu.
+- If the menu would be taller than the screen, it uses six smaller squares to
+  a row.
+- Squares show the game's own logo where there is one. The tray reads the
+  icon out of each installed game's executable once per start, in the
+  background, and keeps it as a PNG in `game-logos` beside `tray-config.json`
+  (`<game group>.exe.png`); a game is read again only when its executable is
+  newer. A picture saved there as `<game group>.png` wins over the one read
+  from the game. No logo ships with computa and none is downloaded, so a game
+  that is not installed keeps its drawn mark.
+
+### Fixed (2026-12-05 - tray menu as squares)
+- A failure while choosing which side a choice list opens on is now written
+  to the tray log instead of silently falling back to the default side.
+- The preview tool keeps its hidden menu open while it opens choice lists
+  (the tray places them against the open menu only), pictures each list
+  against the menu, logs the squares' geometry, and shows logos from a folder
+  copied into its sandbox (`-LogoDir`).
+
 ### Changed (2026-12-05 - tray responsiveness)
 - The tray no longer runs at the priority Task Scheduler started it with. A
   task registered with the default priority (7) starts its program at
