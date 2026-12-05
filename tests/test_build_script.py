@@ -713,3 +713,36 @@ def test_installer_payload_does_not_redistribute_npi() -> None:
 
     assert "nvidiaProfileInspector" not in iss
     assert "tools\npi" not in iss
+
+
+def test_installer_refuses_a_backend_that_bundles_personal_themes(tmp_path, monkeypatch, capsys):
+    """PyInstaller bundles every theme folder on disk; the installer must not
+    ship one other than default (a personal pack carries others' artwork)."""
+    dist = tmp_path / "dist" / "computa"
+    themes = dist / "_internal" / "abso" / "tray" / "themes"
+    (themes / "default").mkdir(parents=True)
+    (themes / "default" / "theme.json").write_text("{}", encoding="utf-8")
+    (dist / "computa.exe").write_bytes(b"MZ")
+    iscc_calls = []
+
+    def fake_run(args, **kwargs):
+        iscc_calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build, "cli_dist_dir", lambda: dist)
+    monkeypatch.setattr(build, "cli_exe_path", lambda: dist / "computa.exe")
+    monkeypatch.setattr(build, "_find_iscc", lambda: tmp_path / "ISCC.exe")
+    monkeypatch.setattr(build, "BUILD_DIR", tmp_path / "build")
+    monkeypatch.setattr(build, "DIST_DIR", tmp_path / "dist")
+    monkeypatch.setattr(build.subprocess, "run", fake_run)
+
+    (themes / "personal-pack").mkdir()
+    (themes / "personal-pack" / "art.png").write_bytes(b"png")
+    assert build.build_installer() is False
+    assert "personal-pack" in capsys.readouterr().out
+    assert iscc_calls == []
+
+    (themes / "personal-pack" / "art.png").unlink()
+    (themes / "personal-pack").rmdir()
+    assert build.build_installer() is True
+    assert len(iscc_calls) == 1

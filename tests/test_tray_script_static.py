@@ -5088,3 +5088,11 @@ def test_game_logos_come_from_this_pc_only() -> None:
     assert "WaitForExit" not in logo_functions
     assert "Start-Sleep" not in logo_functions
     assert not list((REPO_ROOT / "abso" / "tray").rglob("game-logos"))
+
+
+def test_tray_shows_the_release_version() -> None:
+    """The tray's version is the package's, so testers see one number."""
+    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    version_ns: dict = {}
+    exec((REPO_ROOT / "abso" / "__version__.py").read_text(encoding="utf-8"), version_ns)
+    assert f'$script:AppVersion = "{version_ns["__version__"]}"' in script

@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
+### Fixed (2026-12-05 - release 1.2.0)
+- The tray and the package report one version, 1.2.0; the tray header said
+  2.5.0 while the installer and `update-check` said 1.1.0.
+- `build.py installer` refuses to package a backend that bundles a theme
+  pack other than `default`, so a build from a working folder with a
+  personal pack cannot ship it.
+- `docs/RELEASING.md`: both version strings, the real asset names, and
+  updating by running the new `computa-setup.exe` over the installed copy.
+
 ### Added (2026-12-05 - logos from shortcuts)
 - A game the backend has no detection rule for, such as one a user wrote
   their own profile for (Valorant, League of Legends, Apex Legends, PUBG),

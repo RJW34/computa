@@ -854,6 +854,18 @@ def build_installer() -> bool:
         shutil.copy2(source, dest)
         backend_files += 1
 
+    # PyInstaller bundles every theme folder on disk into _internal, so a
+    # build from a working folder with a personal theme pack would ship it.
+    # The public installer carries the default theme only.
+    bundled_themes = payload / "_internal" / "abso" / "tray" / "themes"
+    extra_themes = sorted(
+        path.name for path in bundled_themes.iterdir() if path.is_dir() and path.name != "default"
+    ) if bundled_themes.exists() else []
+    if extra_themes:
+        print(f"  The backend build bundles theme packs other than default: {', '.join(extra_themes)}")
+        print("  Build releases from a clean clone (docs/RELEASING.md); nothing was packaged.")
+        return False
+
     tray_source = ROOT_DIR / "abso" / "tray"
     count = 0
     for source, relative in _installer_payload_tray_files(tray_source):

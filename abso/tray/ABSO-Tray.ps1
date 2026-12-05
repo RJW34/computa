@@ -2491,7 +2491,8 @@ function Sync-TrayBackendProfileState {
     }
 }
 
-$script:AppVersion = "2.5.0"
+# The release version, the same as abso/__version__.py (a test holds them equal).
+$script:AppVersion = "1.2.0"
 
 Write-TrayLog "ABSO backend resolved: $(Get-AbsoBackendCommandLine -CommandArgs @('--version'))"
 
