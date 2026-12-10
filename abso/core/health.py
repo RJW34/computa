@@ -299,6 +299,14 @@ def _build_tray_runtime_marker_check(
     """Compare the running tray marker with installed tray scripts/modules."""
     marker_path = root_dir / "tray-runtime.json"
     installed_tray_dir = root_dir / "abso" / "tray"
+    if not (installed_tray_dir / "ABSO-Tray.ps1").exists():
+        # Split layout (v1.3.0+): mutable user data stays in LocalAppData while
+        # binaries and tray scripts live under %ProgramFiles%\computa.
+        from abso.core.app_paths import app_install_dir
+
+        split_tray_dir = app_install_dir(prefer_existing_legacy=False) / "abso" / "tray"
+        if (split_tray_dir / "ABSO-Tray.ps1").exists():
+            installed_tray_dir = split_tray_dir
     installed_script = installed_tray_dir / "ABSO-Tray.ps1"
     running = bool(tray_runtime.get("running_after"))
     warnings: list[str] = []

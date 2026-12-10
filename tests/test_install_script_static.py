@@ -148,6 +148,8 @@ def test_installer_iss_contract() -> None:
     # Elevated install under %ProgramFiles%\computa (Admin-only write ACLs)
     # so elevated scheduled tasks never execute user-writable scripts.
     assert "PrivilegesRequired=admin" in text
+    assert "ArchitecturesAllowed=x64compatible" in text
+    assert "ArchitecturesInstallIn64BitMode=x64compatible" in text
     assert r"DefaultDirName={autopf}\computa" in text
     assert "ChangesEnvironment=yes" in text
     assert r"AppMutex=Global\ABSO_Tray_SingleInstance_v2" in text
