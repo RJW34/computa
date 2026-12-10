@@ -8,6 +8,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-10
+
+### Changed
+- **Redesigned Quick Panel popup:** Replaced the retro-HUD neon rails, corner
+  brackets, animated light sweeps, and colliding active/thermometer indicators
+  with a clean, human-oriented Windows 11 card (`368 px` wide, Segoe UI
+  typography, crisp `38x38` cached game artwork, plain headers, minimal vector
+  close button, and one balanced rounded status pill).
+- **Startup Quick Panel auto-hide:** The initial bottom-right Quick Panel popup
+  now automatically dismisses after 5 seconds (pausing while hovered or dragged)
+  while preserving `showQuickPanel` in `tray-config.json`.
+
+### Fixed
+- **Profile display titles across tray menu and Quick Panel:** Moved
+  `Format-TrayDisplayCopy` and `Format-TrayUserFacingText` into `ABSO-Tray.ps1`
+  before `ABSO-Catalog.ps1` loads so profile titles and variants render cleanly
+  (e.g., `Overwatch 2` / `Streaming G-SYNC (HDR)`) instead of falling back to
+  raw slugs.
+- **64-bit Program Files installer & split-layout health check:** Added
+  `ArchitecturesAllowed=x64compatible` and
+  `ArchitecturesInstallIn64BitMode=x64compatible` to `scripts/installer.iss` and
+  updated `health.py` to check `%ProgramFiles%\computa\abso\tray` in split
+  installs.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

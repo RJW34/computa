@@ -2314,12 +2314,11 @@ def test_profile_surfaces_use_game_identity_accent_colors() -> None:
 
     assert "$gameColor = if (Get-Command Get-GameAccentColor" in quick_panel
     assert "Get-GameAccentColor -GameGroup $gameGroup -FallbackColor $catColor" in quick_panel
-    assert "$capCardColor = $gameColor" in quick_panel
-    assert "New-QuickPanelGameMedallionBitmap `" in quick_panel
+    assert "$capCardAccent  = $gameColor" in quick_panel
+    assert "New-QuickPanelCardArtwork `" in quick_panel
     assert "-GameGroup $gameGroup `" in quick_panel
     assert "-Color $gameColor `" in quick_panel
     assert "-Category $catName `" in quick_panel
-    assert "-ActiveBadge:$isActive `" in quick_panel
 
 
 def test_profile_menu_hover_handlers_are_layout_stable() -> None:
@@ -3163,101 +3162,27 @@ def test_progress_overlay_dismiss_action_uses_close_icon_button() -> None:
     assert "$script:ProgressDismissImage.Dispose()" in close_section
 
 
-def test_quick_panel_uses_game_marks_and_active_pulse() -> None:
-    """Favorites quick panel should show game marks, not generic category placeholders."""
+def test_quick_panel_uses_game_artwork_and_clean_card_layout() -> None:
+    """Quick panel should use real game artwork (with clean vector fallback) and native typography."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert "Get-QuickPanelGameGroup" in script
-    assert "function New-QuickPanelGameMedallionBitmap" in script
+    assert "function New-QuickPanelCardArtwork" in script
+    assert "Get-TrayGameLogo -GameGroup $GameGroup" in script
     assert "New-GameBitmap -GameGroup $GameGroup" in script
-    assert "New-ActiveGameBitmap `" in script
-    assert '[string]$ModeBadge = ""' in script
-    assert "[switch]$FavoriteBadge" in script
-    assert "[switch]$PendingApplyBadge" in script
-    assert "[switch]$WindowsRestartBadge" in script
-    assert "[switch]$VerificationBadge" in script
-    assert "[switch]$EmptyBadge" in script
-    assert "$g.DrawArc($arcPen, 2, 2, 26, 26, 210, 56)" in script
-    assert "$g.DrawImage($mark, (New-Object System.Drawing.Rectangle(7, 7, 16, 16)))" in script
-    assert '$mark = New-ActionBitmap -Action "QuickPanel" -Color $Color' in script
-    assert "$g.DrawLine($emptyBadgePen, [float]23.0, [float]24.5, [float]26.0, [float]24.5)" in script
-    assert "$iconBox.Size = New-Object System.Drawing.Size(30, 30)" in script
-    assert "$iconBox.Image = New-QuickPanelGameMedallionBitmap" in script
-    assert "QuickPanelPulseTimer" in script
-    assert "QuickPanelPulseFrame" in script
-    assert "$target.Invalidate()" in script
-    assert "[void]$script:QuickPanelPulseTargets.Add($form)" in script
-    quick_medallion_section = script.split("function New-QuickPanelGameMedallionBitmap", 1)[1].split(
-        "# ============================================================================\n# PUBLIC: Show-QuickPanel",
-        1,
-    )[0]
-    assert "-ModeBadge $ModeBadge `" in quick_medallion_section
-    assert "-FavoriteBadge ([bool]$FavoriteBadge) `" in quick_medallion_section
-    assert "-PendingApplyBadge ([bool]$PendingApplyBadge) `" in quick_medallion_section
-    assert "-WindowsRestartBadge ([bool]$WindowsRestartBadge) `" in quick_medallion_section
-    assert "-VerificationBadge ([bool]$VerificationBadge)" in quick_medallion_section
-    assert 'if ($EmptyBadge -and (Get-Command New-ActionBitmap -ErrorAction SilentlyContinue)) {' in quick_medallion_section
-    assert "New-FavoriteGameBitmap `" in quick_medallion_section
-    assert "New-GameSyncBadgeBitmap `" in quick_medallion_section
-    assert "New-CategoryBitmap -Category $Category -Color $Color" in quick_medallion_section
-    card_loop_section = script.split("# Profile cards", 1)[1].split(
-        "# DWM rounded corners",
-        1,
-    )[0]
-    assert '$modeBadge = if ("$($entry.Id)" -match \'(?i)capture\' -or $variant -match \'(?i)capture\')' in card_loop_section
-    assert 'elseif ($variant -match \'(?i)\\bHDR\\b\' -or "$($entry.Id)" -match \'(?i)-hdr($|-)\' )' in card_loop_section
-    assert '"$($entry.Kind)" -eq "favorite"' in card_loop_section
-    assert '(@($Favorites) | ForEach-Object { "$_" }) -contains "$($entry.Id)"' in card_loop_section
-    assert '$emptyBadge = ("$($entry.Kind)" -eq "empty" -and "$($entry.Id)" -eq "__quick_panel_empty__")' in card_loop_section
-    assert "-EmptyBadge:$emptyBadge" in card_loop_section
-    assert "$pendingApplyBadge = ($isActive -and -not [string]::IsNullOrWhiteSpace($ActivePendingApplyText))" in card_loop_section
-    assert "$windowsRestartBadge = ($isActive -and -not [string]::IsNullOrWhiteSpace($ActiveWindowsRestartText))" in card_loop_section
-    assert "$verificationBadge = (" in card_loop_section
-    assert "-not [string]::IsNullOrWhiteSpace($ActiveVerificationText)" in card_loop_section
-    assert '-not $pendingApplyBadge -and' in card_loop_section
-    assert '-not $windowsRestartBadge -and' in card_loop_section
-    assert '-not $verificationBadge' in card_loop_section
-    assert '$chipText = "MISSING"' in card_loop_section
-    assert "-ModeBadge $modeBadge `" in card_loop_section
-    assert "-FavoriteBadge:$favoriteBadge `" in card_loop_section
-    assert "-PendingApplyBadge:$pendingApplyBadge `" in card_loop_section
-    assert "-WindowsRestartBadge:$windowsRestartBadge `" in card_loop_section
-    assert "-VerificationBadge:$verificationBadge `" in card_loop_section
+    assert "New-CategoryBitmap -Category $Category -Color $Color" in script
+    assert "function New-QuickPanelRoundedPath" in script
+    assert "$iconBox.Size = New-Object System.Drawing.Size(38, 38)" in script
+    assert "$iconBox.Image = New-QuickPanelCardArtwork" in script
+    assert "Segoe UI Variable" in script
+    assert "Bahnschrift SemiBold Condensed" not in script
 
 
-def test_quick_panel_surface_has_ambient_header_sweep() -> None:
-    """The quick panel shell should animate even when no card is active."""
+def test_quick_panel_close_affordance_uses_minimal_vector_button() -> None:
+    """Quick panel close button should be a clean vector X with quiet hover fill."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
-    paint_section = script.split("$form.Add_Paint({", 1)[1].split(
-        "# Header eyebrow",
-        1,
-    )[0]
-    assert "Ambient header sweep" in paint_section
-    assert "$ambientAlpha = [int](42 + (30 * ([Math]::Sin($script:QuickPanelPulseFrame / 5.0) + 1.0)))" in paint_section
-    assert "$ambientX = $padX + (($script:QuickPanelPulseFrame * 6) % [Math]::Max(1, ($capW - ($padX * 2) - 70)))" in paint_section
-    assert "[System.Drawing.Color]::FromArgb($ambientAlpha, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B), 1.0" in paint_section
-    assert "$g.DrawLine($ambientPen, $ambientX, ($padTop + $headerHeight - 8)," in paint_section
-    assert "[Math]::Min(($capW - $padX), ($ambientX + 54)), ($padTop + $headerHeight - 8))" in paint_section
-    assert "[void]$script:QuickPanelPulseTargets.Add($form)" in script
-
-
-def test_quick_panel_close_affordance_uses_generated_icon() -> None:
-    """Quick panel close should use tray action art, not a raw text X."""
-    script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
-    close_section = script.split("# Close affordance - generated icon button", 1)[1].split(
-        "# Profile cards",
-        1,
-    )[0]
-
-    assert "function Set-QuickPanelPictureImageSafe" in script
-    assert "$oldImage = $PictureBox.Image" in script
-    assert "$oldImage.Dispose()" in script
-    assert "$closeBox = New-Object System.Windows.Forms.PictureBox" in close_section
-    assert '$closeBox.Image     = New-ActionBitmap -Action "Close" -Color $script:QPPalette.Lagoon' in close_section
-    assert '$toolTip.SetToolTip($closeBox, "Close Quick Panel")' in close_section
-    assert "$closeBox.Add_Click({ Close-QuickPanel })" in close_section
-    assert 'Set-QuickPanelPictureImageSafe -PictureBox $this -Image (New-ActionBitmap -Action "Close" -Color $qpPaper)' in close_section
-    assert 'Set-QuickPanelPictureImageSafe -PictureBox $this -Image (New-ActionBitmap -Action "Close" -Color $qpLagoon)' in close_section
-    assert "$form.Controls.Add($closeBox)" in close_section
+    assert "$closeBtn = New-Object System.Windows.Forms.Panel" in script
+    assert "$closeBtn.Add_Click({ Close-QuickPanel })" in script
+    assert '$toolTip.SetToolTip($closeBtn, "Close")' in script
     assert "$closeLabel = New-Object System.Windows.Forms.Label" not in script
     assert "$closeLabel.Text      = [string][char]0x00D7" not in script
 
@@ -3326,129 +3251,30 @@ def test_menu_rows_set_their_own_text_mode() -> None:
     assert "g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;" in row_start
 
 
-def test_quick_panel_pulsed_controls_are_double_buffered() -> None:
-    """Every control the pulse timer repaints is buffered, so nothing drops out mid-paint."""
+def test_quick_panel_controls_are_double_buffered() -> None:
+    """Every custom-painted Quick Panel control is double-buffered to avoid flicker."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
-    for control in ("$form", "$headerChip", "$card"):
+    for control in ("$form", "$closeBtn", "$card"):
         assert f"Enable-QuickPanelDoubleBuffer -Control {control}" in script
 
 
-def test_quick_panel_cards_show_text_status_chips_without_overlap() -> None:
-    """Quick panel cards should expose active/variant/favorite state as clipped text chips."""
+def test_quick_panel_cards_show_single_clean_status_pill() -> None:
+    """Quick panel cards should show one human-readable status pill and clear tooltips."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert "function Get-QuickPanelCardChipText" in script
     assert "function Get-QuickPanelCardTooltipText" in script
-    assert '[bool]$PendingApply = $false' in script
-    assert '[bool]$WindowsRestart = $false' in script
-    assert '[bool]$VerificationInProgress = $false' in script
-    assert 'return "RESTART"' in script
-    assert 'return "FIX"' in script
-    assert 'return "PENDING"' not in script
-    assert 'return "CHECK"' in script
-    assert 'return "ACTIVE"' in script
-    assert 'return "EMPTY"' in script
-    assert '$chipText = "MISSING"' in script
-    assert 'return "INFO"' not in script
-    assert "function Get-QuickPanelCompactChipText" in script
-    assert 'return (Get-QuickPanelCompactChipText -Text "$($Profile.Variant)")' in script
-    assert 'return (Get-QuickPanelCompactChipText -Text "$($Profile.SyncMode)")' in script
-    assert 'return (Format-QuickPanelDisplayCopy -Text "$($Profile.Variant)")' not in script
-    assert 'return (Format-QuickPanelDisplayCopy -Text "$($Profile.SyncMode)")' not in script
-    assert "'(?i)capture' { return \"CAPTURE\" }" in script
-    assert "'(?i)console[-\\s]?parity' { return \"CONSOLE\" }" in script
-    assert "'(?i)g[-\\s]?sync' { return \"G-SYNC\" }" in script
-    assert "'(?i)no\\s*sync' { return \"NO SYNC\" }" in script
-    assert "if ($upper.Length -gt 8) { return $upper.Substring(0, 8) }" in script
-    assert 'function Format-QuickPanelDisplayCopy' in script
-    assert 'function Format-QuickPanelUserFacingText' in script
-    assert 'return "FAV"' in script
-    assert '[string]$ActivePendingApplyText = ""' in script
-    assert '[string]$ActiveWindowsRestartText = ""' in script
-    assert '[string]$ActiveVerificationText = ""' in script
-    assert '[void]$parts.Add("Status: Windows restart required")' in script
-    assert '[void]$parts.Add("$($ActiveWindowsRestartText.Trim()) needs a Windows restart to finish.")' in script
-    assert '[void]$parts.Add("Status: pending profile fixes available")' in script
-    assert '[void]$parts.Add("Click applies pending profile fixes for $($ActivePendingApplyText.Trim()).")' in script
-    assert '[void]$parts.Add("Status: checking profile state")' in script
-    assert '[void]$parts.Add("Verifier is reading current settings before showing fixes or reapply.")' in script
-    assert '[void]$parts.Add("Status: active profile")' in script
-    assert '[void]$parts.Add("Status: favorite shortcut")' in script
-    assert '[void]$parts.Add("Status: no quick profiles")' in script
-    assert '[void]$parts.Add("No active profile or favorite shortcuts are available.")' in script
-    assert '[void]$parts.Add("Status: profile reference missing")' in script
-    assert '[void]$parts.Add("This saved profile id is not in the current profile list.")' in script
-    empty_tooltip_section = script.split('if ("$Kind" -eq "empty") {', 1)[1].split(
-        'elseif ($Disabled) {',
-        1,
-    )[0]
-    assert '[void]$parts.Add("Status: Windows restart required")' in empty_tooltip_section
-    assert '[void]$parts.Add("Status: pending profile fixes available")' in empty_tooltip_section
-    assert '[void]$parts.Add("Status: checking profile state")' in empty_tooltip_section
-    assert '[void]$parts.Add("Status: profile reference missing")' in empty_tooltip_section
-    assert '[void]$parts.Add("Status: empty panel")' not in script
-    assert '[void]$parts.Add("No profile will apply from this card.")' not in script
-    assert '[void]$parts.Add("Status: disabled shortcut")' in script
-    assert '[void]$parts.Add("This card will not apply a profile.")' in script
-    assert '[void]$parts.Add("Status: unavailable")' not in script
-    assert '[void]$parts.Add("Click checks current state first; fixes or reapplies only if needed.")' in script
-    assert "Click to verify or repair this active profile." not in script
+    assert '$pillText = "Active"' in script
+    assert '$pillText = "Restart PC"' in script
+    assert '$pillText = "Fix needed"' in script
+    assert '$pillText = "Checking"' in script
+    assert '$pillText = "Apply"' in script
     assert '$script:QuickPanelToolTip = $toolTip' in script
     assert "$form.Add_Disposed({ Clear-QuickPanelToolTip })" in script
-    assert "$capHeaderChipFont = $script:QPFont_Eyebrow" in script
-    assert "$g.DrawString($capHeaderChipText, $capHeaderChipFont" in script
-    assert "$g.DrawString($capHeaderChipText, $script:QPFont_Eyebrow" not in script
-    assert "$chipText = Get-QuickPanelCardChipText `" in script
-    assert "-PendingApply $pendingApplyBadge `" in script
-    assert "-WindowsRestart $windowsRestartBadge `" in script
-    assert "-VerificationInProgress $verificationBadge" in script
-    assert "$tooltipText = Get-QuickPanelCardTooltipText `" in script
-    assert "-ActivePendingApplyText $ActivePendingApplyText `" in script
-    assert "-ActiveWindowsRestartText $ActiveWindowsRestartText `" in script
-    assert "-ActiveVerificationText $ActiveVerificationText" in script
     assert "$toolTip.SetToolTip($card, $tooltipText)" in script
     assert "$toolTip.SetToolTip($iconBox, $tooltipText)" in script
-    assert "$capCardChip = $chipText" in script
-    assert '$stateRailKind = if ($pendingApplyBadge) {' in script
-    assert '"fix"' in script
-    assert 'elseif ($windowsRestartBadge) {' in script
-    assert '"restart"' in script
-    assert 'elseif ($verificationBadge) {' in script
-    assert '"check"' in script
-    assert 'elseif ($emptyBadge -or $isDisabled) {' in script
-    assert '"missing"' in script
-    assert 'elseif ($favoriteBadge) {' in script
-    assert '"favorite"' in script
-    assert '$capStateRailKind = $stateRailKind' in script
-    assert '$capStateRailColor = $stateRailColor' in script
-    assert "# Right state rail: non-layout visual state channel for active/fix/restart/check cards." in script
-    assert "$railX = $s.Width - 11" in script
-    assert "$railTop = 26" in script
-    assert "$railHeight = [Math]::Max(18, ($s.Height - 34))" in script
-    assert '$capStateRailKind -in @("fix", "restart", "check", "active")' in script
-    assert '$capStateRailKind -in @("fix", "restart", "check")' in script
-    assert '$scanY = $railTop + (($script:QuickPanelPulseFrame * 3) % [Math]::Max(1, $railHeight))' in script
-    assert '$g.DrawLine($scanPen, ($railX - 4), $scanY, ($railX + 6), $scanY)' in script
-    assert "$panelWidth   = 440" in script
-    assert "$chipRect = New-Object System.Drawing.Rectangle(($s.Width - 96), 8, 72, 15)" in script
-    assert "$chipRect = New-Object System.Drawing.Rectangle(($s.Width - 82), 8, 58, 15)" not in script
-    assert "$chipFormat.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter" in script
-    assert "$chipFormat.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap" in script
-    assert "$chipTextRect = New-Object System.Drawing.RectangleF(" in script
-    assert "$g.DrawString($capCardChip, $capChipFont, $chipBrush, $chipTextRect, $chipFormat)" in script
-    assert "$g.DrawString($capCardChip, $capChipFont, $chipBrush, $chipRect, $chipFormat)" not in script
-    assert "$sweepAlpha = [int](55 + (30 * ([Math]::Sin($script:QuickPanelPulseFrame / 4.0) + 1.0)))" in script
-    assert "$g.DrawLine($sweepPen, 6, 1, ($s.Width - 10), 1)" in script
-    assert '$nameLabel.Text      = if ($entry.Profile -and -not [string]::IsNullOrWhiteSpace("$($entry.Profile.Name)")) {' in script
-    assert 'Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Name)"' in script
-    assert 'Format-QuickPanelUserFacingText -Text "$($entry.Id)"' in script
-    assert '$nameLabel.Text      = $entry.Profile.Name' not in script
-    assert "$nameLabel.Size      = New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 152), 20)" in script
-    assert 'Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Sub)"' in script
-    assert 'Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Cat)"' in script
-    assert '$subText = if ($entry.Profile.Sub) { $entry.Profile.Sub } else { $entry.Profile.Cat }' not in script
-    assert "$subLabel.Size      = if ($isDisabled)" in script
-    assert "New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 76), 32)" in script
-    assert "New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 72), 16)" in script
+    assert "$panelWidth   = 368" in script
+    assert "Format-QuickPanelDisplayCopy" in script
+    assert "Format-QuickPanelUserFacingText" in script
 
 
 def test_quick_panel_pins_active_profile_before_favorites() -> None:
@@ -3460,16 +3286,13 @@ def test_quick_panel_pins_active_profile_before_favorites() -> None:
     assert "if ($Profiles -and $Profiles.Contains($fav))" in script
     assert "if ($panelProfiles.Count -ge $maxQuickPanelCards) { break }" in script
     assert "$panelProfiles.Count -eq 0" in script
-    assert "$favProfiles.Count -eq 0" not in script
-    assert '$emptyEyebrowText = if ($emptyPanel)' in script
-    assert '"QUICK PANEL / EMPTY"' in script
-    assert '"PROFILE LIST / MISSING"' in script
-    assert '"PROFILE CATALOG / EMPTY"' not in script
-    assert '"ACTIVE / QUICK LAUNCH"' in script
+    assert '"Active Profile"' in script
+    assert '"Favorite Profiles"' in script
+    assert '"Quick Profiles"' in script
 
 
-def test_quick_panel_header_chip_summarizes_visible_state() -> None:
-    """Quick Panel header should summarize rendered cards without stale generic copy."""
+def test_quick_panel_header_helper_summarizes_visible_state() -> None:
+    """Quick Panel summary helper preserves concise state labels."""
     script = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert "function Get-QuickPanelHeaderChipText" in script
     assert '$firstEntry = if ($visibleCount -gt 0) { $PanelProfiles[0] } else { $null }' in script
@@ -3478,21 +3301,16 @@ def test_quick_panel_header_chip_summarizes_visible_state() -> None:
     assert 'return "EMPTY"' in script
     assert 'if ($extraCount -gt 0) { return "ACTIVE +$extraCount" }' in script
     assert 'return "ACTIVE"' in script
-    assert 'if ($visibleCount -eq 1) { return "1 FAVORITE" }' in script
-    assert 'return "$visibleCount FAVORITES"' in script
-    assert "$headerChipText = Get-QuickPanelHeaderChipText `" in script
-    assert "-PanelProfiles @($panelProfiles) `" in script
-    assert "-EmptyPanel:$emptyPanel `" in script
-    assert "-HasPinnedActiveProfile:$hasPinnedActiveProfile" in script
-    assert '$headerChip.Tag       = "__quick_panel_header_chip__"' in script
-    assert "$eyebrow.Size      = New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 124), 14)" in script
-    assert "$headerChip.Size      = New-Object System.Drawing.Size(84, 17)" in script
-    assert '$toolTip.SetToolTip($headerChip, "Quick Panel summary: $headerChipText")' in script
-    assert '[void]$script:QuickPanelPulseTargets.Add($headerChip)' in script
-    assert '$sweepX = 4 + (($script:QuickPanelPulseFrame * 3) % [Math]::Max(1, ($s.Width - 26)))' in script
-    assert "$capHeaderChipFont = $script:QPFont_Eyebrow" in script
-    assert "$g.DrawString($capHeaderChipText, $capHeaderChipFont" in script
-    assert "$g.DrawString($capHeaderChipText, $script:QPFont_Eyebrow" not in script
+
+
+def test_format_tray_display_copy_is_defined_before_catalog_loads() -> None:
+    """ABSO-Catalog.ps1 formats profile names at load time, so Format-TrayDisplayCopy must load first."""
+    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    assert "function Format-TrayDisplayCopy" in tray
+    assert "function Format-TrayUserFacingText" in tray
+    assert tray.index("function Format-TrayDisplayCopy") < tray.index(
+        '. (Join-Path $script:ScriptDir "ABSO-Catalog.ps1")'
+    )
 
 
 def test_quick_panel_paint_uses_valid_drawing_constructors() -> None:
@@ -3520,10 +3338,10 @@ def test_quick_panel_empty_rebuild_renders_disabled_empty_state() -> None:
     assert "GameGroup = $emptyGameGroup" in script
     assert 'Kind = "empty"' in script
     assert "Disabled = $true" in script
-    assert '"QUICK PANEL / EMPTY"' in script
-    assert '"PROFILE LIST / MISSING"' in script
+    assert '"Quick Profiles"' in script
+    assert '"Saved Profile Missing"' in script
     assert '"PROFILE CATALOG / EMPTY"' not in script
-    assert "$cardHeight   = if ($emptyPanel) { 70 } else { 56 }" in script
+    assert "$cardHeight   = if ($emptyPanel) { 68 } else { 62 }" in script
     assert '$card.Cursor   = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }' in script
     assert "if (-not $isDisabled) {" in script
     assert "$script:QuickPanelEmptyState = $emptyPanel" in script
@@ -5118,3 +4936,18 @@ def test_tray_shows_the_release_version() -> None:
     version_ns: dict = {}
     exec((REPO_ROOT / "abso" / "__version__.py").read_text(encoding="utf-8"), version_ns)
     assert f'$script:AppVersion = "{version_ns["__version__"]}"' in script
+
+
+def test_startup_quick_panel_auto_hides_after_five_seconds() -> None:
+    """The initial startup Quick Panel should auto-dismiss after 5s unless hovered/dragged."""
+    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    startup_block = tray.split("if ($script:TrayConfig.showQuickPanel) {", 1)[1].split("}", 1)[0]
+    assert "-AutoHideMs 5000" in startup_block
+
+    qp = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
+    assert "[int]$AutoHideMs = 0," in qp
+    assert "function Stop-QuickPanelAutoHideTimer" in qp
+    assert "if ($AutoHideMs -gt 0)" in qp
+    assert "$f.Bounds.Contains([System.Windows.Forms.Cursor]::Position)" in qp
+    close_block = qp.split("function Close-QuickPanel {", 1)[1].split("function Update-QuickPanel {", 1)[0]
+    assert "Stop-QuickPanelAutoHideTimer" in close_block

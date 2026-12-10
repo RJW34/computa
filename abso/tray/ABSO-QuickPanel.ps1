@@ -1,12 +1,8 @@
-# ABSO-QuickPanel.ps1 - v3.0 "Phosphor" retro-gaming HUD quick-launch panel
-#
-# Tron / retro-arcade HUD aesthetic to match ABSO-Notifications.ps1 v5.0.
-# Phosphor cyan accent, Bahnschrift Condensed headlines, Cascadia Code body,
-# CRT scanlines, L-shaped corner brackets, solid Ink-100 label backgrounds
-# (no transparency races).
+# ABSO-QuickPanel.ps1 - Clean Windows 11 quick-launch popup for computa tray
 
 $script:QuickPanelForm    = $null
 $script:QuickPanelFadeTimer = $null
+$script:QuickPanelAutoHideTimer = $null
 $script:QuickPanelVisible = $false
 $script:QuickPanelPulseTimer = $null
 $script:QuickPanelPulseFrame = 0
@@ -14,7 +10,7 @@ $script:QuickPanelPulseTargets = $null
 $script:QuickPanelToolTip = $null
 
 # ============================================================================
-# PHOSPHOR PALETTE (mirrors $script:Penumbra in ABSO-Notifications.ps1)
+# PALETTE & TYPOGRAPHY
 # ============================================================================
 $script:QPPalette = if (Get-Command Get-TrayThemePalette -ErrorAction SilentlyContinue) {
     Get-TrayThemePalette
@@ -28,7 +24,7 @@ else {
         Paper    = [System.Drawing.Color]::FromArgb(255, 225, 244, 240)
         Mist     = [System.Drawing.Color]::FromArgb(255, 148, 183, 182)
         Fog      = [System.Drawing.Color]::FromArgb(255, 95, 127, 127)
-        Lagoon   = [System.Drawing.Color]::FromArgb(255, 0, 245, 212)   # phosphor cyan
+        Lagoon   = [System.Drawing.Color]::FromArgb(255, 0, 245, 212)
         Rule     = [System.Drawing.Color]::FromArgb(70, 0, 245, 212)
     }
 }
@@ -36,6 +32,7 @@ else {
 $script:QPFont_Eyebrow = $null
 $script:QPFont_Title   = $null
 $script:QPFont_Sub     = $null
+$script:QPFont_Pill    = $null
 
 function _QP-Resolve-Font {
     param([string[]]$Families, [float]$Size, [System.Drawing.FontStyle]$Style = [System.Drawing.FontStyle]::Regular)
@@ -53,19 +50,105 @@ function _QP-Resolve-Font {
 
 function _QP-Ensure-Fonts {
     if ($null -ne $script:QPFont_Title) { return }
-    # Bahnschrift SemiBold Condensed for the eyebrow tag (geometric HUD caps).
+    # Clean, native Windows 11 typography (Segoe UI Variable / Segoe UI).
     $script:QPFont_Eyebrow = _QP-Resolve-Font `
-        -Families @("Bahnschrift SemiBold Condensed","Bahnschrift Condensed","Bahnschrift","Segoe UI Semibold") `
-        -Size 7.5 -Style ([System.Drawing.FontStyle]::Bold)
-    # Bahnschrift SemiBold Condensed headline for profile names - matches the
-    # toast Title font family for visual continuity across the two surfaces.
-    $script:QPFont_Title   = _QP-Resolve-Font `
-        -Families @("Bahnschrift SemiBold Condensed","Bahnschrift Condensed","Bahnschrift","Segoe UI Semibold") `
-        -Size 11.5 -Style ([System.Drawing.FontStyle]::Bold)
-    # Cascadia Code for the sub-text - developer mono with slashed zero.
-    $script:QPFont_Sub     = _QP-Resolve-Font `
-        -Families @("Cascadia Code","Cascadia Mono","Consolas") `
-        -Size 8.0 -Style ([System.Drawing.FontStyle]::Regular)
+        -Families @("Segoe UI Variable Text", "Segoe UI Semibold", "Segoe UI") `
+        -Size 8.5 -Style ([System.Drawing.FontStyle]::Bold)
+    $script:QPFont_Title = _QP-Resolve-Font `
+        -Families @("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI") `
+        -Size 10.25 -Style ([System.Drawing.FontStyle]::Bold)
+    $script:QPFont_Sub = _QP-Resolve-Font `
+        -Families @("Segoe UI Variable Text", "Segoe UI") `
+        -Size 8.25 -Style ([System.Drawing.FontStyle]::Regular)
+    $script:QPFont_Pill = _QP-Resolve-Font `
+        -Families @("Segoe UI Variable Text", "Segoe UI Semibold", "Segoe UI") `
+        -Size 7.75 -Style ([System.Drawing.FontStyle]::Bold)
+}
+
+function New-QuickPanelRoundedPath {
+    param(
+        [float]$X,
+        [float]$Y,
+        [float]$Width,
+        [float]$Height,
+        [float]$Radius
+    )
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = [Math]::Min($Radius * 2.0, [Math]::Min($Width, $Height))
+    if ($d -le 0.5) {
+        $path.AddRectangle((New-Object System.Drawing.RectangleF($X, $Y, $Width, $Height)))
+        return $path
+    }
+    $path.AddArc($X, $Y, $d, $d, 180, 90)
+    $path.AddArc(($X + $Width - $d), $Y, $d, $d, 270, 90)
+    $path.AddArc(($X + $Width - $d), ($Y + $Height - $d), $d, $d, 0, 90)
+    $path.AddArc($X, ($Y + $Height - $d), $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
+function New-QuickPanelCardArtwork {
+    <#
+    .SYNOPSIS
+    Returns a clean, crisp 38x38 bitmap for a Quick Panel card, preferring the
+    real cached game logo and falling back gracefully to a clean vector mark.
+    #>
+    param(
+        [string]$GameGroup,
+        [System.Drawing.Color]$Color,
+        [string]$Category = "Other",
+        [switch]$EmptyBadge
+    )
+
+    $size = 38
+    $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    $tileBg = New-Object System.Drawing.SolidBrush -ArgumentList ([System.Drawing.Color]::FromArgb(255, 13, 29, 36))
+    $tileBorder = New-Object System.Drawing.Pen -ArgumentList ([System.Drawing.Color]::FromArgb(40, 255, 255, 255), 1.0)
+    $tilePath = New-QuickPanelRoundedPath -X 0.5 -Y 0.5 -Width ($size - 1.0) -Height ($size - 1.0) -Radius 8.0
+    $art = $null
+    $ownsArt = $false
+    try {
+        $g.FillPath($tileBg, $tilePath)
+        $g.DrawPath($tileBorder, $tilePath)
+
+        # Prefer the real cached game logo used by the main tray menu.
+        if (-not $EmptyBadge -and (Get-Command Get-TrayGameLogo -ErrorAction SilentlyContinue)) {
+            try { $art = Get-TrayGameLogo -GameGroup $GameGroup } catch { $art = $null }
+        }
+        if (-not $art) {
+            if ($EmptyBadge -and (Get-Command New-ActionBitmap -ErrorAction SilentlyContinue)) {
+                $art = New-ActionBitmap -Action "QuickPanel" -Color $Color
+                $ownsArt = $true
+            }
+            elseif (Get-Command New-GameBitmap -ErrorAction SilentlyContinue) {
+                $art = New-GameBitmap -GameGroup $GameGroup -Color $Color -Category $Category
+                $ownsArt = $true
+            }
+            elseif (Get-Command New-CategoryBitmap -ErrorAction SilentlyContinue) {
+                $art = New-CategoryBitmap -Category $Category -Color $Color
+                $ownsArt = $true
+            }
+        }
+
+        if ($art) {
+            $pad = 6
+            $g.DrawImage($art, (New-Object System.Drawing.Rectangle($pad, $pad, ($size - $pad * 2), ($size - $pad * 2))))
+        }
+    }
+    finally {
+        if ($ownsArt -and $art) { try { $art.Dispose() } catch {} }
+        $tilePath.Dispose()
+        $tileBorder.Dispose()
+        $tileBg.Dispose()
+        $g.Dispose()
+    }
+    return $bmp
 }
 
 # ============================================================================
@@ -159,6 +242,14 @@ function Stop-QuickPanelFadeTimer {
         try { $script:QuickPanelFadeTimer.Stop() } catch {}
         try { $script:QuickPanelFadeTimer.Dispose() } catch {}
         $script:QuickPanelFadeTimer = $null
+    }
+}
+
+function Stop-QuickPanelAutoHideTimer {
+    if ($script:QuickPanelAutoHideTimer) {
+        try { $script:QuickPanelAutoHideTimer.Stop() } catch {}
+        try { $script:QuickPanelAutoHideTimer.Dispose() } catch {}
+        $script:QuickPanelAutoHideTimer = $null
     }
 }
 
@@ -546,11 +637,13 @@ function Show-QuickPanel {
         [string]$ActiveManualStepText = "",
         [string]$EmptyMessage = "No active profile or favorites to show.",
         [string]$EmptyProfileId = "",
+        [int]$AutoHideMs = 0,
         [scriptblock]$OnApply
     )
 
     _QP-Ensure-Fonts
     Stop-QuickPanelPulseTimer
+    Stop-QuickPanelAutoHideTimer
 
     if ($script:QuickPanelForm -and -not $script:QuickPanelForm.IsDisposed) {
         try {
@@ -632,20 +725,28 @@ function Show-QuickPanel {
         }
     }
 
-    # Phosphor HUD card dimensions
-    $panelWidth   = 440
-    $cardHeight   = if ($emptyPanel) { 70 } else { 56 }
-    $cardGap      = 6
-    $padX         = 18
-    $padTop       = 14
-    $headerHeight = 38
+    # Clean, compact Windows 11 popup proportions
+    $panelWidth   = 368
+    $cardHeight   = if ($emptyPanel) { 68 } else { 62 }
+    $cardGap      = 8
+    $padX         = 14
+    $padTop       = 12
+    $headerHeight = 30
     $padBottom    = 14
     $panelHeight  = $padTop + $headerHeight + ($panelProfiles.Count * ($cardHeight + $cardGap)) - $cardGap + $padBottom
+
+    $surfaceBg   = [System.Drawing.Color]::FromArgb(255, 11, 22, 27)
+    $cardBgNorm  = [System.Drawing.Color]::FromArgb(255, 16, 32, 39)
+    $cardBgAct   = [System.Drawing.Color]::FromArgb(255, 19, 39, 48)
+    $cardBgHover = [System.Drawing.Color]::FromArgb(255, 25, 50, 61)
+    $textPrimary = [System.Drawing.Color]::FromArgb(255, 236, 245, 243)
+    $textMuted   = [System.Drawing.Color]::FromArgb(255, 146, 173, 174)
+    $textSubtle  = [System.Drawing.Color]::FromArgb(255, 118, 148, 150)
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text             = ""
     $form.FormBorderStyle  = [System.Windows.Forms.FormBorderStyle]::None
-    $form.BackColor        = $script:QPPalette.Ink100
+    $form.BackColor        = $surfaceBg
     $form.Size             = New-Object System.Drawing.Size($panelWidth, $panelHeight)
     $form.StartPosition    = [System.Windows.Forms.FormStartPosition]::Manual
     $form.TopMost          = $true
@@ -662,17 +763,10 @@ function Show-QuickPanel {
     $script:QuickPanelToolTip = $toolTip
     $form.Add_Disposed({ Clear-QuickPanelToolTip })
 
-    $qpInk100 = $script:QPPalette.Ink100
-    $qpInk200 = $script:QPPalette.Ink200
-    $qpInk300 = $script:QPPalette.Ink300
-    $qpPaper = $script:QPPalette.Paper
-    $qpMist = $script:QPPalette.Mist
-    $qpLagoon = $script:QPPalette.Lagoon
-
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $form.Location = New-Object System.Drawing.Point(
-        ($screen.Right - $panelWidth - 18),
-        ($screen.Bottom - $panelHeight - 18)
+        ($screen.Right - $panelWidth - 16),
+        ($screen.Bottom - $panelHeight - 16)
     )
 
     # Drag support
@@ -698,181 +792,94 @@ function Show-QuickPanel {
     })
     $form.Add_MouseUp({ $script:QP_Dragging = $false })
 
-    # Panel surface paint: solid Ink-100, L-corner brackets, outline, left
-    # phosphor rail, hairline rule under the header. Scanlines were removed
-    # because they brightened the form's effective color above pure Ink-100
-    # and made the (still-pure-Ink-100) label backgrounds render as darker
-    # rectangle cards cut into the lighter surface.
+    # Clean, calm dark card surface with a subtle 1px border (no neon rails/brackets/sweeps).
     $capW = $panelWidth
     $capH = $panelHeight
+    $capSurfaceBg = $surfaceBg
     $form.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
-
-        # 1) Solid Ink-100 base (matches Form.BackColor and label backgrounds
-        #    so labels composite invisibly into the surface)
-        $baseBrush = New-Object System.Drawing.SolidBrush -ArgumentList $qpInk100
+        $baseBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capSurfaceBg
         $g.FillRectangle($baseBrush, 0, 0, $capW, $capH)
         $baseBrush.Dispose()
 
-        # 3) Outline (full panel hairline in phosphor cyan at low alpha)
-        $outlineColor = [System.Drawing.Color]::FromArgb(80, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B)
-        $outlinePen = New-Object System.Drawing.Pen -ArgumentList (
-            $outlineColor, 1
-        )
-        $g.DrawRectangle($outlinePen, 0, 0, ($capW - 1), ($capH - 1))
-        $outlinePen.Dispose()
-
-        # 4) Left accent rail - 6px solid phosphor + 1px feather
-        $strokeBrush = New-Object System.Drawing.SolidBrush -ArgumentList $qpLagoon
-        $g.FillRectangle($strokeBrush, 0, 0, 6, $capH)
-        $strokeBrush.Dispose()
-        $featherColor = [System.Drawing.Color]::FromArgb(80, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B)
-        $featherBrush = New-Object System.Drawing.SolidBrush -ArgumentList (
-            $featherColor
-        )
-        $g.FillRectangle($featherBrush, 6, 0, 1, $capH)
-        $featherBrush.Dispose()
-        # Tick perforations every 22px - dark notches across the rail
-        $tickBrush = New-Object System.Drawing.SolidBrush -ArgumentList $qpInk100
-        for ($ty = 14; $ty -lt ($capH - 6); $ty += 22) {
-            $g.FillRectangle($tickBrush, 0, $ty, 6, 1)
-        }
-        $tickBrush.Dispose()
-
-        # 5) L-shaped corner brackets in phosphor cyan (10px arms, 1.6px pen)
-        $bracketLen = 10
-        $bracketPen = New-Object System.Drawing.Pen -ArgumentList $qpLagoon, 1.6
-        # Top-right: |_ shape
-        $bracketPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Flat
-        $bracketPen.EndCap   = [System.Drawing.Drawing2D.LineCap]::Flat
-        $g.DrawLine($bracketPen, ($capW - $bracketLen - 2), 2, ($capW - 2), 2)
-        $g.DrawLine($bracketPen, ($capW - 2), 2, ($capW - 2), ($bracketLen + 2))
-        # Bottom-right: ^| shape
-        $g.DrawLine($bracketPen, ($capW - 2), ($capH - $bracketLen - 2), ($capW - 2), ($capH - 2))
-        $g.DrawLine($bracketPen, ($capW - $bracketLen - 2), ($capH - 2), ($capW - 2), ($capH - 2))
-        # Bottom-left horizontal arm (vertical is the accent rail itself)
-        $g.DrawLine($bracketPen, 6, ($capH - 2), ($bracketLen + 6), ($capH - 2))
-        $bracketPen.Dispose()
-
-        # 6) Header hairline rule beneath the eyebrow heading
-        $rulePen = New-Object System.Drawing.Pen -ArgumentList $qpInk300, 1
-        $g.DrawLine($rulePen, $padX, ($padTop + $headerHeight - 4),
-            ($capW - $padX), ($padTop + $headerHeight - 4))
-        $rulePen.Dispose()
-
-        # 7) Ambient header sweep. This uses the same lightweight timer as the
-        # active-card pulse so favorites-only and empty states still feel alive.
-        $ambientAlpha = [int](42 + (30 * ([Math]::Sin($script:QuickPanelPulseFrame / 5.0) + 1.0)))
-        $ambientX = $padX + (($script:QuickPanelPulseFrame * 6) % [Math]::Max(1, ($capW - ($padX * 2) - 70)))
-        $ambientPen = New-Object System.Drawing.Pen -ArgumentList (
-            [System.Drawing.Color]::FromArgb($ambientAlpha, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B), 1.0
-        )
-        $ambientPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $ambientPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $g.DrawLine($ambientPen, $ambientX, ($padTop + $headerHeight - 8),
-            [Math]::Min(($capW - $padX), ($ambientX + 54)), ($padTop + $headerHeight - 8))
-        $ambientPen.Dispose()
+        $borderPen = New-Object System.Drawing.Pen -ArgumentList ([System.Drawing.Color]::FromArgb(34, 255, 255, 255), 1)
+        $g.DrawRectangle($borderPen, 0, 0, ($capW - 1), ($capH - 1))
+        $borderPen.Dispose()
     }.GetNewClosure())
 
-    # Header eyebrow. Solid Ink-100 BackColor on
-    # every label avoids the WinForms transparency race that produced solid
-    # rectangles when Discord popped over the toast surface.
-    $emptyEyebrowText = if ($emptyPanel) {
+    # Calm human-readable header title
+    $headerTitleText = if ($emptyPanel) {
         $firstEmptyId = if ($panelProfiles.Count -gt 0) { "$($panelProfiles[0].Id)" } else { "__quick_panel_empty__" }
-        if ($firstEmptyId -eq "__quick_panel_empty__") { "QUICK PANEL / EMPTY" } else { "PROFILE LIST / MISSING" }
+        if ($firstEmptyId -eq "__quick_panel_empty__") { "Quick Profiles" } else { "Saved Profile Missing" }
+    }
+    elseif ($hasPinnedActiveProfile -and $panelProfiles.Count -eq 1) {
+        "Active Profile"
+    }
+    elseif ($hasPinnedActiveProfile) {
+        "Quick Profiles"
     }
     else {
-        ""
+        "Favorite Profiles"
     }
-    $eyebrow = New-Object System.Windows.Forms.Label
-    $eyebrow.Text      = if ($emptyPanel) { $emptyEyebrowText } elseif ($hasPinnedActiveProfile) { "ACTIVE / QUICK LAUNCH" } else { "FAVORITES / QUICK LAUNCH" }
-    $eyebrow.Font      = $script:QPFont_Eyebrow
-    $eyebrow.ForeColor = $script:QPPalette.Lagoon
-    $eyebrow.BackColor = $script:QPPalette.Ink100
-    $eyebrow.Location  = New-Object System.Drawing.Point($padX, $padTop)
-    $eyebrow.Size      = New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 124), 14)
-    $form.Controls.Add($eyebrow)
 
-    $headerChipText = Get-QuickPanelHeaderChipText `
-        -PanelProfiles @($panelProfiles) `
-        -EmptyPanel:$emptyPanel `
-        -HasPinnedActiveProfile:$hasPinnedActiveProfile
-    $headerChip = New-Object System.Windows.Forms.Panel
-    $headerChip.Tag       = "__quick_panel_header_chip__"
-    $headerChip.Location  = New-Object System.Drawing.Point(($panelWidth - $padX - 108), ($padTop - 1))
-    $headerChip.Size      = New-Object System.Drawing.Size(84, 17)
-    $headerChip.BackColor = $script:QPPalette.Ink100
-    Enable-QuickPanelDoubleBuffer -Control $headerChip
-    $capHeaderChipText = $headerChipText
-    $capHeaderChipFont = $script:QPFont_Eyebrow
-    $headerChip.Add_Paint({
+    $headerLabel = New-Object System.Windows.Forms.Label
+    $headerLabel.Text      = $headerTitleText
+    $headerLabel.Font      = $script:QPFont_Eyebrow
+    $headerLabel.ForeColor = $textMuted
+    $headerLabel.BackColor = $surfaceBg
+    $headerLabel.Location  = New-Object System.Drawing.Point($padX, $padTop)
+    $headerLabel.Size      = New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 32), 18)
+    $headerLabel.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+    $form.Controls.Add($headerLabel)
+
+    # Minimal vector close button (subtle gray X, quiet hover fill - no neon circle)
+    $closeBtn = New-Object System.Windows.Forms.Panel
+    $closeBtn.Location  = New-Object System.Drawing.Point(($panelWidth - $padX - 22), ($padTop - 2))
+    $closeBtn.Size      = New-Object System.Drawing.Size(22, 22)
+    $closeBtn.BackColor = $surfaceBg
+    $closeBtn.Cursor    = [System.Windows.Forms.Cursors]::Hand
+    $closeBtn.Tag       = @{ Hovered = $false }
+    Enable-QuickPanelDoubleBuffer -Control $closeBtn
+    $capCloseTextMuted = $textSubtle
+    $capCloseTextHover = $textPrimary
+    $capCloseHoverBg   = [System.Drawing.Color]::FromArgb(255, 26, 46, 54)
+    $closeBtn.Add_Paint({
         param($s, $e)
         $g = $e.Graphics
         $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
-        $pulse = ([Math]::Sin($script:QuickPanelPulseFrame / 5.0) + 1.0) / 2.0
-        $fillAlpha = [int](34 + (18 * $pulse))
-        $edgeAlpha = [int](96 + (50 * $pulse))
-        $fillBrush = New-Object System.Drawing.SolidBrush -ArgumentList (
-            [System.Drawing.Color]::FromArgb($fillAlpha, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B)
-        )
-        $g.FillRectangle($fillBrush, 0, 1, ($s.Width - 1), ($s.Height - 2))
-        $fillBrush.Dispose()
-
-        $edgePen = New-Object System.Drawing.Pen -ArgumentList (
-            [System.Drawing.Color]::FromArgb($edgeAlpha, $qpLagoon.R, $qpLagoon.G, $qpLagoon.B), 1
-        )
-        $g.DrawRectangle($edgePen, 0, 1, ($s.Width - 1), ($s.Height - 3))
-        $edgePen.Dispose()
-
-        $sweepPen = New-Object System.Drawing.Pen -ArgumentList (
-            [System.Drawing.Color]::FromArgb([int](42 + (32 * $pulse)), $qpPaper.R, $qpPaper.G, $qpPaper.B), 1
-        )
-        $sweepPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $sweepPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-        $sweepX = 4 + (($script:QuickPanelPulseFrame * 3) % [Math]::Max(1, ($s.Width - 26)))
-        $g.DrawLine($sweepPen, $sweepX, 3, [Math]::Min(($s.Width - 5), ($sweepX + 18)), 3)
-        $sweepPen.Dispose()
-
-        $chipBrush = New-Object System.Drawing.SolidBrush -ArgumentList $qpPaper
-        $chipFormat = New-Object System.Drawing.StringFormat
-        $chipFormat.Alignment = [System.Drawing.StringAlignment]::Center
-        $chipFormat.LineAlignment = [System.Drawing.StringAlignment]::Center
-        $chipFormat.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-        $chipFormat.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
-        $g.DrawString($capHeaderChipText, $capHeaderChipFont, $chipBrush, (New-Object System.Drawing.RectangleF(2, 1, ($s.Width - 4), ($s.Height - 2))), $chipFormat)
-        $chipFormat.Dispose()
-        $chipBrush.Dispose()
+        $isHover = ($s.Tag -and $s.Tag.Hovered)
+        if ($isHover) {
+            $bgPath = New-QuickPanelRoundedPath -X 1 -Y 1 -Width ($s.Width - 2) -Height ($s.Height - 2) -Radius 5
+            $bgBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capCloseHoverBg
+            $g.FillPath($bgBrush, $bgPath)
+            $bgBrush.Dispose()
+            $bgPath.Dispose()
+        }
+        $xColor = if ($isHover) { $capCloseTextHover } else { $capCloseTextMuted }
+        $pen = New-Object System.Drawing.Pen -ArgumentList ($xColor, 1.5)
+        $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+        $pen.EndCap   = [System.Drawing.Drawing2D.LineCap]::Round
+        $g.DrawLine($pen, 7, 7, ($s.Width - 8), ($s.Height - 8))
+        $g.DrawLine($pen, ($s.Width - 8), 7, 7, ($s.Height - 8))
+        $pen.Dispose()
     }.GetNewClosure())
-    $toolTip.SetToolTip($headerChip, "Quick Panel summary: $headerChipText")
-    $form.Controls.Add($headerChip)
-
-    # Close affordance - generated icon button, not a raw text X.
-    $closeBox = New-Object System.Windows.Forms.PictureBox
-    $closeBox.Location  = New-Object System.Drawing.Point(($panelWidth - $padX - 18), ($padTop - 2))
-    $closeBox.Size      = New-Object System.Drawing.Size(18, 18)
-    $closeBox.SizeMode  = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
-    $closeBox.BackColor = $script:QPPalette.Ink100
-    $closeBox.Cursor    = [System.Windows.Forms.Cursors]::Hand
-    $closeBox.Image     = New-ActionBitmap -Action "Close" -Color $script:QPPalette.Lagoon
-    $toolTip.SetToolTip($closeBox, "Close Quick Panel")
-    $closeBox.Add_Click({ Close-QuickPanel })
-    $closeBox.Add_MouseEnter({
-        Set-QuickPanelPictureImageSafe -PictureBox $this -Image (New-ActionBitmap -Action "Close" -Color $qpPaper)
-    }.GetNewClosure())
-    $closeBox.Add_MouseLeave({
-        Set-QuickPanelPictureImageSafe -PictureBox $this -Image (New-ActionBitmap -Action "Close" -Color $qpLagoon)
-    }.GetNewClosure())
-    $form.Controls.Add($closeBox)
+    $closeBtn.Add_MouseEnter({
+        if ($this.Tag) { $this.Tag.Hovered = $true }
+        $this.Invalidate()
+    })
+    $closeBtn.Add_MouseLeave({
+        if ($this.Tag) { $this.Tag.Hovered = $false }
+        $this.Invalidate()
+    })
+    $closeBtn.Add_Click({ Close-QuickPanel })
+    $toolTip.SetToolTip($closeBtn, "Close")
+    $form.Controls.Add($closeBtn)
 
     # Profile cards
     $y = $padTop + $headerHeight
     $script:QuickPanelPulseTargets = New-Object System.Collections.ArrayList
-    [void]$script:QuickPanelPulseTargets.Add($form)
-    [void]$script:QuickPanelPulseTargets.Add($headerChip)
     foreach ($entry in $panelProfiles) {
         $catName = $entry.Profile.Cat
         $catColor = if (Get-Command Get-CategoryColor -ErrorAction SilentlyContinue) {
@@ -884,20 +891,13 @@ function Show-QuickPanel {
         $gameColor = if (Get-Command Get-GameAccentColor -ErrorAction SilentlyContinue) {
             Get-GameAccentColor -GameGroup $gameGroup -FallbackColor $catColor
         } else { $catColor }
-        $variant = if ($entry.Profile.Variant) { "$($entry.Profile.Variant)" } else { "" }
-        $modeBadge = if ("$($entry.Id)" -match '(?i)capture' -or $variant -match '(?i)capture') {
-            "capture"
-        }
-        elseif ($variant -match '(?i)\bHDR\b' -or "$($entry.Id)" -match '(?i)-hdr($|-)' ) {
-            "hdr"
-        }
-        else {
-            ""
-        }
-        $favoriteBadge = (
-            "$($entry.Kind)" -eq "favorite" -or
-            (@($Favorites) | ForEach-Object { "$_" }) -contains "$($entry.Id)"
-        )
+        $variant = if ($entry.Profile -and $entry.Profile.Variant) {
+            Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Variant)"
+        } else { "" }
+        $groupName = if ($entry.Profile -and $entry.Profile.GroupName) {
+            Format-QuickPanelDisplayCopy -Text "$($entry.Profile.GroupName)"
+        } else { "" }
+
         $pendingApplyBadge = ($isActive -and -not [string]::IsNullOrWhiteSpace($ActivePendingApplyText))
         $windowsRestartBadge = ($isActive -and -not [string]::IsNullOrWhiteSpace($ActiveWindowsRestartText))
         $verificationBadge = (
@@ -906,23 +906,59 @@ function Show-QuickPanel {
             -not $windowsRestartBadge -and
             -not [string]::IsNullOrWhiteSpace($ActiveVerificationText)
         )
-        $emptyBadge = ("$($entry.Kind)" -eq "empty" -and "$($entry.Id)" -eq "__quick_panel_empty__")
-        $chipText = Get-QuickPanelCardChipText `
-            -Profile $entry.Profile `
-            -Kind $entry.Kind `
-            -PendingApply $pendingApplyBadge `
-            -WindowsRestart $windowsRestartBadge `
-            -VerificationInProgress $verificationBadge `
-            -ManualSteps ($isActive -and -not [string]::IsNullOrWhiteSpace($ActiveManualStepText))
-        if (
-            "$($entry.Kind)" -eq "empty" -and
-            -not $emptyBadge -and
+        $manualBadge = (
+            $isActive -and
             -not $pendingApplyBadge -and
             -not $windowsRestartBadge -and
-            -not $verificationBadge
-        ) {
-            $chipText = "MISSING"
+            -not $verificationBadge -and
+            -not [string]::IsNullOrWhiteSpace($ActiveManualStepText)
+        )
+        $emptyBadge = ("$($entry.Kind)" -eq "empty" -and "$($entry.Id)" -eq "__quick_panel_empty__")
+
+        # Single crisp human-readable status pill (zero duplicate badges)
+        $pillText = ""
+        $pillFill = [System.Drawing.Color]::FromArgb(255, 22, 46, 54)
+        $pillFg   = $textMuted
+        $pillDot  = $null
+        if ($isActive) {
+            if ($windowsRestartBadge) {
+                $pillText = "Restart PC"
+                $pillFill = [System.Drawing.Color]::FromArgb(255, 62, 34, 22)
+                $pillFg   = [System.Drawing.Color]::FromArgb(255, 253, 186, 116)
+            }
+            elseif ($pendingApplyBadge) {
+                $pillText = "Fix needed"
+                $pillFill = [System.Drawing.Color]::FromArgb(255, 58, 44, 18)
+                $pillFg   = [System.Drawing.Color]::FromArgb(255, 252, 211, 77)
+            }
+            elseif ($verificationBadge) {
+                $pillText = "Checking"
+                $pillFill = [System.Drawing.Color]::FromArgb(255, 20, 44, 66)
+                $pillFg   = [System.Drawing.Color]::FromArgb(255, 147, 197, 253)
+            }
+            elseif ($manualBadge) {
+                $pillText = "Action"
+                $pillFill = [System.Drawing.Color]::FromArgb(255, 58, 44, 18)
+                $pillFg   = [System.Drawing.Color]::FromArgb(255, 252, 211, 77)
+            }
+            else {
+                $pillText = "Active"
+                $pillFill = [System.Drawing.Color]::FromArgb(255, 18, 56, 48)
+                $pillFg   = [System.Drawing.Color]::FromArgb(255, 167, 243, 208)
+                $pillDot  = [System.Drawing.Color]::FromArgb(255, 52, 211, 153)
+            }
         }
+        elseif ("$($entry.Kind)" -eq "empty") {
+            $pillText = if ($emptyBadge) { "Empty" } else { "Missing" }
+            $pillFill = [System.Drawing.Color]::FromArgb(255, 28, 42, 48)
+            $pillFg   = $textSubtle
+        }
+        else {
+            $pillText = "Apply"
+            $pillFill = [System.Drawing.Color]::FromArgb(255, 22, 46, 54)
+            $pillFg   = $textMuted
+        }
+
         $tooltipText = Get-QuickPanelCardTooltipText `
             -Profile $entry.Profile `
             -Kind $entry.Kind `
@@ -938,195 +974,103 @@ function Show-QuickPanel {
         $card.Location = New-Object System.Drawing.Point($padX, $y)
         $card.Size     = New-Object System.Drawing.Size(($panelWidth - $padX * 2), $cardHeight)
         $card.Cursor   = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
-        $card.BackColor = if ($isActive) { $qpInk300 } else { $qpInk200 }
+        $cardBaseColor = if ($isActive) { $cardBgAct } else { $cardBgNorm }
+        $card.BackColor = $surfaceBg
         Enable-QuickPanelDoubleBuffer -Control $card
 
-        $capCardColor = $gameColor
-        $capCardActive = $isActive
-        $capCardLagoon = $qpLagoon
-        $capCardChip = $chipText
-        $capChipFont = $script:QPFont_Eyebrow
-        $stateRailKind = if ($pendingApplyBadge) {
-            "fix"
-        }
-        elseif ($windowsRestartBadge) {
-            "restart"
-        }
-        elseif ($verificationBadge) {
-            "check"
-        }
-        elseif ($emptyBadge -or $isDisabled) {
-            "missing"
-        }
-        elseif ($isActive) {
-            "active"
-        }
-        elseif ($favoriteBadge) {
-            "favorite"
-        }
-        else {
-            "profile"
-        }
-        $stateRailColor = switch ($stateRailKind) {
-            "fix" { [System.Drawing.Color]::FromArgb(255, 245, 184, 64) }
-            "restart" { [System.Drawing.Color]::FromArgb(255, 255, 126, 54) }
-            "check" { [System.Drawing.Color]::FromArgb(255, 96, 180, 255) }
-            "missing" { $script:QPPalette.Fog }
-            "favorite" { [System.Drawing.Color]::FromArgb(255, 245, 184, 64) }
-            default { $gameColor }
-        }
-        $capStateRailKind = $stateRailKind
-        $capStateRailColor = $stateRailColor
+        $pillWidth = if ($pillText.Length -ge 8) { 78 } elseif ($pillDot) { 64 } else { 58 }
+        $cardState = @{ Hovered = $false }
+        $capCardState   = $cardState
+        $capCardBase    = $cardBaseColor
+        $capCardHover   = $cardBgHover
+        $capCardActive  = $isActive
+        $capCardAccent  = $gameColor
+        $capPillText    = $pillText
+        $capPillFill    = $pillFill
+        $capPillFg      = $pillFg
+        $capPillDot     = $pillDot
+        $capPillW       = $pillWidth
+        $capPillFont    = $script:QPFont_Pill
+
         $card.Add_Paint({
             param($s, $e)
             $g = $e.Graphics
             $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
 
-            # 3px left accent stroke - active = full saturation, inactive = subtle
-            $barAlpha = if ($capCardActive) { 220 } else { 80 }
-            $bar = New-Object System.Drawing.SolidBrush -ArgumentList (
-                [System.Drawing.Color]::FromArgb($barAlpha, $capCardColor.R, $capCardColor.G, $capCardColor.B)
-            )
-            $g.FillRectangle($bar, 0, 0, 3, $s.Height)
-            $bar.Dispose()
+            $fillColor = if ($capCardState.Hovered) { $capCardHover } else { $capCardBase }
+            $cardPath = New-QuickPanelRoundedPath -X 0.5 -Y 0.5 -Width ($s.Width - 1.0) -Height ($s.Height - 1.0) -Radius 8.0
+            $fillBrush = New-Object System.Drawing.SolidBrush -ArgumentList $fillColor
+            $g.FillPath($fillBrush, $cardPath)
+            $fillBrush.Dispose()
 
-            # Top-right indicator pip - 2x2 phosphor-cyan dot
-            $pipBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capCardLagoon
-            $g.FillRectangle($pipBrush, ($s.Width - 5), 3, 2, 2)
-            $pipBrush.Dispose()
-
-            # Bottom hairline rule
-            $rulePen = New-Object System.Drawing.Pen -ArgumentList (
-                [System.Drawing.Color]::FromArgb(50, 255, 255, 255), 1
-            )
-            $g.DrawLine($rulePen, 12, ($s.Height - 1), ($s.Width - 8), ($s.Height - 1))
-            $rulePen.Dispose()
-
-            # Right state rail: non-layout visual state channel for active/fix/restart/check cards.
-            $railX = $s.Width - 11
-            $railTop = 26
-            $railHeight = [Math]::Max(18, ($s.Height - 34))
-            $railBack = New-Object System.Drawing.SolidBrush -ArgumentList (
-                [System.Drawing.Color]::FromArgb(35, $capStateRailColor.R, $capStateRailColor.G, $capStateRailColor.B)
-            )
-            $g.FillRectangle($railBack, $railX, $railTop, 3, $railHeight)
-            $railBack.Dispose()
-
-            $railAlpha = if ($capStateRailKind -in @("fix", "restart", "check", "active")) {
-                [int](115 + (55 * ([Math]::Sin($script:QuickPanelPulseFrame / 4.0) + 1.0)))
+            $borderColor = if ($capCardActive) {
+                [System.Drawing.Color]::FromArgb(115, $capCardAccent.R, $capCardAccent.G, $capCardAccent.B)
+            }
+            elseif ($capCardState.Hovered) {
+                [System.Drawing.Color]::FromArgb(60, 255, 255, 255)
             }
             else {
-                82
+                [System.Drawing.Color]::FromArgb(24, 255, 255, 255)
             }
-            $railBrush = New-Object System.Drawing.SolidBrush -ArgumentList (
-                [System.Drawing.Color]::FromArgb($railAlpha, $capStateRailColor.R, $capStateRailColor.G, $capStateRailColor.B)
-            )
-            $g.FillRectangle($railBrush, $railX, $railTop, 3, $railHeight)
-            $railBrush.Dispose()
+            $borderPen = New-Object System.Drawing.Pen -ArgumentList ($borderColor, 1.0)
+            $g.DrawPath($borderPen, $cardPath)
+            $borderPen.Dispose()
+            $cardPath.Dispose()
 
-            $tickPen = New-Object System.Drawing.Pen -ArgumentList (
-                [System.Drawing.Color]::FromArgb(95, $capStateRailColor.R, $capStateRailColor.G, $capStateRailColor.B), 1
-            )
-            for ($tickY = $railTop; $tickY -lt ($railTop + $railHeight); $tickY += 7) {
-                $g.DrawLine($tickPen, ($railX - 3), $tickY, ($railX - 1), $tickY)
-            }
-            $tickPen.Dispose()
+            # Single clean rounded status pill on the right, vertically centered
+            if (-not [string]::IsNullOrWhiteSpace($capPillText)) {
+                $pillH = 22
+                $pillX = $s.Width - $capPillW - 12
+                $pillY = [int](($s.Height - $pillH) / 2)
+                $pillPath = New-QuickPanelRoundedPath -X $pillX -Y $pillY -Width $capPillW -Height $pillH -Radius 11.0
+                $pillBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capPillFill
+                $g.FillPath($pillBrush, $pillPath)
+                $pillBrush.Dispose()
+                $pillPath.Dispose()
 
-            if ($capStateRailKind -in @("fix", "restart", "check")) {
-                $scanY = $railTop + (($script:QuickPanelPulseFrame * 3) % [Math]::Max(1, $railHeight))
-                $scanPen = New-Object System.Drawing.Pen -ArgumentList (
-                    [System.Drawing.Color]::FromArgb(220, $capCardLagoon.R, $capCardLagoon.G, $capCardLagoon.B), 1.2
-                )
-                $scanPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-                $scanPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-                $g.DrawLine($scanPen, ($railX - 4), $scanY, ($railX + 6), $scanY)
-                $scanPen.Dispose()
-            }
-
-            # Active indicator dot, right side
-            if ($capCardActive) {
-                $sweepAlpha = [int](55 + (30 * ([Math]::Sin($script:QuickPanelPulseFrame / 4.0) + 1.0)))
-                $sweepPen = New-Object System.Drawing.Pen -ArgumentList (
-                    [System.Drawing.Color]::FromArgb($sweepAlpha, $capCardColor.R, $capCardColor.G, $capCardColor.B), 1
-                )
-                $g.DrawLine($sweepPen, 6, 1, ($s.Width - 10), 1)
-                $sweepPen.Dispose()
-
-                $pulseAlpha = [int](70 + (45 * ([Math]::Sin($script:QuickPanelPulseFrame / 3.0) + 1.0)))
-                $dotGlow = New-Object System.Drawing.SolidBrush -ArgumentList (
-                    [System.Drawing.Color]::FromArgb($pulseAlpha, $capCardColor.R, $capCardColor.G, $capCardColor.B)
-                )
-                $g.FillEllipse($dotGlow, ($s.Width - 24), (($s.Height / 2) - 8), 16, 16)
-                $dotGlow.Dispose()
-                $dotBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capCardColor
-                $g.FillEllipse($dotBrush, ($s.Width - 19), (($s.Height / 2) - 3), 6, 6)
-                $dotBrush.Dispose()
-            }
-
-            # Compact chip: active status, variant, sync mode, or favorite marker.
-            if (-not [string]::IsNullOrWhiteSpace($capCardChip)) {
-                $chipRect = New-Object System.Drawing.Rectangle(($s.Width - 96), 8, 72, 15)
-                $chipAlpha = if ($capCardActive) {
-                    [int](75 + (25 * ([Math]::Sin($script:QuickPanelPulseFrame / 4.0) + 1.0)))
+                $textLeft = [float]$pillX
+                $textW = [float]$capPillW
+                if ($capPillDot) {
+                    $dotBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capPillDot
+                    $g.FillEllipse($dotBrush, ($pillX + 9), ($pillY + 8), 6, 6)
+                    $dotBrush.Dispose()
+                    $textLeft = [float]($pillX + 14)
+                    $textW = [float]($capPillW - 16)
                 }
-                else { 42 }
-                $chipBack = New-Object System.Drawing.SolidBrush -ArgumentList (
-                    [System.Drawing.Color]::FromArgb($chipAlpha, $capCardColor.R, $capCardColor.G, $capCardColor.B)
-                )
-                $g.FillRectangle($chipBack, $chipRect)
-                $chipBack.Dispose()
 
-                $chipPenAlpha = if ($capCardActive) { 190 } else { 85 }
-                $chipPen = New-Object System.Drawing.Pen -ArgumentList (
-                    [System.Drawing.Color]::FromArgb($chipPenAlpha, $capCardColor.R, $capCardColor.G, $capCardColor.B), 1
-                )
-                $g.DrawRectangle($chipPen, $chipRect)
-                $chipPen.Dispose()
-
-                $chipBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capCardLagoon
-                $chipFormat = New-Object System.Drawing.StringFormat
-                $chipFormat.Alignment = [System.Drawing.StringAlignment]::Center
-                $chipFormat.LineAlignment = [System.Drawing.StringAlignment]::Center
-                $chipFormat.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
-                $chipFormat.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
-                $chipTextRect = New-Object System.Drawing.RectangleF(
-                    [float]$chipRect.X,
-                    [float]$chipRect.Y,
-                    [float]$chipRect.Width,
-                    [float]$chipRect.Height
-                )
-                $g.DrawString($capCardChip, $capChipFont, $chipBrush, $chipTextRect, $chipFormat)
-                $chipFormat.Dispose()
-                $chipBrush.Dispose()
+                $fgBrush = New-Object System.Drawing.SolidBrush -ArgumentList $capPillFg
+                $fmt = New-Object System.Drawing.StringFormat
+                $fmt.Alignment = [System.Drawing.StringAlignment]::Center
+                $fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
+                $fmt.FormatFlags = [System.Drawing.StringFormatFlags]::NoWrap
+                $g.DrawString($capPillText, $capPillFont, $fgBrush, (New-Object System.Drawing.RectangleF($textLeft, [float]$pillY, $textW, [float]$pillH)), $fmt)
+                $fmt.Dispose()
+                $fgBrush.Dispose()
             }
         }.GetNewClosure())
 
-        # Icon medallion (game-specific title mark, 30x30 centered vertically).
-        # Card background colors (Ink-200/Ink-300) are used for the picture
-        # box BackColor so the icon composites cleanly onto the card surface.
-        $cardBg = $card.BackColor
+        # Crisp 38x38 game artwork (real logo first, clean fallback mark second)
         $iconBox = New-Object System.Windows.Forms.PictureBox
-        $iconBox.Location = New-Object System.Drawing.Point(9, (($cardHeight / 2) - 15))
-        $iconBox.Size = New-Object System.Drawing.Size(30, 30)
+        $iconBox.Location = New-Object System.Drawing.Point(12, [int](($cardHeight - 38) / 2))
+        $iconBox.Size = New-Object System.Drawing.Size(38, 38)
         $iconBox.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
-        $iconBox.BackColor = $cardBg
+        $iconBox.BackColor = $cardBaseColor
         $iconBox.Cursor = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
-        $iconBox.Image = New-QuickPanelGameMedallionBitmap `
+        $iconBox.Image = New-QuickPanelCardArtwork `
             -GameGroup $gameGroup `
             -Color $gameColor `
             -Category $catName `
-            -ActiveBadge:$isActive `
-            -ModeBadge $modeBadge `
-            -FavoriteBadge:$favoriteBadge `
-            -PendingApplyBadge:$pendingApplyBadge `
-            -WindowsRestartBadge:$windowsRestartBadge `
-            -VerificationBadge:$verificationBadge `
             -EmptyBadge:$emptyBadge
         $card.Controls.Add($iconBox)
 
-        # Profile name (Bahnschrift SemiBold Condensed HUD headline, paper)
-        $nameLabel = New-Object System.Windows.Forms.Label
-        $nameLabel.Text      = if ($entry.Profile -and -not [string]::IsNullOrWhiteSpace("$($entry.Profile.Name)")) {
+        # Human-friendly two-line hierarchy:
+        # Line 1: Game name (or profile display name when no group/variant split exists)
+        # Line 2: Variant / mode (e.g. "Streaming G-SYNC (HDR)") or manual action note
+        $displayTitle = if (-not [string]::IsNullOrWhiteSpace($groupName) -and -not [string]::IsNullOrWhiteSpace($variant)) {
+            $groupName
+        }
+        elseif ($entry.Profile -and -not [string]::IsNullOrWhiteSpace("$($entry.Profile.Name)")) {
             Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Name)"
         }
         elseif ($entry.Id) {
@@ -1135,18 +1079,12 @@ function Show-QuickPanel {
         else {
             "Quick profile"
         }
-        $nameLabel.Location  = New-Object System.Drawing.Point(48, 8)
-        $nameLabel.Size      = New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 152), 20)
-        $nameLabel.ForeColor = $script:QPPalette.Paper
-        $nameLabel.Font      = $script:QPFont_Title
-        $nameLabel.BackColor = $cardBg
-        $nameLabel.Cursor    = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
-        $nameLabel.AutoEllipsis = $true
-        $card.Controls.Add($nameLabel)
 
-        # Sub-text (Cascadia Code mist) - profile descriptor
-        $subText = if ($isActive -and -not [string]::IsNullOrWhiteSpace($ActiveManualStepText)) {
+        $displaySub = if ($isActive -and -not [string]::IsNullOrWhiteSpace($ActiveManualStepText)) {
             $ActiveManualStepText
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($groupName) -and -not [string]::IsNullOrWhiteSpace($variant)) {
+            $variant
         }
         elseif ($entry.Profile -and -not [string]::IsNullOrWhiteSpace("$($entry.Profile.Sub)")) {
             Format-QuickPanelDisplayCopy -Text "$($entry.Profile.Sub)"
@@ -1157,21 +1095,32 @@ function Show-QuickPanel {
         else {
             ""
         }
+
+        $textAreaWidth = $card.Width - 60 - $pillWidth - 20
+
+        $nameLabel = New-Object System.Windows.Forms.Label
+        $nameLabel.Text      = $displayTitle
+        $nameLabel.Location  = New-Object System.Drawing.Point(60, 12)
+        $nameLabel.Size      = New-Object System.Drawing.Size($textAreaWidth, 20)
+        $nameLabel.ForeColor = $textPrimary
+        $nameLabel.Font      = $script:QPFont_Title
+        $nameLabel.BackColor = $cardBaseColor
+        $nameLabel.Cursor    = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
+        $nameLabel.AutoEllipsis = $true
+        $card.Controls.Add($nameLabel)
+
         $subLabel = New-Object System.Windows.Forms.Label
-        $subLabel.Text      = $subText
-        $subLabel.Location  = New-Object System.Drawing.Point(48, 30)
+        $subLabel.Text      = $displaySub
+        $subLabel.Location  = New-Object System.Drawing.Point(60, 34)
         $subLabel.Size      = if ($isDisabled) {
-            New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 76), 32)
+            New-Object System.Drawing.Size($textAreaWidth, 28)
         }
         else {
-            # The subtitle sits on its own row below the chip (y=30), so it only
-            # needs to clear the ~11px right state rail - give it near-full card
-            # width instead of reserving the title-row chip's 152px gutter.
-            New-Object System.Drawing.Size(($panelWidth - $padX * 2 - 72), 16)
+            New-Object System.Drawing.Size($textAreaWidth, 18)
         }
-        $subLabel.ForeColor = $script:QPPalette.Mist
+        $subLabel.ForeColor = $textMuted
         $subLabel.Font      = $script:QPFont_Sub
-        $subLabel.BackColor = $cardBg
+        $subLabel.BackColor = $cardBaseColor
         $subLabel.Cursor    = if ($isDisabled) { [System.Windows.Forms.Cursors]::Default } else { [System.Windows.Forms.Cursors]::Hand }
         $subLabel.AutoEllipsis = $true
         $card.Controls.Add($subLabel)
@@ -1181,35 +1130,31 @@ function Show-QuickPanel {
         $toolTip.SetToolTip($nameLabel, $tooltipText)
         $toolTip.SetToolTip($subLabel, $tooltipText)
 
-        # Hover lift: inactive Ink-200 -> Ink-300, active Ink-300 -> Ink-150-mix.
-        # Update label/icon BackColors too so they stay flush with the card.
-        $normalBg = $card.BackColor
-        $hoverBg  = if ($isActive) {
-            [System.Drawing.Color]::FromArgb(255, 38, 48, 66)
-        } else {
-            $script:QPPalette.Ink300
-        }
+        # Clean hover lift (no layout shift, matching label/icon backgrounds)
         $capCard = $card
         $capIcon = $iconBox
         $capName = $nameLabel
         $capSub  = $subLabel
-        $hoverIn  = {
-            $capCard.BackColor = $hoverBg
-            $capIcon.BackColor = $hoverBg
-            $capName.BackColor = $hoverBg
-            $capSub.BackColor  = $hoverBg
+        $hoverIn = {
+            $capCardState.Hovered = $true
+            $capIcon.BackColor = $capCardHover
+            $capName.BackColor = $capCardHover
+            $capSub.BackColor  = $capCardHover
+            $capCard.Invalidate()
         }.GetNewClosure()
         $hoverOut = {
-            $capCard.BackColor = $normalBg
-            $capIcon.BackColor = $normalBg
-            $capName.BackColor = $normalBg
-            $capSub.BackColor  = $normalBg
+            $capCardState.Hovered = $false
+            $capIcon.BackColor = $capCardBase
+            $capName.BackColor = $capCardBase
+            $capSub.BackColor  = $capCardBase
+            $capCard.Invalidate()
         }.GetNewClosure()
-        $card.Add_MouseEnter($hoverIn)
-        $card.Add_MouseLeave($hoverOut)
-        $nameLabel.Add_MouseEnter($hoverIn); $nameLabel.Add_MouseLeave($hoverOut)
-        $subLabel.Add_MouseEnter($hoverIn);  $subLabel.Add_MouseLeave($hoverOut)
-        $iconBox.Add_MouseEnter($hoverIn);   $iconBox.Add_MouseLeave($hoverOut)
+        if (-not $isDisabled) {
+            $card.Add_MouseEnter($hoverIn); $card.Add_MouseLeave($hoverOut)
+            $nameLabel.Add_MouseEnter($hoverIn); $nameLabel.Add_MouseLeave($hoverOut)
+            $subLabel.Add_MouseEnter($hoverIn);  $subLabel.Add_MouseLeave($hoverOut)
+            $iconBox.Add_MouseEnter($hoverIn);   $iconBox.Add_MouseLeave($hoverOut)
+        }
 
         # Click handlers (apply profile)
         if (-not $isDisabled) {
@@ -1222,9 +1167,6 @@ function Show-QuickPanel {
         }
 
         $form.Controls.Add($card)
-        if ($isActive) {
-            [void]$script:QuickPanelPulseTargets.Add($card)
-        }
         $y += $cardHeight + $cardGap
     }
 
@@ -1236,12 +1178,10 @@ function Show-QuickPanel {
     $script:QuickPanelEmptyState = $emptyPanel
     $form.Show()
 
-    # DWM rounded corners + dark mode + phosphor-cyan border
+    # DWM Windows 11 rounded corners + dark mode + subtle muted border (no neon glow)
     try {
         if ("DwmHelper" -as [type]) {
-            Apply-DwmWindowEffects -Form $form -CornerStyle 3 -BorderColorRGB @(
-                $script:QPPalette.Lagoon.R, $script:QPPalette.Lagoon.G, $script:QPPalette.Lagoon.B
-            )
+            Apply-DwmWindowEffects -Form $form -CornerStyle 2 -BorderColorRGB @(38, 60, 68)
         }
     } catch {}
 
@@ -1295,6 +1235,46 @@ function Show-QuickPanel {
         $script:QuickPanelPulseTimer = $pulseTimer
         $pulseTimer.Start()
     }
+
+    if ($AutoHideMs -gt 0) {
+        $autoHideTimer = New-Object System.Windows.Forms.Timer
+        $autoHideTimer.Interval = $AutoHideMs
+        $autoHideTimer.Tag = $form
+        $autoHideTimer.Add_Tick({
+            try {
+                $f = $this.Tag
+                if (-not $f -or $f.IsDisposed -or -not [object]::ReferenceEquals($script:QuickPanelForm, $f)) {
+                    $this.Stop()
+                    $this.Dispose()
+                    if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                        $script:QuickPanelAutoHideTimer = $null
+                    }
+                    return
+                }
+                if ($script:QP_Dragging -or $f.Bounds.Contains([System.Windows.Forms.Cursor]::Position)) {
+                    $this.Interval = 1500
+                    return
+                }
+                $this.Stop()
+                $this.Dispose()
+                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                    $script:QuickPanelAutoHideTimer = $null
+                }
+                Close-QuickPanel
+                if (Get-Command Update-MenuState -ErrorAction SilentlyContinue) {
+                    try { Update-MenuState } catch {}
+                }
+            }
+            catch {
+                try { $this.Stop(); $this.Dispose() } catch {}
+                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                    $script:QuickPanelAutoHideTimer = $null
+                }
+            }
+        })
+        $script:QuickPanelAutoHideTimer = $autoHideTimer
+        $autoHideTimer.Start()
+    }
 }
 
 function Close-QuickPanel {
@@ -1302,6 +1282,7 @@ function Close-QuickPanel {
     .SYNOPSIS
     Closes the quick panel if it's open.
     #>
+    Stop-QuickPanelAutoHideTimer
     Stop-QuickPanelPulseTimer
     Stop-QuickPanelFadeTimer
     if ($script:QuickPanelForm -and -not $script:QuickPanelForm.IsDisposed) {

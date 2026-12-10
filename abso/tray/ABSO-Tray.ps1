@@ -852,7 +852,7 @@ function Sync-TrayBackendProfileState {
 }
 
 # The release version, the same as abso/__version__.py (a test holds them equal).
-$script:AppVersion = "1.3.0"
+$script:AppVersion = "1.3.1"
 
 Write-TrayLog "ABSO backend resolved: $(Get-AbsoBackendCommandLine -CommandArgs @('--version'))"
 
@@ -957,6 +957,65 @@ function Write-TrayRuntimeMarker {
 
 Write-TrayRuntimeMarker
 
+
+function Format-TrayUserFacingText {
+    <#
+    .SYNOPSIS
+    Converts backend handler/setting identifiers into short tray-safe labels.
+    #>
+    param([AllowNull()][string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+
+    $friendly = $Text.Trim()
+    $replacements = [ordered]@{
+        "GraphicsSettingsHandler.mpo_disabled" = "Graphics settings (MPO)"
+        "GraphicsSettingsHandler.disable_mpo" = "Graphics settings (MPO)"
+        "WindowsSettingsHandler.game_mode" = "Windows Game Mode"
+        "WindowsSettingsHandler.windowed_optimizations" = "Windows windowed optimizations"
+        "WindowsSettingsHandler.vrr_optimize" = "Windows VRR optimization"
+        "WindowsSettingsHandler.hdr" = "Windows HDR"
+        "WindowsSettingsHandler.refresh_rate" = "Windows refresh rate"
+        "WindowsSettingsHandler.max_refresh_rate" = "Windows refresh rate"
+        "NvidiaSettingsHandler.monitor_adaptive_sync" = "Monitor Adaptive Sync"
+        "NvidiaSettingsHandler.app_binding" = "NVIDIA app binding"
+        "NvidiaSettingsHandler.frame_rate_cap" = "NVIDIA frame-rate cap"
+        "OW2ConfigHandler.frame_rate_cap" = "Overwatch 2 frame-rate cap"
+        "OW2ConfigHandler.window_mode" = "Overwatch 2 display mode"
+        "GraphicsSettingsHandler" = "Graphics settings"
+        "WindowsSettingsHandler" = "Windows display settings"
+        "NvidiaSettingsHandler" = "NVIDIA settings"
+        "OW2ConfigHandler" = "Overwatch 2 config"
+        "ColorProfileSettingsHandler" = "Color profile"
+        "DisplayColorRangeHandler" = "Display color range"
+        "RegistrySettingsHandler" = "Windows registry settings"
+        "PowerSettingsHandler" = "Power plan"
+        "NetworkSettingsHandler" = "Network settings"
+        "MouseSettingsHandler" = "Mouse settings"
+        "MemorySettingsHandler" = "Memory settings"
+        "ProcessPriorityHandler" = "Process priority"
+    }
+
+    foreach ($key in $replacements.Keys) {
+        $friendly = $friendly -replace [regex]::Escape($key), $replacements[$key]
+    }
+
+    return (Format-TrayDisplayCopy -Text $friendly)
+}
+
+function Format-TrayDisplayCopy {
+    param([AllowNull()][string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+
+    $display = "$Text".Trim()
+    $display = [regex]::Replace(
+        $display,
+        '(?i)\bG[\s_-]?SYNC\b',
+        'G-SYNC'
+    )
+    return $display
+}
 
 # ============================================================================
 # LOAD SPLIT CORE MODULES (ordered by runtime initialization dependencies)
@@ -2938,7 +2997,7 @@ public class HotkeyMessageWindow : NativeWindow {
         $startupQuickPanelPendingApplyText = Get-ActiveProfilePendingApplyText
         $startupQuickPanelWindowsRestartText = Get-ActiveProfileRebootPendingText
         $startupQuickPanelVerificationText = Get-ActiveProfileVerificationInProgressText
-        Show-QuickPanel -Favorites $script:TrayConfig.favorites -Profiles $script:Profiles -ActiveProfile $script:activeProfile -ActivePendingApplyText $startupQuickPanelPendingApplyText -ActiveWindowsRestartText $startupQuickPanelWindowsRestartText -ActiveVerificationText $startupQuickPanelVerificationText -ActiveManualStepText (Get-ActiveProfileManualStepText) -EmptyMessage $startupQuickPanelEmpty.Message -EmptyProfileId $startupQuickPanelEmpty.ProfileId -OnApply { param($id) Apply-Profile $id }
+        Show-QuickPanel -Favorites $script:TrayConfig.favorites -Profiles $script:Profiles -ActiveProfile $script:activeProfile -ActivePendingApplyText $startupQuickPanelPendingApplyText -ActiveWindowsRestartText $startupQuickPanelWindowsRestartText -ActiveVerificationText $startupQuickPanelVerificationText -ActiveManualStepText (Get-ActiveProfileManualStepText) -EmptyMessage $startupQuickPanelEmpty.Message -EmptyProfileId $startupQuickPanelEmpty.ProfileId -AutoHideMs 5000 -OnApply { param($id) Apply-Profile $id }
         $script:TrayConfig.showQuickPanel = [bool]$script:QuickPanelVisible
     }
 
