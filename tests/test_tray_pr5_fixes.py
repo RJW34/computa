@@ -150,3 +150,40 @@ def test_settings_panel_save_and_close_work_across_ps51_scope(tmp_path: Path) ->
     assert persisted["cpuBalancer"] is True
     assert persisted["aggressiveProcessJanitor"] is True
     assert persisted["hotkeys"]["openMenu"] == "Ctrl+Alt+M"
+
+
+def test_quick_panel_auto_hide_survives_update_quick_panel(tmp_path: Path) -> None:
+    """Startup auto-hide must still fire even if Update-QuickPanel rebuilds the panel mid-countdown."""
+    script = tmp_path / "test_qp_autohide.ps1"
+    script.write_text(
+        "\n".join(
+            [
+                "$ErrorActionPreference = 'Stop'",
+                "Add-Type -AssemblyName System.Windows.Forms",
+                "Add-Type -AssemblyName System.Drawing",
+                "function Write-TrayLog { param($Message, $Level) }",
+                f". {_ps_quote(TRAY_DIR / 'ABSO-Theme.ps1')}",
+                f". {_ps_quote(TRAY_DIR / 'ABSO-QuickPanel.ps1')}",
+                "$profiles = [ordered]@{ 'overwatch2-gsync-hdr-capture' = @{ Name = 'Overwatch 2'; GroupName = 'Overwatch 2'; Variant = 'Streaming G-SYNC (HDR)'; Cat = 'Shooters' } }",
+                "Show-QuickPanel -Favorites @() -Profiles $profiles -ActiveProfile 'overwatch2-gsync-hdr-capture' -AutoHideMs 900 -OnApply {}",
+                "$sw = [System.Diagnostics.Stopwatch]::StartNew()",
+                "$visibleAfterShow = [bool]$script:QuickPanelVisible",
+                "while ($sw.ElapsedMilliseconds -lt 200) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 15 }",
+                "Update-QuickPanel -Favorites @() -Profiles $profiles -ActiveProfile 'overwatch2-gsync-hdr-capture' -OnApply {}",
+                "$visibleAfterUpdate = [bool]$script:QuickPanelVisible",
+                "while ($sw.ElapsedMilliseconds -lt 3000 -and $script:QuickPanelVisible) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }",
+                "@{ afterShow = $visibleAfterShow; afterUpdate = $visibleAfterUpdate; afterTimeout = [bool]$script:QuickPanelVisible; formNull = ($null -eq $script:QuickPanelForm) } | ConvertTo-Json -Compress",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr + completed.stdout
+    res = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert res == {"afterShow": True, "afterUpdate": True, "afterTimeout": False, "formNull": True}

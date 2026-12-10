@@ -3,6 +3,7 @@
 $script:QuickPanelForm    = $null
 $script:QuickPanelFadeTimer = $null
 $script:QuickPanelAutoHideTimer = $null
+$script:QuickPanelAutoHideDeadline = $null
 $script:QuickPanelVisible = $false
 $script:QuickPanelPulseTimer = $null
 $script:QuickPanelPulseFrame = 0
@@ -246,10 +247,14 @@ function Stop-QuickPanelFadeTimer {
 }
 
 function Stop-QuickPanelAutoHideTimer {
+    param([switch]$KeepDeadline)
     if ($script:QuickPanelAutoHideTimer) {
         try { $script:QuickPanelAutoHideTimer.Stop() } catch {}
         try { $script:QuickPanelAutoHideTimer.Dispose() } catch {}
         $script:QuickPanelAutoHideTimer = $null
+    }
+    if (-not $KeepDeadline) {
+        $script:QuickPanelAutoHideDeadline = $null
     }
 }
 
@@ -1237,37 +1242,44 @@ function Show-QuickPanel {
     }
 
     if ($AutoHideMs -gt 0) {
+        $script:QuickPanelAutoHideDeadline = [DateTime]::UtcNow.AddMilliseconds($AutoHideMs)
         $autoHideTimer = New-Object System.Windows.Forms.Timer
-        $autoHideTimer.Interval = $AutoHideMs
+        $autoHideTimer.Interval = [Math]::Max(50, $AutoHideMs)
         $autoHideTimer.Tag = $form
         $autoHideTimer.Add_Tick({
+            param($sender, $e)
             try {
-                $f = $this.Tag
+                $f = $sender.Tag
                 if (-not $f -or $f.IsDisposed -or -not [object]::ReferenceEquals($script:QuickPanelForm, $f)) {
-                    $this.Stop()
-                    $this.Dispose()
-                    if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                    $sender.Stop()
+                    $sender.Dispose()
+                    if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $sender)) {
                         $script:QuickPanelAutoHideTimer = $null
                     }
                     return
                 }
                 if ($script:QP_Dragging -or $f.Bounds.Contains([System.Windows.Forms.Cursor]::Position)) {
-                    $this.Interval = 1500
+                    $sender.Interval = 1500
+                    $script:QuickPanelAutoHideDeadline = [DateTime]::UtcNow.AddMilliseconds(1500)
                     return
                 }
-                $this.Stop()
-                $this.Dispose()
-                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                $sender.Stop()
+                $sender.Dispose()
+                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $sender)) {
                     $script:QuickPanelAutoHideTimer = $null
                 }
+                $script:QuickPanelAutoHideDeadline = $null
                 Close-QuickPanel
                 if (Get-Command Update-MenuState -ErrorAction SilentlyContinue) {
                     try { Update-MenuState } catch {}
                 }
+                if (Get-Command Write-TrayLog -ErrorAction SilentlyContinue) {
+                    try { Write-TrayLog "QuickPanel auto-hidden after timeout" } catch {}
+                }
             }
             catch {
-                try { $this.Stop(); $this.Dispose() } catch {}
-                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $this)) {
+                try { $sender.Stop(); $sender.Dispose() } catch {}
+                if ([object]::ReferenceEquals($script:QuickPanelAutoHideTimer, $sender)) {
                     $script:QuickPanelAutoHideTimer = $null
                 }
             }
@@ -1320,6 +1332,11 @@ function Update-QuickPanel {
         [scriptblock]$OnApply
     )
     if ($script:QuickPanelVisible) {
-        Show-QuickPanel -Favorites $Favorites -Profiles $Profiles -ActiveProfile $ActiveProfile -ActivePendingApplyText $ActivePendingApplyText -ActiveWindowsRestartText $ActiveWindowsRestartText -ActiveVerificationText $ActiveVerificationText -ActiveManualStepText $ActiveManualStepText -EmptyMessage $EmptyMessage -EmptyProfileId $EmptyProfileId -OnApply $OnApply
+        $remainingAutoHideMs = 0
+        if ($script:QuickPanelAutoHideDeadline) {
+            $leftMs = [int](($script:QuickPanelAutoHideDeadline - [DateTime]::UtcNow).TotalMilliseconds)
+            $remainingAutoHideMs = [Math]::Max(250, $leftMs)
+        }
+        Show-QuickPanel -Favorites $Favorites -Profiles $Profiles -ActiveProfile $ActiveProfile -ActivePendingApplyText $ActivePendingApplyText -ActiveWindowsRestartText $ActiveWindowsRestartText -ActiveVerificationText $ActiveVerificationText -ActiveManualStepText $ActiveManualStepText -EmptyMessage $EmptyMessage -EmptyProfileId $EmptyProfileId -AutoHideMs $remainingAutoHideMs -OnApply $OnApply
     }
 }

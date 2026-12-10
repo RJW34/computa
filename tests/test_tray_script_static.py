@@ -3382,7 +3382,7 @@ def test_tray_quick_panel_toggle_tracks_actual_visibility() -> None:
     assert "function Update-QuickPanel" in QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert '[string]$EmptyMessage = "No active profile or favorites to show."' in QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert '[string]$EmptyProfileId = ""' in QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
-    assert "Show-QuickPanel -Favorites $Favorites -Profiles $Profiles -ActiveProfile $ActiveProfile -ActivePendingApplyText $ActivePendingApplyText -ActiveWindowsRestartText $ActiveWindowsRestartText -ActiveVerificationText $ActiveVerificationText -ActiveManualStepText $ActiveManualStepText -EmptyMessage $EmptyMessage -EmptyProfileId $EmptyProfileId -OnApply $OnApply" in QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
+    assert "Show-QuickPanel -Favorites $Favorites -Profiles $Profiles -ActiveProfile $ActiveProfile -ActivePendingApplyText $ActivePendingApplyText -ActiveWindowsRestartText $ActiveWindowsRestartText -ActiveVerificationText $ActiveVerificationText -ActiveManualStepText $ActiveManualStepText -EmptyMessage $EmptyMessage -EmptyProfileId $EmptyProfileId -AutoHideMs $remainingAutoHideMs -OnApply $OnApply" in QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
     assert "$quickPanelEmptyVisual = Get-TrayProfileToastVisualArgs -ProfileId $quickPanelEmpty.ProfileId -Profile $null" in script
     assert "$quickPanelEmptyTitle = Get-TrayProfileDisplayName -ProfileId $quickPanelEmpty.ProfileId" in script
     assert "Show-Notification @quickPanelEmptyVisual -Title $quickPanelEmptyTitle -Message $quickPanelEmpty.Message -Type \"Info\" -MetaText $quickPanelEmpty.ProfileId" in script
