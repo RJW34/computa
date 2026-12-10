@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Any
 from abso.profiles.base import BaseProfile
 from abso.profiles.profile_bases import (
     NEUTRAL_VIBRANCE,
-    SDR_WIDE_GAMUT_VIBRANCE,
     merged_handler_settings,
 )
 
@@ -68,6 +67,7 @@ class _ProductivityBaseProfile(BaseProfile):
         return None
 
     def get_handlers(self) -> list[SettingsHandler]:
+        from abso.settings.amd import AmdSettingsHandler
         from abso.settings.color import ColorProfileSettingsHandler
         from abso.settings.display_range import DisplayColorRangeHandler
         from abso.settings.graphics import GraphicsSettingsHandler
@@ -87,6 +87,7 @@ class _ProductivityBaseProfile(BaseProfile):
             PowerSettingsHandler(),
             RegistrySettingsHandler(),
             NvidiaSettingsHandler(),
+            AmdSettingsHandler(),
             GraphicsSettingsHandler(),
             ColorProfileSettingsHandler(),
             DisplayColorRangeHandler(),
@@ -136,6 +137,7 @@ class _ProductivityBaseProfile(BaseProfile):
                 "shader_cache": "on",
                 "threaded_optimization": "auto",
                 "vrr_app_override": "allow",
+                "global_vrr_mode": "fullscreen_and_windowed",
             },
             "GraphicsSettingsHandler": {
                 # Keep FSO enabled — works well with modern apps.
@@ -200,8 +202,7 @@ class ProductivityProfile(_ProductivityBaseProfile):
                 "auto_hdr": False,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": SDR_WIDE_GAMUT_VIBRANCE,
+                "digital_vibrance": NEUTRAL_VIBRANCE,
                 "show_osd_guidance": True,
                 "game_type": "productivity",
             },

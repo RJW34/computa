@@ -31,8 +31,12 @@ env/
 # IDE
 .idea/
 .vscode/
+*.code-workspace
 *.swp
 *.swo
+
+# Tauri generated schemas
+gui/src-tauri/gen/
 
 # Testing
 .pytest_cache/
@@ -54,8 +58,13 @@ nul
 # Project specific
 backups/
 reports/
+screenshots/
 tools/
 *.log
+
+# Compiled tray native interop & Win32 launcher shim (built from abso/tray/native/*.cs by build.py)
+abso/tray/ComputaTray.dll
+abso/tray/computa-tray.exe
 
 # Tray theme packs: only the default theme (and docs) ship with the repo.
 # Personal/local themes — including media without redistribution rights —

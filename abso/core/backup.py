@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,16 @@ DEFAULT_BACKUP_SCAN_WORKERS = 8
 # (e.g. timer resolution reverts on process exit, so there is nothing to
 # restore). Their skip/fail in a restore summary is not a blocking issue.
 _NON_BLOCKING_GUARANTEES = frozenset({"none", "ephemeral"})
+
+_BACKUP_ID_TIMESTAMP_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{6})(?:-(\d+))?$")
+
+
+def _backup_id_sort_key(backup_id: str) -> tuple[int, str, int, str]:
+    """Return a chronological sort key with numeric collision-suffix ordering."""
+    match = _BACKUP_ID_TIMESTAMP_RE.match(backup_id)
+    if match:
+        return (1, match.group(1), int(match.group(2) or 0), backup_id)
+    return (0, backup_id, 0, backup_id)
 
 
 def _commit_staged_backup(staging_path: Path, final_path: Path) -> None:
@@ -223,8 +234,9 @@ class BackupManager:
         Returns:
             Backup ID (timestamp string).
         """
-        # Clear any orphan staging dirs from previous crashes before starting.
-        cleanup_partial(self.backup_dir)
+        # Clear stale orphan staging dirs from previous crashes without racing
+        # a concurrent backup in progress.
+        cleanup_partial(self.backup_dir, min_age_seconds=60.0)
 
         timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         final_path = self.backup_dir / timestamp
@@ -342,6 +354,26 @@ class BackupManager:
         logger.info(f"Backup created: {final_path.name}")
         return final_path.name
 
+    def _validate_backup_id(self, backup_id: str) -> Path:
+        """Validate *backup_id* as a single path segment contained in backup_dir."""
+        if (
+            not isinstance(backup_id, str)
+            or not backup_id
+            or backup_id != backup_id.strip()
+            or backup_id in (".", "..")
+            or backup_id.endswith(".")
+            or ".." in backup_id
+            or any(ch in backup_id for ch in ("/", "\\", ":", "\x00"))
+            or Path(backup_id).name != backup_id
+        ):
+            raise ValueError(f"Invalid backup ID: {backup_id!r}")
+
+        root = self.backup_dir.resolve()
+        candidate = (self.backup_dir / backup_id).resolve()
+        if candidate == root or not candidate.is_relative_to(root):
+            raise ValueError(f"Backup ID escapes backup directory: {backup_id!r}")
+        return self.backup_dir / backup_id
+
     def restore_backup(
         self,
         backup_id: str,
@@ -358,12 +390,14 @@ class BackupManager:
                 restore behavior for explicit restore, uninstall, and rollback.
 
         Raises:
-            FileNotFoundError: If backup not found.
+            BackupNotFoundError: If backup not found.
+            BackupCorruptedError: If manifest or component path is invalid.
+            ValueError: If backup_id is malformed or escapes the backup dir.
         """
         if backup_id == "latest":
             backup_path = self._get_latest_backup()
         else:
-            backup_path = self.backup_dir / backup_id
+            backup_path = self._validate_backup_id(backup_id)
 
         if not backup_path or not backup_path.exists():
             raise BackupNotFoundError(
@@ -433,7 +467,19 @@ class BackupManager:
                 continue
 
             try:
-                component_path = backup_path / component_info["file"]
+                component_file = component_info.get("file")
+                if not isinstance(component_file, str) or not component_file:
+                    raise BackupCorruptedError(
+                        f"Invalid component file entry for {handler_name}",
+                        details=f"Expected non-empty relative path, got {component_file!r}",
+                    )
+                backup_root = backup_path.resolve()
+                component_path = (backup_path / component_file).resolve()
+                if component_path == backup_root or not component_path.is_relative_to(backup_root):
+                    raise BackupCorruptedError(
+                        f"Backup component path escapes backup directory: {handler_name}",
+                        details=f"File entry: {component_file!r}",
+                    )
                 if not component_path.exists():
                     logger.error(f"Backup file missing for {handler_name}: {component_path}")
                     restore_summary.failed_components.append(
@@ -462,6 +508,8 @@ class BackupManager:
                         }
                     )
 
+            except BackupCorruptedError:
+                raise
             except json.JSONDecodeError as e:
                 logger.error(f"Corrupted backup data for {handler_name}: {e}")
                 restore_summary.failed_components.append(
@@ -502,6 +550,16 @@ class BackupManager:
                         "blocking": is_blocking,
                     }
                 )
+            except Exception as e:  # noqa: BLE001 - isolate handler errors so remaining components restore
+                logger.error(f"Unexpected error restoring {handler_name}: {e}")
+                restore_summary.failed_components.append(
+                    {
+                        "handler": handler_name,
+                        "reason": "unexpected_error",
+                        "detail": str(e),
+                        "blocking": is_blocking,
+                    }
+                )
 
         logger.info(f"Backup restored: {backup_id}")
         return restore_summary
@@ -518,7 +576,7 @@ class BackupManager:
             return backups
 
         for backup_path in self.backup_dir.iterdir():
-            if not backup_path.is_dir():
+            if not backup_path.is_dir() or backup_path.name.endswith(".partial"):
                 continue
 
             manifest_path = backup_path / "manifest.json"
@@ -541,8 +599,8 @@ class BackupManager:
             except OSError as e:
                 logger.warning(f"Failed to read backup {backup_path.name}: {e}")
 
-        # Sort by ID (timestamp) descending
-        backups.sort(key=lambda x: x["id"], reverse=True)
+        # Sort chronologically descending with numeric collision-suffix order.
+        backups.sort(key=lambda x: _backup_id_sort_key(x["id"]), reverse=True)
 
         return backups
 
@@ -584,7 +642,12 @@ class BackupManager:
 
         return self.backup_dir / backups[0]["id"]
 
-    def prune(self, max_backups: int = DEFAULT_MAX_BACKUPS) -> list[str]:
+    def prune(
+        self,
+        max_backups: int = DEFAULT_MAX_BACKUPS,
+        *,
+        protected_ids: set[str] | None = None,
+    ) -> list[str]:
         """Delete oldest backups exceeding the retention limit.
 
         Setup baselines are never pruned and do not count toward the limit:
@@ -592,16 +655,23 @@ class BackupManager:
         restores, and routine profile switching would otherwise age them out.
 
         Args:
-            max_backups: Maximum number of non-baseline backups to keep.
+            max_backups: Maximum number of non-baseline backups to keep (>= 1).
+            protected_ids: Optional backup IDs that must not be pruned.
 
         Returns:
             List of backup IDs that were deleted.
         """
+        if isinstance(max_backups, bool) or max_backups < 1:
+            raise ValueError(f"max_backups must be at least 1, got {max_backups!r}")
+
+        protected = set(protected_ids or ())
         backups = [b for b in self.list_backups() if b.get("backup_type") != "baseline"]
         if len(backups) <= max_backups:
             return []
 
-        to_delete = backups[max_backups:]  # Already sorted newest-first
+        to_delete = [
+            backup for backup in backups[max_backups:] if backup["id"] not in protected
+        ]
         deleted: list[str] = []
 
         for backup in to_delete:
@@ -617,23 +687,36 @@ class BackupManager:
 
         return deleted
 
-    def delete_backup(self, backup_id: str) -> None:
+    def delete_backup(self, backup_id: str, *, allow_baseline: bool = False) -> None:
         """Delete a backup.
 
         Args:
             backup_id: Backup ID to delete.
+            allow_baseline: Must be True to delete a setup baseline backup.
 
         Raises:
-            FileNotFoundError: If backup not found.
+            BackupNotFoundError: If backup not found.
+            ValueError: If backup_id is invalid or targets a protected baseline.
         """
-        import shutil
-
-        backup_path = self.backup_dir / backup_id
+        backup_path = self._validate_backup_id(backup_id)
 
         if not backup_path.exists():
             raise BackupNotFoundError(
                 f"Backup not found: {backup_id}", details=f"Expected path: {backup_path}"
             )
+
+        if not allow_baseline:
+            manifest_path = backup_path / "manifest.json"
+            if manifest_path.exists():
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    manifest = None
+                if isinstance(manifest, dict) and manifest.get("backup_type") == "baseline":
+                    raise ValueError(
+                        f"Refusing to delete setup baseline backup {backup_id!r} "
+                        "without allow_baseline=True"
+                    )
 
         shutil.rmtree(backup_path)
         logger.info(f"Deleted backup: {backup_id}")

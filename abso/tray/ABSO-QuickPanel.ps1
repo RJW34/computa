@@ -1278,9 +1278,9 @@ function Show-QuickPanel {
         $pulseTimer.Interval = 80
         $pulseTimer.Add_Tick({
             try {
-                # No point driving GDI+ repaints while the panel cannot be seen.
+                # No point driving GDI+ repaints while the panel cannot be seen or a game is active.
                 $pf = $script:QuickPanelForm
-                if (-not $pf -or $pf.IsDisposed -or -not $pf.Visible -or $pf.Opacity -le 0) { return }
+                if (-not $pf -or $pf.IsDisposed -or -not $pf.Visible -or $pf.Opacity -le 0 -or $script:IconState -eq "Gaming") { return }
                 $script:QuickPanelPulseFrame = ($script:QuickPanelPulseFrame + 1) % 60
                 foreach ($target in @($script:QuickPanelPulseTargets)) {
                     if ($target -and -not $target.IsDisposed) {

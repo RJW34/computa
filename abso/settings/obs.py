@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -161,14 +163,15 @@ class OBSSettingsHandler(SettingsHandler):
         encoder_file = profile_path / filename
 
         try:
-            with open(encoder_file, "w", encoding="utf-8") as f:
-                json.dump(settings, f, indent=None)
+            atomic_write_text(encoder_file, json.dumps(settings, indent=None))
             return True
         except OSError as e:
             logger.error(f"Failed to write {filename}: {e}")
             return False
 
-    def _read_basic_ini(self, profile_path: Path) -> configparser.ConfigParser:
+    def _read_basic_ini(
+        self, profile_path: Path, *, strict: bool = False
+    ) -> configparser.ConfigParser:
         """Read basic.ini configuration file.
 
         Args:
@@ -177,7 +180,8 @@ class OBSSettingsHandler(SettingsHandler):
         Returns:
             ConfigParser object with settings.
         """
-        config = configparser.ConfigParser()
+        config = configparser.ConfigParser(interpolation=None)
+        config.optionxform = str  # type: ignore[assignment]
         basic_ini = profile_path / "basic.ini"
 
         if basic_ini.exists():
@@ -187,6 +191,8 @@ class OBSSettingsHandler(SettingsHandler):
                 config.read_string(content)
             except (configparser.Error, OSError) as e:
                 logger.warning(f"Failed to read basic.ini: {e}")
+                if strict:
+                    raise
 
         return config
 
@@ -203,8 +209,9 @@ class OBSSettingsHandler(SettingsHandler):
         basic_ini = profile_path / "basic.ini"
 
         try:
-            with open(basic_ini, "w", encoding="utf-8") as f:
-                config.write(f)
+            buf = io.StringIO()
+            config.write(buf)
+            atomic_write_text(basic_ini, buf.getvalue())
             return True
         except OSError as e:
             logger.error(f"Failed to write basic.ini: {e}")
@@ -432,7 +439,9 @@ class OBSSettingsHandler(SettingsHandler):
         # Apply stream encoder settings
         if "stream_encoder" in settings:
             encoder_settings = settings["stream_encoder"]
-            if self._write_encoder_json(profile_path, encoder_settings, "stream"):
+            existing_encoder = self._read_encoder_json(profile_path, "stream")
+            merged_encoder = {**existing_encoder, **encoder_settings}
+            if self._write_encoder_json(profile_path, merged_encoder, "stream"):
                 changes.append(f"Updated stream encoder: {encoder_settings}")
             else:
                 result["error"] = "Failed to write stream encoder settings"
@@ -440,7 +449,11 @@ class OBSSettingsHandler(SettingsHandler):
 
         # Apply video settings and low latency mode
         if "video" in settings or "low_latency" in settings:
-            config = self._read_basic_ini(profile_path)
+            try:
+                config = self._read_basic_ini(profile_path, strict=True)
+            except (configparser.Error, OSError) as e:
+                result["error"] = f"Refusing to overwrite unreadable basic.ini: {e}"
+                return result
 
             if "video" in settings:
                 video = settings["video"]

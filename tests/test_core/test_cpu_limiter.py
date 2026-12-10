@@ -7,13 +7,19 @@ from abso.core.cpu_limiter import CpuLimiter, shrink_mask
 
 
 class TestShrinkMask:
-    def test_picks_lowest_bits(self) -> None:
-        # 8-core system, keep 2 -> two lowest cores.
-        assert shrink_mask(0xFF, 2) == 0b11
+    def test_picks_highest_bits_off_core_zero(self) -> None:
+        # 8-core system, keep 2 -> two highest cores (away from P-cores / Core 0).
+        assert shrink_mask(0xFF, 2) == 0b11000000
 
     def test_respects_sparse_system_mask(self) -> None:
-        # System has cores 1 and 3 only (mask 0b1010); keep 1 -> lowest set bit.
-        assert shrink_mask(0b1010, 1) == 0b10
+        # System has cores 1 and 3 only (mask 0b1010); keep 1 -> highest set bit.
+        assert shrink_mask(0b1010, 1) == 0b1000
+
+    def test_prefers_background_topology_mask_when_provided(self) -> None:
+        # 16-core hybrid: cores 0..7 P-cores, 8..15 E-cores; keep 2 -> E-cores.
+        assert shrink_mask(0xFFFF, 2, preferred_mask=0xFF00) == 0b11000000_00000000
+        # Sparse preferred subset falls back to highest remaining system cores.
+        assert shrink_mask(0x00FF, 3, preferred_mask=0b0000_0100) == 0b1100_0100
 
     def test_keep_zero_is_noop(self) -> None:
         assert shrink_mask(0xFF, 0) == 0
@@ -46,7 +52,7 @@ class TestCpuLimiter:
         fake = _FakeAffinity(proc_mask=0xFF, sys_mask=0xFF)
         limiter = CpuLimiter(keep_cores=2, getter=fake.getter, setter=fake.setter)
         assert limiter.limit(5000) is True
-        assert fake.set_calls == [(5000, 0b11)]
+        assert fake.set_calls == [(5000, 0b11000000)]
         assert limiter.limited_pids == frozenset({5000})
 
     def test_restore_returns_original_mask(self) -> None:
@@ -60,7 +66,7 @@ class TestCpuLimiter:
 
     def test_limit_noop_when_already_at_target(self) -> None:
         # proc mask already equals the shrink target -> no change.
-        fake = _FakeAffinity(proc_mask=0b11, sys_mask=0xFF)
+        fake = _FakeAffinity(proc_mask=0b11000000, sys_mask=0xFF)
         limiter = CpuLimiter(keep_cores=2, getter=fake.getter, setter=fake.setter)
         assert limiter.limit(5000) is False
         assert fake.set_calls == []

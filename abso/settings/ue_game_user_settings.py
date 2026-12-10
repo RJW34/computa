@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -131,7 +132,7 @@ class UEGameUserSettingsHandler(SettingsHandler):
 
     def apply(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Apply validated config settings to GameUserSettings.ini."""
-        settings = dict(settings)
+        settings = {k: v for k, v in settings.items() if not k.startswith("_")}
         notices: list[str] = []
 
         if settings.pop(self.AUTO_VRR_CAP_KEY, False):
@@ -481,10 +482,15 @@ class UEGameUserSettingsHandler(SettingsHandler):
             parsed = parse_bool_like(value)
             return None if parsed is None else ("True" if parsed else "False")
 
+        if isinstance(value, bool):
+            return None
         try:
-            numeric = int(float(value))
+            raw_float = float(value)
         except (TypeError, ValueError):
             return None
+        if not math.isfinite(raw_float):
+            return None
+        numeric = int(raw_float)
 
         if profile_key == "hdr_nits" and numeric <= 0:
             return None

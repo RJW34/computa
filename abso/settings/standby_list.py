@@ -308,17 +308,29 @@ class StandbyListHandler(SettingsHandler):
 
         return issues
 
+    @property
+    def restore_guarantee(self) -> str:
+        """Standby list purges are transient runtime actions (no-op restore)."""
+        return "ephemeral"
+
     def apply(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Apply standby list settings (purge on demand).
 
         Args:
             settings: Dictionary with optional keys:
                 - clear_on_apply (bool): Purge the standby list now.
-                  Defaults to True.
+                  No-op when ``settings`` is empty.
 
         Returns:
             Result dict with success status.
         """
+        if not settings:
+            return {
+                "success": True,
+                "error": None,
+                "requires_reboot": False,
+            }
+
         clear_on_apply: bool = settings.get("clear_on_apply", True)
 
         if not clear_on_apply:
@@ -396,8 +408,11 @@ class StandbyListMonitor:
             poll_interval_ms: How often to check memory, in milliseconds.
         """
         self._handler = StandbyListHandler()
-        self._threshold_mb = threshold_mb
-        self._free_threshold_mb = free_threshold_mb
+        effective_threshold = (
+            threshold_mb if (free_threshold_mb == 1024 and threshold_mb != 1024) else free_threshold_mb
+        )
+        self._threshold_mb = effective_threshold
+        self._free_threshold_mb = effective_threshold
         self._poll_interval: float = poll_interval_ms / 1000.0
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None

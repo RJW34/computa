@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+from pathlib import Path
 from typing import Any
 
 from abso.core.models import Issue
@@ -64,32 +66,65 @@ class DefenderExclusionsHandler(SettingsHandler):
         # Passive" mean a third-party AV is primary, so our exclusions are inert.
         return mode == "normal"
 
-    def _current_exclusions(self) -> list[str]:
-        """Return Defender's current ExclusionPath list."""
+    def _current_exclusions(self) -> list[str] | None:
+        """Return Defender's current ExclusionPath list, or None if unreadable.
+
+        Distinguishing an unreadable/failed query (``None``) from a legitimately
+        empty list (``[]``) prevents ``restore()`` from wiping pre-existing user
+        exclusions when ``backup()`` ran without Defender read permission.
+        """
         try:
             result = self._run_ps(
                 "(Get-MpPreference | Select-Object -ExpandProperty ExclusionPath | ConvertTo-Json)"
             )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.debug("Get-MpPreference failed: %s", exc)
-            return []
-        if result.returncode != 0 or not (result.stdout or "").strip():
+            return None
+        if result.returncode != 0:
+            return None
+        stdout = (result.stdout or "").strip()
+        if not stdout or stdout.lower() == "null":
             return []
         try:
-            data = json.loads(result.stdout)
+            data = json.loads(stdout)
         except json.JSONDecodeError:
-            return []
+            return None
         if isinstance(data, str):
             return [data]
         if isinstance(data, list):
             return [str(p) for p in data if p]
         return []
 
+    @staticmethod
+    def _normalize_path(path: str) -> str:
+        """Normalize a Windows path for case-insensitive set comparison."""
+        cleaned = os.path.normpath(str(path).strip())
+        if len(cleaned) > 3:
+            cleaned = cleaned.rstrip("\\/")
+        return cleaned.lower()
+
+    @staticmethod
+    def _is_safe_exclusion_path(path: str) -> bool:
+        """Reject wildcards, relative paths, and bare drive roots (e.g. ``C:\\``)."""
+        if not path or any(ch in path for ch in ("*", "?", "\n", "\r")):
+            return False
+        try:
+            p = Path(path.strip())
+        except Exception:
+            return False
+        if not p.is_absolute():
+            return False
+        # Reject bare volume roots like C:\ or C:
+        parts = [part for part in p.parts if part not in ("\\", "/")]
+        return len(parts) >= 2
+
     def detect(self) -> dict[str, Any]:
         """Detect Defender active state + current path exclusions."""
+        exclusions = self._current_exclusions()
         return {
             "defender_active": self._defender_active(),
-            "exclusion_paths": self._current_exclusions(),
+            "exclusion_paths": exclusions if exclusions is not None else [],
+            "readable": exclusions is not None,
         }
 
     def audit(self) -> list[Issue]:
@@ -132,11 +167,15 @@ class DefenderExclusionsHandler(SettingsHandler):
                 "skipped": "Microsoft Defender is not the active AV; exclusions not applied.",
             }
 
-        existing = {p.lower() for p in self._current_exclusions()}
+        current_list = self._current_exclusions()
+        existing = {self._normalize_path(p) for p in (current_list or [])}
         errors: list[str] = []
         added: list[str] = []
         for path in paths:
-            if path.lower() in existing:
+            if not self._is_safe_exclusion_path(path):
+                errors.append(f"{path}: refused unsafe exclusion path (wildcard or drive root)")
+                continue
+            if self._normalize_path(path) in existing:
                 continue
             try:
                 result = self._run_ps(f"Add-MpPreference -ExclusionPath '{self._escape(path)}'")
@@ -157,17 +196,35 @@ class DefenderExclusionsHandler(SettingsHandler):
 
     def backup(self) -> dict[str, Any]:
         """Snapshot the current exclusion list for revert-to-snapshot restore."""
-        return {"exclusion_paths": self._current_exclusions()}
+        exclusions = self._current_exclusions()
+        if exclusions is None:
+            return {"exclusion_paths": [], "readable": False}
+        return {"exclusion_paths": exclusions, "readable": True}
 
     def restore(self, data: dict[str, Any]) -> bool:
         """Revert to the backed-up exclusion set by removing exclusions added since.
 
         Removes ``current - backup`` only; never clears pre-existing exclusions.
+        Refuses to delete anything if the backup snapshot was unreadable
+        (``readable: False``) or the current exclusion list cannot be read.
         """
         try:
-            backed_up = {str(p).lower() for p in (data.get("exclusion_paths") or [])}
+            if data.get("readable") is False:
+                logger.warning(
+                    "DefenderExclusionsHandler backup snapshot was unreadable; "
+                    "skipping exclusion removal to avoid wiping user exclusions"
+                )
+                return True
             current = self._current_exclusions()
-            to_remove = [p for p in current if p.lower() not in backed_up]
+            if current is None:
+                logger.warning(
+                    "DefenderExclusionsHandler cannot read current exclusions; skipping restore"
+                )
+                return False
+            backed_up = {
+                self._normalize_path(str(p)) for p in (data.get("exclusion_paths") or []) if p
+            }
+            to_remove = [p for p in current if self._normalize_path(p) not in backed_up]
             ok = True
             for path in to_remove:
                 try:
@@ -191,9 +248,10 @@ class DefenderExclusionsHandler(SettingsHandler):
         paths = [str(p) for p in (settings.get("exclusion_paths") or []) if p]
         if not paths or self._defender_active() is not True:
             return results
-        current = {p.lower() for p in self._current_exclusions()}
+        current_list = self._current_exclusions()
+        current = {self._normalize_path(p) for p in (current_list or [])}
         for path in paths:
-            active = path.lower() in current
+            active = self._normalize_path(path) in current
             results["settings"][path] = {"target": "excluded", "active": active}
             if not active:
                 results["all_active"] = False

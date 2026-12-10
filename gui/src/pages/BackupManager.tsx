@@ -1,4 +1,5 @@
 import * as React from 'react';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { Header } from '@/components/Header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -12,20 +13,13 @@ export function BackupManager() {
   const [restoring, setRestoring] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [deleting, setDeleting] = React.useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [actionMessage, setActionMessage] = React.useState<string | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
 
-  // Track if load has been triggered to prevent duplicate calls
-  const loadTriggered = React.useRef(false);
-
   React.useEffect(() => {
-    // Only load if not already loaded and not currently loading
-    if (loadTriggered.current || backupsLoading) return;
-    if (backups.length > 0) return; // Already have data
-
-    loadTriggered.current = true;
-    loadBackups();
-  }, [backups.length, backupsLoading, loadBackups]);
+    void loadBackups();
+  }, [loadBackups]);
 
   const handleRestore = async (backupId: string) => {
     setActionMessage(null);
@@ -33,10 +27,17 @@ export function BackupManager() {
     setRestoring(backupId);
     try {
       await api.restoreBackup(backupId);
-      setActiveProfile(null);
-      await api.setActiveProfileBackend(null);
+      const state = await api.getCurrentState();
+      setActiveProfile(
+        state.current_profile,
+        state.applied_at ?? undefined,
+        state.verification ?? null,
+        state.reboot_pending,
+        state.reboot_reasons
+      );
+      await api.setActiveProfileBackend(state.current_profile);
       await loadBackups();
-      setActionMessage(`Restored backup ${backupId}. Active profile cleared.`);
+      setActionMessage(`Restored backup ${backupId}.`);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Failed to restore backup');
     } finally {
@@ -59,11 +60,8 @@ export function BackupManager() {
     }
   };
 
-  const handleDelete = async (backupId: string) => {
-    if (!window.confirm(`Delete backup ${backupId}? This cannot be undone.`)) {
-      return;
-    }
-
+  const confirmDelete = async (backupId: string) => {
+    setPendingDeleteId(null);
     setActionMessage(null);
     setActionError(null);
     setDeleting(backupId);
@@ -146,7 +144,7 @@ export function BackupManager() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => handleRestore(backup.id)}
+                        onClick={() => void handleRestore(backup.id)}
                         disabled={restoring !== null || deleting !== null || creating}
                       >
                         {restoring === backup.id ? (
@@ -159,7 +157,8 @@ export function BackupManager() {
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => void handleDelete(backup.id)}
+                        aria-label={`Delete backup ${backup.id}`}
+                        onClick={() => setPendingDeleteId(backup.id)}
                         disabled={restoring !== null || deleting !== null || creating}
                       >
                         {deleting === backup.id ? (
@@ -175,7 +174,10 @@ export function BackupManager() {
             ))}
 
             <div className="flex justify-end pt-4">
-              <Button onClick={handleCreateBackup} disabled={creating || restoring !== null || deleting !== null}>
+              <Button
+                onClick={handleCreateBackup}
+                disabled={creating || restoring !== null || deleting !== null}
+              >
                 {creating ? (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 ) : (
@@ -187,6 +189,43 @@ export function BackupManager() {
           </div>
         )}
       </main>
+
+      <AlertDialog.Root
+        open={pendingDeleteId !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDeleteId(null);
+        }}
+      >
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs" />
+          <AlertDialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-6 shadow-xl">
+            <AlertDialog.Title className="text-lg font-semibold">
+              Delete backup?
+            </AlertDialog.Title>
+            <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">
+              Backup <span className="font-mono text-foreground">{pendingDeleteId}</span> will be
+              permanently removed. This cannot be undone.
+            </AlertDialog.Description>
+            <div className="mt-6 flex justify-end gap-2">
+              <AlertDialog.Cancel asChild>
+                <Button variant="outline">Cancel</Button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    if (pendingDeleteId) {
+                      void confirmDelete(pendingDeleteId);
+                    }
+                  }}
+                >
+                  Delete
+                </Button>
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
     </div>
   );
 }

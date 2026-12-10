@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from abso.core.applier import ApplyResult
 from abso.core.backup import BackupRestoreSummary
@@ -60,10 +60,10 @@ def test_launch_profile_uses_transaction_fallback_profile_for_target(tmp_path: P
         profile_id="strict-profile",
         create_backup=False,
     )
-    mock_resolve.assert_called_once_with(
-        profile_id="safe-profile",
-        launch_path=None,
-    )
+    assert mock_resolve.call_args_list == [
+        call(profile_id="strict-profile", launch_path=None),
+        call(profile_id="safe-profile", launch_path=None),
+    ]
     assert result.success is True
     assert result.profile_id == "safe-profile"
     assert result.requested_profile_id == "strict-profile"

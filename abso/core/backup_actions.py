@@ -40,10 +40,19 @@ def create_manual_backup_payload(
     )
 
 
-def delete_backup_payload(backups_dir: Path, backup_id: str) -> dict[str, Any]:
+def delete_backup_payload(
+    backups_dir: Path,
+    backup_id: str,
+    *,
+    allow_baseline: bool = False,
+) -> dict[str, Any]:
     """Delete a backup and return a small command payload."""
 
-    _manager(backups_dir).delete_backup(backup_id)
+    manager = _manager(backups_dir)
+    if allow_baseline:
+        manager.delete_backup(backup_id, allow_baseline=True)
+    else:
+        manager.delete_backup(backup_id)
     return {"success": True, "backup_id": backup_id}
 
 

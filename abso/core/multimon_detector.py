@@ -13,6 +13,7 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from typing import Any
 
+from abso.core import proc_actions
 from abso.core.detector import DISPLAYCONFIG_MODE_INFO, HardwareDetector
 from abso.core.overlay_policy import OVERLAY_PROCESS_LABELS
 from abso.core.process_list import parse_tasklist_csv_images
@@ -257,7 +258,7 @@ class MultiMonitorDetector:
                     refresh_rate=refresh_rate,
                     is_primary=bool(entry.get("is_primary", False)),
                     device_name=self._optional_string(entry.get("device_name")),
-                    is_vrr_capable=entry.get("vrr_supported") in {True, "hardware", "likely", "possible"},
+                    is_vrr_capable=entry.get("vrr_supported") in {True, "hardware", "likely"},
                     max_refresh_rate=self._pick_max_refresh_rate(entry),
                     vrr_type=self._optional_string(entry.get("vrr_type")),
                     vrr_range=self._optional_string(entry.get("vrr_range")),
@@ -398,6 +399,19 @@ class MultiMonitorDetector:
         merged = list(hardware_monitors)
         matched_desktop_indexes: set[int] = set()
         for hardware in hardware_monitors:
+            hw_dev = (hardware.device_name or "").strip().lower()
+            matched = False
+            if hw_dev:
+                for index, desktop in enumerate(desktop_monitors):
+                    if index in matched_desktop_indexes:
+                        continue
+                    desk_dev = (desktop.device_name or "").strip().lower()
+                    if desk_dev and desk_dev == hw_dev:
+                        matched_desktop_indexes.add(index)
+                        matched = True
+                        break
+            if matched:
+                continue
             for index, desktop in enumerate(desktop_monitors):
                 if index in matched_desktop_indexes:
                     continue
@@ -475,17 +489,22 @@ class MultiMonitorDetector:
     def _detect_overlays(self, env: DisplayEnvironment) -> None:
         """Detect running overlay processes."""
         try:
-            result = subprocess.run(
-                ["tasklist", "/fo", "csv", "/nh"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                creationflags=no_window_creationflags(),
-            )
+            snapshot = proc_actions.snapshot_running_processes()
+            running_images: set[str] | None = None
+            if snapshot is not None:
+                running_images = {name.lower() for _pid, _ppid, name in snapshot}
+            else:
+                result = subprocess.run(
+                    ["tasklist", "/fo", "csv", "/nh"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    creationflags=no_window_creationflags(),
+                )
+                if result.returncode == 0:
+                    running_images = set(parse_tasklist_csv_images(result.stdout))
 
-            if result.returncode == 0:
-                running_images = parse_tasklist_csv_images(result.stdout)
-
+            if running_images:
                 for proc, name in self.OVERLAY_PROCESSES.items():
                     if proc.lower() in running_images and name not in env.detected_overlays:
                         env.detected_overlays.append(name)

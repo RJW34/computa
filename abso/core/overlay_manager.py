@@ -6,6 +6,7 @@ import logging
 import subprocess
 from dataclasses import dataclass, field
 
+from abso.core import proc_actions
 from abso.core.overlay_policy import (
     OVERLAY_PROCESS_MAP as SHARED_OVERLAY_PROCESS_MAP,
 )
@@ -38,6 +39,10 @@ class OverlayManager:
 
     def remediate(self, overlay_labels: list[str]) -> OverlayRemediationResult:
         """Attempt to stop overlay processes behind detected labels."""
+        from abso.core.process_janitor import NEVER_KILL_IMAGES, _load_user_process_overrides
+
+        user_protect, _ = _load_user_process_overrides(strict=False)
+        protected = NEVER_KILL_IMAGES | user_protect
         result = OverlayRemediationResult()
 
         for label in unique_overlay_labels(overlay_labels):
@@ -55,6 +60,12 @@ class OverlayManager:
             stopped_any = False
             process_errors: list[str] = []
             for process_name in process_names:
+                if process_name.lower() in protected:
+                    warning = f"OverlayManager refused to stop protected image: {process_name}"
+                    result.warnings.append(warning)
+                    logger.warning(warning)
+                    process_errors.append(process_name)
+                    continue
                 if not self._is_process_running(process_name):
                     continue
 
@@ -84,6 +95,11 @@ class OverlayManager:
         return result
 
     def _is_process_running(self, process_name: str) -> bool:
+        target = process_name.lower()
+        snapshot = proc_actions.snapshot_running_processes()
+        if snapshot is not None:
+            return any(name.lower() == target for _pid, _ppid, name in snapshot)
+
         try:
             result = subprocess.run(
                 ["tasklist", "/FI", f"IMAGENAME eq {process_name}", "/FO", "CSV", "/NH"],
@@ -95,7 +111,7 @@ class OverlayManager:
             if result.returncode != 0:
                 return False
 
-            return process_name.lower() in parse_tasklist_csv_images(result.stdout or "")
+            return target in parse_tasklist_csv_images(result.stdout or "")
         except Exception as e:
             logger.debug("Process existence check failed for %s: %s", process_name, e)
             return False

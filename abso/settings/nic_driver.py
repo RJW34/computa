@@ -304,10 +304,21 @@ class NicDriverHandler(SettingsHandler):
     # -- helpers ----------------------------------------------------------
 
     def _active_adapter(self) -> str | None:
-        """Return the name of the first Up physical adapter, or None."""
+        """Return the name of the default-route Up physical adapter, or first Up physical adapter."""
         script = (
-            "Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | "
-            "Select-Object -First 1 Name | ConvertTo-Json"
+            "$phys = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up'); "
+            "$picked = $null; "
+            "if ($phys.Count -gt 0) { "
+            "try { "
+            "$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop "
+            "| Sort-Object { $_.RouteMetric + $_.InterfaceMetric } "
+            "| Where-Object { $phys.ifIndex -contains $_.InterfaceIndex } "
+            "| Select-Object -First 1; "
+            "if ($route) { $picked = $phys | Where-Object ifIndex -eq $route.InterfaceIndex | Select-Object -First 1 } "
+            "} catch {} "
+            "if (-not $picked) { $picked = $phys | Select-Object -First 1 } "
+            "}; "
+            "if ($picked) { $picked | Select-Object Name | ConvertTo-Json }"
         )
         data = self._run_json(script)
         if isinstance(data, list):
@@ -374,16 +385,20 @@ class NicDriverHandler(SettingsHandler):
             "$payloadJson = [Text.Encoding]::UTF8.GetString("
             f"[Convert]::FromBase64String('{encoded}')); "
             "$payload = $payloadJson | ConvertFrom-Json; "
-            "$results = foreach ($item in @($payload.Properties)) { "
+            "$results = @(); "
+            "foreach ($item in @($payload.Properties)) { "
             "try { "
             "Set-NetAdapterAdvancedProperty -Name ([string]$payload.Adapter) "
             "-RegistryKeyword ([string]$item.Keyword) "
             "-RegistryValue ([string]$item.Value) -NoRestart -ErrorAction Stop; "
-            "[PSCustomObject]@{Keyword=[string]$item.Keyword;Success=$true;Error=$null} "
+            "$results += [PSCustomObject]@{Keyword=[string]$item.Keyword;Success=$true;Error=$null} "
             "} catch { "
-            "[PSCustomObject]@{Keyword=[string]$item.Keyword;Success=$false;"
+            "$results += [PSCustomObject]@{Keyword=[string]$item.Keyword;Success=$false;"
             "Error=[string]$_.Exception.Message} "
             "} }; "
+            "if (@($results | Where-Object { $_.Success }).Count -gt 0) { "
+            "try { Restart-NetAdapter -Name ([string]$payload.Adapter) -Confirm:$false -ErrorAction Stop } catch {} "
+            "}; "
             "$results | ConvertTo-Json -Compress"
         )
 

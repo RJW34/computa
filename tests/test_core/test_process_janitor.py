@@ -69,8 +69,9 @@ def test_janitor_deduplicates_case_insensitive_input() -> None:
     assert len(result.attempted) == 1
 
 
+@patch("abso.core.process_janitor.proc_actions.snapshot_running_processes", return_value=None)
 @patch("abso.core.process_janitor.subprocess.run")
-def test_janitor_uses_one_tasklist_call_for_the_whole_killset(mock_run) -> None:
+def test_janitor_uses_one_tasklist_call_for_the_whole_killset(mock_run, _mock_snap) -> None:
     """A sweep must not spawn one tasklist per image.
 
     The launch sanitizer re-sweeps for the life of a gaming session, so
@@ -224,8 +225,9 @@ def test_sweep_result_to_dict_round_trips_lists() -> None:
     assert data["changed"] is False
 
 
+@patch("abso.core.process_janitor.proc_actions.snapshot_running_processes", return_value=None)
 @patch("abso.core.process_janitor.subprocess.run")
-def test_is_process_running_uses_exact_tasklist_image_name(mock_subprocess_run) -> None:
+def test_is_process_running_uses_exact_tasklist_image_name(mock_subprocess_run, _mock_snap) -> None:
     mock_subprocess_run.return_value = MagicMock(
         returncode=0,
         stdout='"notmedal.exe","1111","Console","1","10000 K"\n',

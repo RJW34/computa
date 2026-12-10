@@ -244,12 +244,14 @@ class TestMultiMonitorDetector:
             for warning in result.warnings
         )
 
+    @patch("abso.core.multimon_detector.proc_actions.snapshot_running_processes", return_value=None)
     @patch("abso.core.multimon_detector.subprocess.run")
     @patch("abso.core.multimon_detector.HardwareDetector.detect_monitors", return_value=[])
     def test_overlay_detection_does_not_treat_steam_client_as_overlay(
         self,
         _mock_detect_monitors,
         mock_subprocess_run,
+        _mock_snap,
     ):
         """steam.exe alone should not trigger Steam overlay warning."""
         mock_subprocess_run.return_value = MagicMock(
@@ -265,12 +267,14 @@ class TestMultiMonitorDetector:
         assert "Steam Overlay" not in env.detected_overlays
         assert "Xbox Game Bar" in env.detected_overlays
 
+    @patch("abso.core.multimon_detector.proc_actions.snapshot_running_processes", return_value=None)
     @patch("abso.core.multimon_detector.subprocess.run")
     @patch("abso.core.multimon_detector.HardwareDetector.detect_monitors", return_value=[])
     def test_overlay_detection_does_not_treat_discord_client_as_overlay(
         self,
         _mock_detect_monitors,
         mock_subprocess_run,
+        _mock_snap,
     ):
         """discord.exe alone should not trigger the strict Discord overlay blocker."""
         mock_subprocess_run.return_value = MagicMock(
@@ -284,12 +288,14 @@ class TestMultiMonitorDetector:
 
         assert "Discord Overlay" not in env.detected_overlays
 
+    @patch("abso.core.multimon_detector.proc_actions.snapshot_running_processes", return_value=None)
     @patch("abso.core.multimon_detector.subprocess.run")
     @patch("abso.core.multimon_detector.HardwareDetector.detect_monitors", return_value=[])
     def test_overlay_detection_treats_discord_hook_helper_as_overlay(
         self,
         _mock_detect_monitors,
         mock_subprocess_run,
+        _mock_snap,
     ):
         """Discord overlay helper processes should remain hard blockers for strict profiles."""
         mock_subprocess_run.return_value = MagicMock(
@@ -303,12 +309,14 @@ class TestMultiMonitorDetector:
 
         assert "Discord Overlay" in env.detected_overlays
 
+    @patch("abso.core.multimon_detector.proc_actions.snapshot_running_processes", return_value=None)
     @patch("abso.core.multimon_detector.subprocess.run")
     @patch("abso.core.multimon_detector.HardwareDetector.detect_monitors", return_value=[])
     def test_overlay_detection_uses_exact_tasklist_image_names(
         self,
         _mock_detect_monitors,
         mock_subprocess_run,
+        _mock_snap,
     ):
         """Process-name substrings should not create overlay false positives."""
         mock_subprocess_run.return_value = MagicMock(
@@ -323,12 +331,14 @@ class TestMultiMonitorDetector:
 
         assert env.detected_overlays == []
 
+    @patch("abso.core.multimon_detector.proc_actions.snapshot_running_processes", return_value=None)
     @patch("abso.core.multimon_detector.subprocess.run")
     @patch("abso.core.multimon_detector.HardwareDetector.detect_monitors", return_value=[])
     def test_overlay_detection_includes_medal(
         self,
         _mock_detect_monitors,
         mock_subprocess_run,
+        _mock_snap,
     ):
         """Medal should be treated as an overlay/capture blocker for strict profiles."""
         mock_subprocess_run.return_value = MagicMock(

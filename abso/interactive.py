@@ -14,6 +14,8 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text
 
+from abso.__version__ import __version__
+from abso.core.app_paths import app_data_dir
 from abso.core.applier import ProfileApplier
 from abso.core.auditor import ConfigurationAuditor
 from abso.core.backup import BackupManager
@@ -23,8 +25,16 @@ from abso.utils.admin import ensure_admin, is_admin
 
 console = Console()
 
+
+def _get_data_dir() -> Path:
+    """Return writable data root for both source and frozen executable runs."""
+    if getattr(sys, "frozen", False):
+        return app_data_dir(create=True)
+    return Path(__file__).parent.parent
+
+
 # Paths
-ROOT_DIR = Path(__file__).parent.parent
+ROOT_DIR = _get_data_dir()
 BACKUPS_DIR = ROOT_DIR / "backups"
 REPORTS_DIR = ROOT_DIR / "reports"
 
@@ -38,7 +48,7 @@ def print_header() -> None:
     """Print the application header."""
     header = Text()
     header.append("computa", style="bold cyan")
-    header.append(" v0.1.0\n", style="dim")
+    header.append(f" v{__version__}\n", style="dim")
     header.append("Windows Gaming Optimization Tool", style="italic")
 
     console.print(Panel(
@@ -46,7 +56,7 @@ def print_header() -> None:
         box=box.DOUBLE,
         padding=(1, 2),
         title="[bold white]Welcome[/bold white]",
-        subtitle="[dim]github.com/your-repo/abso[/dim]"
+        subtitle="[dim]github.com/RJW34/computa[/dim]"
     ))
     console.print()
 
@@ -441,8 +451,8 @@ def run_restore_backup() -> None:
 
     backup_manager = BackupManager(BACKUPS_DIR)
 
-    # List available backups
-    backups = sorted(BACKUPS_DIR.glob("backup_*"), reverse=True)
+    # List available backups via BackupManager (timestamps use YYYY-MM-DD_HHMMSS)
+    backups = backup_manager.list_backups()
 
     if not backups:
         console.print(Panel(
@@ -459,18 +469,10 @@ def run_restore_backup() -> None:
     table.add_column("Date/Time", style="dim")
 
     backup_ids = []
-    for i, backup_path in enumerate(backups[:10], 1):  # Show last 10
-        backup_id = backup_path.name.replace("backup_", "")
+    for i, backup_info in enumerate(backups[:10], 1):  # Show last 10
+        backup_id = str(backup_info["id"])
         backup_ids.append(backup_id)
-
-        # Parse timestamp from backup ID format: YYYYMMDD_HHMMSS
-        try:
-            date_str = f"{backup_id[:4]}-{backup_id[4:6]}-{backup_id[6:8]}"
-            time_str = f"{backup_id[9:11]}:{backup_id[11:13]}:{backup_id[13:15]}"
-            display_time = f"{date_str} {time_str}"
-        except (IndexError, ValueError):
-            display_time = backup_id
-
+        display_time = str(backup_info.get("created_at") or backup_id)
         table.add_row(f"[{i}]", backup_id, display_time)
 
     table.add_row("", "", "")
@@ -510,8 +512,12 @@ def run_restore_backup() -> None:
 
         try:
             restore_summary = backup_manager.restore_backup(selected_backup)
+            if not restore_summary.has_blocking_issues:
+                from abso.main import clear_current_profile
+
+                clear_current_profile()
             if restore_summary.complete:
-                progress.update(task, description="[green]\u2713[/green] Restore completed for fully restorable handlers")
+                progress.update(task, description="[green]OK[/green] Restore completed for fully restorable handlers")
             else:
                 incomplete = restore_summary.failed_components + restore_summary.skipped_components
                 handlers = ", ".join(item["handler"] for item in incomplete)
@@ -520,7 +526,7 @@ def run_restore_backup() -> None:
                     description=f"[yellow]![/yellow] Restore incomplete: {handlers}",
                 )
         except Exception as e:
-            progress.update(task, description=f"[red]\u2717[/red] Restore failed: {e}")
+            progress.update(task, description=f"[red]FAILED[/red] Restore failed: {e}")
 
     console.print()
     console.print("[yellow]Note:[/yellow] Some changes may require a reboot to take effect.")

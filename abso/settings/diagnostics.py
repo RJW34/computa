@@ -13,8 +13,8 @@ handler stays silent rather than producing a false positive.
 
 from __future__ import annotations
 
+import json
 import logging
-import os
 import re
 import subprocess
 import winreg
@@ -24,6 +24,9 @@ from typing import Any
 from abso.core.models import EvidenceTier, Issue
 from abso.core.process_list import parse_tasklist_csv_images
 from abso.settings.base import SettingsHandler
+from abso.utils.os_release import detect_os_release
+from abso.utils.proc import no_window_creationflags
+from abso.utils.win_services import query_services
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +153,11 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         return status
 
     def _query_service_state(self, name: str) -> str | None:
+        bulk = query_services([name])
+        if bulk and name in bulk and isinstance(bulk[name], dict):
+            state = bulk[name].get("state")
+            if isinstance(state, str) and state:
+                return state.lower()
         try:
             proc = subprocess.run(
                 ["sc.exe", "query", name],
@@ -157,15 +165,20 @@ class DiagnosticsSettingsHandler(SettingsHandler):
                 text=True,
                 timeout=5,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
         for line in proc.stdout.splitlines():
             stripped = line.strip().upper()
-            if stripped.startswith("STATE"):
-                if "RUNNING" in stripped:
+            # Locale-invariant numeric SCM state codes (1=STOPPED, 4=RUNNING)
+            # plus English keyword fallback.
+            if ":" in stripped and (
+                stripped.startswith("STATE") or re.search(r":\s*[1-7]\s+\w+", stripped)
+            ):
+                if "RUNNING" in stripped or re.search(r":\s*4\b", stripped):
                     return "running"
-                if "STOPPED" in stripped:
+                if "STOPPED" in stripped or re.search(r":\s*1\b", stripped):
                     return "stopped"
                 return stripped.split(":")[-1].strip().lower()
         return None
@@ -178,6 +191,7 @@ class DiagnosticsSettingsHandler(SettingsHandler):
                 text=True,
                 timeout=10,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError):
             return []
@@ -201,6 +215,7 @@ class DiagnosticsSettingsHandler(SettingsHandler):
                 text=True,
                 timeout=10,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -210,35 +225,44 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         return {"driver_version": version}
 
     def _read_memory_profile(self) -> dict[str, Any] | None:
+        # Use CIM (works on Windows 11 24H2+ where wmic.exe is removed).
         try:
             proc = subprocess.run(
                 [
-                    "wmic",
-                    "memorychip",
-                    "get",
-                    "ConfiguredClockSpeed,Speed",
-                    "/format:list",
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-CimInstance Win32_PhysicalMemory | "
+                    "Select-Object ConfiguredClockSpeed,Speed | ConvertTo-Json -Compress",
                 ],
                 capture_output=True,
                 text=True,
                 timeout=10,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
+        raw = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
         speeds: list[int] = []
         configured: list[int] = []
-        for line in proc.stdout.splitlines():
-            if "=" not in line:
+        for row in rows:
+            if not isinstance(row, dict):
                 continue
-            key, _, value = line.partition("=")
-            value = value.strip()
-            if not value.isdigit():
-                continue
-            if key.strip() == "Speed":
-                speeds.append(int(value))
-            elif key.strip() == "ConfiguredClockSpeed":
-                configured.append(int(value))
+            spd = row.get("Speed")
+            cfg = row.get("ConfiguredClockSpeed")
+            if isinstance(spd, int) and spd > 0:
+                speeds.append(spd)
+            if isinstance(cfg, int) and cfg > 0:
+                configured.append(cfg)
         if not speeds or not configured:
             return None
         return {
@@ -247,35 +271,23 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         }
 
     def _read_resizable_bar(self) -> bool | None:
+        # nvidia-smi has no --query-gpu=resizable_bar field; read the actual
+        # PCI / driver Resizable BAR state via BiosDetector.
         try:
-            proc = subprocess.run(
-                [
-                    "nvidia-smi",
-                    "--query-gpu=resizable_bar",
-                    "--format=csv,noheader",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        text = proc.stdout.strip().splitlines()[0].lower() if proc.stdout.strip() else ""
-        if not text:
-            return None
-        if "enabled" in text:
-            return True
-        if "disabled" in text:
-            return False
+            from abso.core.bios_detector import BiosDetector
+
+            status = BiosDetector().detect_rebar()
+            if status == "enabled":
+                return True
+            if status == "disabled":
+                return False
+        except Exception as exc:
+            logger.debug("ReBAR detection via BiosDetector failed: %s", exc)
         return None
 
     def _read_directstorage_readiness(self) -> dict[str, Any] | None:
-        # DirectStorage 1.1 requires Windows 11 + NVMe + DirectX 12 Ultimate.
-        # Full readiness needs the DirectStorage runtime DLLs (dstorage.dll and
-        # dstoragecore.dll) and an NVMe drive. We check:
-        #   - dstorage.dll presence
-        #   - whether the system has an NVMe disk per WMI
+        # DirectStorage 1.1+ ships dstorage.dll per-game (never in System32).
+        # System-level readiness depends on Windows 11 (BypassIO) + NVMe SSD.
         runtime_present = self._directstorage_runtime_present()
         has_nvme = self._has_nvme_disk()
         if runtime_present is None and has_nvme is None:
@@ -286,30 +298,49 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         }
 
     def _directstorage_runtime_present(self) -> bool | None:
-        system32 = os.environ.get("SYSTEMROOT")
-        if not system32:
-            return None
-        candidate = os.path.join(system32, "System32", "dstorage.dll")
         try:
-            return os.path.isfile(candidate)
-        except OSError:
+            release = detect_os_release()
+            return release.at_least(22000)
+        except Exception:
             return None
 
     def _has_nvme_disk(self) -> bool | None:
+        # Use Get-PhysicalDisk (CIM) instead of removed wmic.exe.
         try:
             proc = subprocess.run(
-                ["wmic", "diskdrive", "get", "Model,InterfaceType", "/format:list"],
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-PhysicalDisk | Select-Object BusType,FriendlyName | ConvertTo-Json -Compress",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=10,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
-        text = proc.stdout.lower()
-        if not text.strip():
+        raw = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not raw:
             return None
-        return "nvme" in text
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return "nvme" in raw.lower()
+        rows = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+        if not rows:
+            return None
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            bus = str(row.get("BusType") or "").lower()
+            name = str(row.get("FriendlyName") or "").lower()
+            if bus in {"17", "nvme"} or "nvme" in bus or "nvme" in name:
+                return True
+        return False
 
     def _read_display_topology(self) -> dict[str, Any] | None:
         try:

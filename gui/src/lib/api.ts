@@ -6,6 +6,8 @@ import type {
   Backup,
   ApplyResult,
   BackendState,
+  InstalledGame,
+  GuiInitPayload,
 } from './types';
 
 /**
@@ -89,8 +91,16 @@ export async function getProfiles(): Promise<Profile[]> {
 /**
  * Detect installed games
  */
-export async function detectGames(): Promise<string[]> {
-  return runAbsoJson<string[]>('games');
+export async function detectGames(): Promise<InstalledGame[]> {
+  return runAbsoJson<InstalledGame[]>('games');
+}
+
+/**
+ * Fetch initial GUI state, profiles, backups, hardware, and config in one CLI call.
+ */
+export async function getGuiInit(verify = true): Promise<GuiInitPayload> {
+  const args = verify ? ['--verify'] : [];
+  return runAbsoJson<GuiInitPayload>('gui-init', args);
 }
 
 /**

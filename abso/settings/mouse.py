@@ -140,8 +140,11 @@ class MouseSettingsHandler(SettingsHandler):
         errors: list[str] = []
 
         try:
-            if settings.get("disable_acceleration", False):
-                self._disable_acceleration()
+            if "disable_acceleration" in settings:
+                if settings["disable_acceleration"]:
+                    self._disable_acceleration()
+                else:
+                    self._set_mouse_speed(1)
 
             if settings.get("set_linear_curve", False):
                 self._set_linear_curves()
@@ -369,6 +372,8 @@ class MouseSettingsHandler(SettingsHandler):
             winreg.SetValueEx(key, "MouseSpeed", 0, winreg.REG_SZ, str(speed))
         finally:
             winreg.CloseKey(key)
+
+        self._notify_settings_change()
 
     def _set_mouse_sensitivity(self, sensitivity: int) -> None:
         """Set mouse sensitivity (pointer speed slider, 1-20)."""

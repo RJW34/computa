@@ -46,7 +46,10 @@ $ErrorActionPreference = 'SilentlyContinue'
 $keys = 'DEVPKEY_Device_Parent','DEVPKEY_Device_ContainerId','DEVPKEY_Device_InLocalMachineContainer','DEVPKEY_Device_BusReportedDeviceDesc'
 $devs = @(Get-PnpDevice -PresentOnly | Where-Object {
   $_.InstanceId -like 'USB\*' -or $_.Class -in 'Mouse','Keyboard','XboxComposite','XnaComposite' -or
-  ($_.Class -eq 'HIDClass' -and $_.FriendlyName -like '*game controller*')
+  ($_.Class -eq 'HIDClass' -and (
+    $_.FriendlyName -like '*game controller*' -or
+    ($_.HardwareID -and (($_.HardwareID -join ';') -match 'HID_DEVICE_UP:0001_U:000[45]'))
+  ))
 })
 $props = @{}
 $devs | Get-PnpDeviceProperty -KeyName $keys | ForEach-Object {
@@ -57,6 +60,7 @@ ConvertTo-Json -Compress -Depth 3 @($devs | ForEach-Object {
   $p = $props[$_.InstanceId]
   [ordered]@{
     id = $_.InstanceId; class = $_.Class; name = $_.FriendlyName
+    hwids = @($_.HardwareID)
     parent = $p['DEVPKEY_Device_Parent']; container = [string]$p['DEVPKEY_Device_ContainerId']
     local = $p['DEVPKEY_Device_InLocalMachineContainer']; bus_desc = $p['DEVPKEY_Device_BusReportedDeviceDesc']
   }
@@ -143,7 +147,14 @@ def find_hub_placements(nodes: list[dict[str, Any]]) -> list[HubPlacement]:
         if (
             role is None
             and str(n.get("class") or "").casefold() == "hidclass"
-            and "game controller" in str(n.get("name") or "").casefold()
+            and (
+                "game controller" in str(n.get("name") or "").casefold()
+                or any(
+                    "hid_device_up:0001_u:0004" in str(h).casefold()
+                    or "hid_device_up:0001_u:0005" in str(h).casefold()
+                    for h in (n.get("hwids") or ())
+                )
+            )
         ):
             role = "controller"
         m = _DEVICE_NODE.match(str(n["id"]))

@@ -28,10 +28,20 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
-def isolate_abso_user_state(tmp_path, monkeypatch):
-    """Keep tests from touching this PC's real ABSO app-data/state roots."""
+def isolate_abso_user_state(tmp_path, tmp_path_factory, monkeypatch):
+    """Keep tests from touching this PC's real ABSO app-data/state/config roots.
+
+    Keeps ``abso_main.STATE_FILE`` / ``ROOT_DIR`` on ``tmp_path`` (so CLI tests
+    writing to ``tmp_path / ".abso_state.json"`` work seamlessly) while placing
+    ``USERPROFILE`` / ``HOME`` in a separate temp dir so directory-scanning
+    tests still see a clean ``tmp_path``.
+    """
+    fake_home = tmp_path_factory.mktemp("abso_home")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "RoamingAppData"))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.delenv("ABSO_CONFIG", raising=False)
 
     import abso.main as abso_main
 

@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from abso.core.exceptions import ABSOError
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,9 @@ class FrameTimeAnalysis:
     dropped_frame_count: int
     total_frames: int
     histogram_buckets: list[HistogramBucket] = field(default_factory=list)
+    present_modes: dict[str, int] = field(default_factory=dict)
+    avg_display_time_ms: float | None = None
+    avg_click_to_photon_ms: float | None = None
 
 
 @dataclass
@@ -427,40 +431,47 @@ class FrameTimeBenchmark:
         logger.debug("PresentMon command: %s", " ".join(cmd))
 
         capture_start = datetime.now(tz=UTC)
+        succeeded = False
 
         try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=duration_seconds + 30,  # generous grace period
-            )
-        except FileNotFoundError as exc:
-            raise PresentMonNotFoundError(
-                "PresentMon executable could not be launched",
-                details=str(exc),
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise CaptureError(
-                "PresentMon capture timed out",
-                details=f"Process '{process_name}' did not complete within "
-                        f"{duration_seconds + 30}s.",
-            ) from exc
-        except OSError as exc:
-            raise CaptureError(
-                "Failed to launch PresentMon",
-                details=str(exc),
-            ) from exc
+            try:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=duration_seconds + 30,  # generous grace period
+                    creationflags=no_window_creationflags(),
+                )
+            except FileNotFoundError as exc:
+                raise PresentMonNotFoundError(
+                    "PresentMon executable could not be launched",
+                    details=str(exc),
+                ) from exc
+            except subprocess.TimeoutExpired as exc:
+                raise CaptureError(
+                    "PresentMon capture timed out",
+                    details=f"Process '{process_name}' did not complete within "
+                            f"{duration_seconds + 30}s.",
+                ) from exc
+            except OSError as exc:
+                raise CaptureError(
+                    "Failed to launch PresentMon",
+                    details=str(exc),
+                ) from exc
 
-        if result.returncode != 0:
-            stderr_snippet = (result.stderr or "").strip()[:500]
-            raise CaptureError(
-                f"PresentMon exited with code {result.returncode}",
-                details=stderr_snippet or "(no stderr output)",
-            )
+            if result.returncode != 0:
+                stderr_snippet = (result.stderr or "").strip()[:500]
+                raise CaptureError(
+                    f"PresentMon exited with code {result.returncode}",
+                    details=stderr_snippet or "(no stderr output)",
+                )
 
-        # Parse the CSV.
-        raw_data = self._parse_csv(csv_path, process_name)
+            # Parse the CSV.
+            raw_data = self._parse_csv(csv_path, process_name)
+            succeeded = True
+        finally:
+            if not succeeded:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
         logger.info(
             "Capture complete: %d frames from %s (%ds)",
@@ -532,6 +543,9 @@ class FrameTimeBenchmark:
             A :class:`FrameTimeAnalysis` with all computed metrics.
         """
         frame_times: list[float] = []
+        display_times: list[float] = []
+        click_to_photon: list[float] = []
+        present_modes: dict[str, int] = {}
         dropped_count = 0
 
         for row in capture.raw_data:
@@ -539,6 +553,27 @@ class FrameTimeBenchmark:
             ft = _safe_float(_row_get_ci(row, "MsBetweenPresents", "msBetweenPresents"))
             if ft > 0.0:
                 frame_times.append(ft)
+
+            dt = _safe_float(
+                _row_get_ci(row, "MsBetweenDisplayChange", "msBetweenDisplayChange")
+            )
+            if dt > 0.0:
+                display_times.append(dt)
+
+            ctp = _safe_float(
+                _row_get_ci(
+                    row,
+                    "MsClickToPhotonLatency",
+                    "ClickToPhotonLatency",
+                    "msClickToPhotonLatency",
+                )
+            )
+            if ctp > 0.0:
+                click_to_photon.append(ctp)
+
+            pm = _row_get_ci(row, "PresentMode").strip()
+            if pm:
+                present_modes[pm] = present_modes.get(pm, 0) + 1
 
             # 1.x has a Dropped column; 2.x reports DisplayedTime "NA" instead.
             if (
@@ -592,6 +627,13 @@ class FrameTimeBenchmark:
             dropped_frame_count=dropped_count,
             total_frames=total_frames,
             histogram_buckets=histogram,
+            present_modes=present_modes,
+            avg_display_time_ms=(
+                round(statistics.mean(display_times), 3) if display_times else None
+            ),
+            avg_click_to_photon_ms=(
+                round(statistics.mean(click_to_photon), 3) if click_to_photon else None
+            ),
         )
 
     # ------------------------------------------------------------------

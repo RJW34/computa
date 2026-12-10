@@ -1,4 +1,4 @@
-# Fix Slippi Dolphin configs for ABSO's no-sync Slippi baseline
+# Fix Slippi Dolphin configs for computa's no-sync Slippi baseline
 # Run this before launching Slippi if the launcher has overwritten settings
 
 $ErrorActionPreference = "Stop"
@@ -15,16 +15,16 @@ if (Test-Path $gfxIni) {
     $changed = $false
 
     # EFBScale = 1 (Native resolution)
-    if ($gfx -match "EFBScale = 2") {
-        $gfx = $gfx -replace "EFBScale = 2", "EFBScale = 1"
-        Write-Host "[FIX] EFBScale: 2 -> 1" -ForegroundColor Yellow
+    if ($gfx -match "EFBScale = (?!1\b)\d+") {
+        $gfx = $gfx -replace "EFBScale = \d+", "EFBScale = 1"
+        Write-Host "[FIX] EFBScale -> 1" -ForegroundColor Yellow
         $changed = $true
     }
 
     # TextureScalingFactor = 1
-    if ($gfx -match "TextureScalingFactor = 2") {
-        $gfx = $gfx -replace "TextureScalingFactor = 2", "TextureScalingFactor = 1"
-        Write-Host "[FIX] TextureScalingFactor: 2 -> 1" -ForegroundColor Yellow
+    if ($gfx -match "TextureScalingFactor = (?!1\b)\d+") {
+        $gfx = $gfx -replace "TextureScalingFactor = \d+", "TextureScalingFactor = 1"
+        Write-Host "[FIX] TextureScalingFactor -> 1" -ForegroundColor Yellow
         $changed = $true
     }
 
@@ -43,10 +43,10 @@ if (Test-Path $gfxIni) {
     }
 
     if ($changed) {
-        Set-Content $gfxIni $gfx -NoNewline
+        Set-Content $gfxIni $gfx -NoNewline -Encoding UTF8
         Write-Host "[OK] GFX.ini updated" -ForegroundColor Green
     } else {
-        Write-Host "[OK] GFX.ini already at ABSO target" -ForegroundColor Green
+        Write-Host "[OK] GFX.ini already at computa target" -ForegroundColor Green
     }
 } else {
     Write-Host "[WARN] GFX.ini not found" -ForegroundColor Red
@@ -65,14 +65,14 @@ if (Test-Path $dolphinIni) {
     }
 
     if ($changed) {
-        Set-Content $dolphinIni $dolphin -NoNewline
+        Set-Content $dolphinIni $dolphin -NoNewline -Encoding UTF8
         Write-Host "[OK] Dolphin.ini updated" -ForegroundColor Green
     } else {
-        Write-Host "[OK] Dolphin.ini already at ABSO target" -ForegroundColor Green
+        Write-Host "[OK] Dolphin.ini already at computa target" -ForegroundColor Green
     }
 } else {
     Write-Host "[WARN] Dolphin.ini not found" -ForegroundColor Red
 }
 
 Write-Host "`n=== Done ===" -ForegroundColor Cyan
-Write-Host "Slippi configs now match ABSO's no-sync Slippi baseline."
+Write-Host "Slippi configs now match computa's no-sync Slippi baseline."

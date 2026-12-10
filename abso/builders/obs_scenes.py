@@ -15,7 +15,25 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from abso.utils.atomic_io import atomic_write_json
+
 logger = logging.getLogger(__name__)
+
+# Valid OBS Studio versioned source IDs (OBS 28-31+).
+# Appending "_v2" blindly breaks sources whose real versioned_id has no suffix
+# or uses _v3 (e.g. color_source_v3, text_gdiplus_v3, game_capture).
+_OBS_VERSIONED_IDS: dict[str, str] = {
+    "game_capture": "game_capture",
+    "window_capture": "window_capture",
+    "monitor_capture": "monitor_capture",
+    "dshow_input": "dshow_input",
+    "browser_source": "browser_source",
+    "color_source": "color_source_v3",
+    "text_gdiplus": "text_gdiplus_v3",
+    "image_source": "image_source",
+    "wasapi_input_capture": "wasapi_input_capture",
+    "wasapi_output_capture": "wasapi_output_capture",
+}
 
 
 class SceneTemplate(Enum):
@@ -216,7 +234,7 @@ class OBSSceneBuilder:
 
         # Background color
         sources.append(SourceConfig(
-            name="Background",
+            name="Just Chatting Background",
             type="color_source",
             settings={
                 "color": 0xFF1A1A2E,  # Dark purple-blue
@@ -293,7 +311,7 @@ class OBSSceneBuilder:
 
         # Background
         sources.append(SourceConfig(
-            name="Background",
+            name="Starting Soon Background",
             type="color_source",
             settings={
                 "color": 0xFF0F0F23,  # Dark blue
@@ -350,7 +368,7 @@ class OBSSceneBuilder:
 
         # Social handles placeholder
         sources.append(SourceConfig(
-            name="Social Links",
+            name="Starting Soon Social Links",
             type="text_gdiplus",
             settings={
                 "text": "@yourusername",
@@ -377,7 +395,7 @@ class OBSSceneBuilder:
 
         # Background
         sources.append(SourceConfig(
-            name="Background",
+            name="BRB Background",
             type="color_source",
             settings={
                 "color": 0xFF1A1A2E,
@@ -419,7 +437,7 @@ class OBSSceneBuilder:
 
         # Background
         sources.append(SourceConfig(
-            name="Background",
+            name="Ending Background",
             type="color_source",
             settings={
                 "color": 0xFF0F0F23,
@@ -476,7 +494,7 @@ class OBSSceneBuilder:
 
         # Social handles
         sources.append(SourceConfig(
-            name="Social Links",
+            name="Ending Social Links",
             type="text_gdiplus",
             settings={
                 "text": "@yourusername everywhere",
@@ -568,11 +586,12 @@ class OBSSceneBuilder:
 
     def _build_source_definition(self, source: SourceConfig, source_uuid: str) -> dict[str, Any]:
         """Build a source definition for the sources list."""
+        versioned_id = _OBS_VERSIONED_IDS.get(source.type, source.type)
         return {
             "name": source.name,
             "uuid": source_uuid,
             "id": source.type,
-            "versioned_id": f"{source.type}_v2",
+            "versioned_id": versioned_id,
             "settings": source.settings,
             "mixers": 255,
             "sync": 0,
@@ -638,14 +657,40 @@ class OBSSceneBuilder:
 
             # Add sources to scene
             for source in scene.sources:
+                resolved_source = source
+                existing = all_sources.get(source.name)
+                if existing is not None and (
+                    existing.type != source.type or existing.settings != source.settings
+                ):
+                    # Disambiguate colliding names with differing config so
+                    # scenes never silently overwrite each other's sources.
+                    candidate = f"{scene.name} - {source.name}"
+                    suffix = 2
+                    while candidate in all_sources:
+                        candidate = f"{scene.name} - {source.name} ({suffix})"
+                        suffix += 1
+                    resolved_source = SourceConfig(
+                        name=candidate,
+                        type=source.type,
+                        settings=dict(source.settings),
+                        x=source.x,
+                        y=source.y,
+                        width=source.width,
+                        height=source.height,
+                        visible=source.visible,
+                        locked=source.locked,
+                    )
+
                 # Track unique sources and stable UUIDs
-                if source.name not in all_sources:
-                    all_sources[source.name] = source
-                    source_uuid_map[source.name] = self._generate_uuid()
+                if resolved_source.name not in all_sources:
+                    all_sources[resolved_source.name] = resolved_source
+                    source_uuid_map[resolved_source.name] = self._generate_uuid()
 
                 # Add source item to scene with the stable UUID
                 scene_source["settings"]["items"].append(
-                    self._build_source_item(source, source_uuid_map[source.name])
+                    self._build_source_item(
+                        resolved_source, source_uuid_map[resolved_source.name]
+                    )
                 )
 
             scene_collection["sources"].append(scene_source)
@@ -670,8 +715,15 @@ class OBSSceneBuilder:
         output_path = Path(output_path)
         collection = self.build()
 
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(collection, f, indent=2)
+        if output_path.exists():
+            backup_path = output_path.with_suffix(output_path.suffix + ".bak")
+            try:
+                existing_data = json.loads(output_path.read_text(encoding="utf-8"))
+                atomic_write_json(backup_path, existing_data, indent=2)
+            except (OSError, json.JSONDecodeError):
+                logger.warning("Could not back up existing OBS scene file: %s", output_path)
+
+        atomic_write_json(output_path, collection, indent=2)
 
         logger.info(f"Exported scene collection to {output_path}")
         return output_path

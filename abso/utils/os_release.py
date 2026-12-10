@@ -126,14 +126,14 @@ def _read_str(key, name: str, default: str = "") -> str:
     try:
         value, _ = winreg.QueryValueEx(key, name)
         return str(value) if value is not None else default
-    except FileNotFoundError:
+    except OSError:
         return default
 
 
 def _read_int(key, name: str, default: int = 0) -> int:
     try:
         value, _ = winreg.QueryValueEx(key, name)
-    except FileNotFoundError:
+    except OSError:
         return default
     if isinstance(value, int):
         return value

@@ -237,8 +237,18 @@ def _all_entries() -> list[HandlerEntry]:
             "digital vibrance depends on NVAPI/display availability.",
         ),
         HandlerEntry(CpuAffinityHandler, audit=False, backup=True),
-        HandlerEntry(StandbyListHandler, audit=False, backup=True),
-        HandlerEntry(DebloatHandler, audit=False, backup=True),
+        HandlerEntry(
+            StandbyListHandler,
+            audit=False,
+            backup=True,
+            notes="restore_guarantee='ephemeral': standby list purges are transient runtime actions (no-op restore).",
+        ),
+        HandlerEntry(
+            DebloatHandler,
+            audit=False,
+            backup=True,
+            notes="restore_guarantee='partial': registry/service tweaks restore, but Tier 3 Appx removals require Store/DISM reinstall.",
+        ),
 
         # --- 25H2 + Experimental Future Platforms feature-flag rollouts ---
         HandlerEntry(
@@ -277,3 +287,33 @@ def get_native_game_config_handler_names() -> frozenset[str]:
     return frozenset(
         entry.factory.__name__ for entry in _all_entries() if entry.native_game_config
     )
+
+
+def _factory_name(factory: Callable[[], SettingsHandler]) -> str:
+    """Return the class name for a handler factory, tolerating unittest.mock patches."""
+    name = getattr(factory, "__name__", None) or getattr(factory, "_mock_name", None)
+    return str(name) if name else ""
+
+
+def get_all_handler_names() -> frozenset[str]:
+    """Return the canonical class names of every registered settings handler."""
+    return frozenset(name for entry in _all_entries() if (name := _factory_name(entry.factory)))
+
+
+def get_audit_handler_factories() -> dict[str, Callable[[], SettingsHandler]]:
+    """Return a map of category alias -> handler factory for all audit handlers."""
+    aliases: dict[str, Callable[[], SettingsHandler]] = {}
+    for entry in _all_entries():
+        if not entry.audit:
+            continue
+        cls_name = _factory_name(entry.factory)
+        if not cls_name:
+            continue
+        key = cls_name.lower()
+        for suffix in ("settingshandler", "audithandler", "optinhandler", "handler"):
+            if key.endswith(suffix) and len(key) > len(suffix):
+                short = key[: -len(suffix)]
+                aliases.setdefault(short, entry.factory)
+                break
+        aliases[key] = entry.factory
+    return aliases

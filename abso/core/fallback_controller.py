@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from abso.utils.atomic_io import atomic_write_json
+
 logger = logging.getLogger(__name__)
 
 # Default state file location
@@ -54,13 +56,21 @@ class FallbackState:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FallbackState:
         """Create from JSON dict."""
+        if not isinstance(data, dict):
+            raise TypeError(f"Expected dict for fallback state, got {type(data).__name__}")
         state = cls(version=data.get("version", 1))
 
         failures_data = data.get("failures", {})
+        if not isinstance(failures_data, dict):
+            raise TypeError("Expected dict for failures mapping")
         for exe, records in failures_data.items():
-            state.failures[exe] = {}
+            if not isinstance(records, dict):
+                raise TypeError(f"Expected dict of failure records for {exe!r}")
+            state.failures[str(exe)] = {}
             for path, record_data in records.items():
-                state.failures[exe][path] = FailureRecord(**record_data)
+                if not isinstance(record_data, dict):
+                    raise TypeError(f"Expected dict for failure record {path!r}")
+                state.failures[str(exe)][str(path)] = FailureRecord(**record_data)
 
         return state
 
@@ -116,27 +126,31 @@ class FallbackController:
             return False
 
         try:
-            with open(self.state_file, encoding="utf-8") as f:
+            with open(self.state_file, encoding="utf-8-sig") as f:
                 data = json.load(f)
             self.state = FallbackState.from_dict(data)
             logger.info(f"Loaded fallback state: {len(self.state.failures)} executables tracked")
             return True
-        except (json.JSONDecodeError, OSError) as e:
+        except (
+            json.JSONDecodeError,
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            AttributeError,
+        ) as e:
             logger.error(f"Failed to load fallback state: {e}")
+            self.state = FallbackState()
             return False
 
     def save(self) -> bool:
-        """Save state to disk.
+        """Save state to disk atomically.
 
         Returns:
             True if saved successfully.
         """
         try:
-            # Ensure directory exists
-            self.state_file.parent.mkdir(parents=True, exist_ok=True)
-
-            with open(self.state_file, "w", encoding="utf-8") as f:
-                json.dump(self.state.to_dict(), f, indent=2)
+            atomic_write_json(self.state_file, self.state.to_dict(), indent=2)
             logger.debug(f"Saved fallback state to {self.state_file}")
             return True
         except OSError as e:

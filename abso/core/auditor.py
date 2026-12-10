@@ -70,6 +70,16 @@ class ConfigurationAuditor:
                     explanation=str(e),
                     category="system",
                 ))
+            except Exception as e:  # noqa: BLE001 - isolate handler errors so remaining audits still run
+                logger.error(f"Unexpected error during audit of {handler.__class__.__name__}: {e}")
+                all_issues.append(Issue(
+                    title=f"Audit failed (unexpected error): {handler.__class__.__name__}",
+                    severity="warning",
+                    current_value="Error",
+                    optimal_value="N/A",
+                    explanation=str(e),
+                    category="system",
+                ))
 
         # Surface a single info banner when the OS is on the Experimental
         # (Future Platforms) Canary 29xxx branch. ABSO's detect / audit /
@@ -131,14 +141,14 @@ class ConfigurationAuditor:
                     )
                 elif kb.fix_action == "advisory":
                     optimal = "No action required"
-                    remediation = "Advisory only — surfaced for visibility."
+                    remediation = "Advisory only - surfaced for visibility."
                 else:
                     optimal = f"Uninstall {kb.kb_id}"
                     remediation = (
-                        "Run 'abso setup' or uninstall manually via Windows Update."
+                        "Run 'computa setup' or uninstall manually via Windows Update."
                     )
                 all_issues.append(Issue(
-                    title=f"Problematic update installed: {kb.kb_id} — {kb.title}",
+                    title=f"Problematic update installed: {kb.kb_id} - {kb.title}",
                     severity=kb.severity,
                     current_value=f"{kb.kb_id} installed ({kb.affected})",
                     optimal_value=optimal,
@@ -175,48 +185,18 @@ class ConfigurationAuditor:
         """Run audit for a specific category.
 
         Args:
-            category: Category to audit (windows, power, registry, nvidia, timer,
-                      mouse, graphics, services, tasks, memory, network, visual,
-                      storage, audio, updates).
+            category: Category to audit (e.g. windows, power, registry, nvidia,
+                      amd, timer, mouse, graphics, services, tasks, memory,
+                      network, visual, storage, audio, updates, or any audit
+                      handler name).
 
         Returns:
             List of issues found in the category.
         """
-        from abso.settings.audio import AudioSettingsHandler
-        from abso.settings.graphics import GraphicsSettingsHandler
-        from abso.settings.memory import MemorySettingsHandler
-        from abso.settings.mouse import MouseSettingsHandler
-        from abso.settings.network import NetworkSettingsHandler
-        from abso.settings.nvidia import NvidiaSettingsHandler
-        from abso.settings.power import PowerSettingsHandler
-        from abso.settings.registry import RegistrySettingsHandler
-        from abso.settings.services import ServicesSettingsHandler
-        from abso.settings.storage import StorageSettingsHandler
-        from abso.settings.tasks import TasksSettingsHandler
-        from abso.settings.timer import TimerSettingsHandler
-        from abso.settings.updates import UpdatesSettingsHandler
-        from abso.settings.visual import VisualSettingsHandler
-        from abso.settings.windows import WindowsSettingsHandler
+        from abso.core.handler_registry import get_audit_handler_factories
 
-        handler_map = {
-            "windows": WindowsSettingsHandler,
-            "power": PowerSettingsHandler,
-            "registry": RegistrySettingsHandler,
-            "nvidia": NvidiaSettingsHandler,
-            "timer": TimerSettingsHandler,
-            "mouse": MouseSettingsHandler,
-            "graphics": GraphicsSettingsHandler,
-            "services": ServicesSettingsHandler,
-            "tasks": TasksSettingsHandler,
-            "memory": MemorySettingsHandler,
-            "network": NetworkSettingsHandler,
-            "visual": VisualSettingsHandler,
-            "storage": StorageSettingsHandler,
-            "audio": AudioSettingsHandler,
-            "updates": UpdatesSettingsHandler,
-        }
-
-        handler_class = handler_map.get(category.lower())
+        handler_map = get_audit_handler_factories()
+        handler_class = handler_map.get(category.strip().lower())
         if not handler_class:
             raise ValueError(f"Unknown category: {category}")
 

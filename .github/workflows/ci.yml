@@ -6,30 +6,10 @@ on:
   pull_request:
     branches: [master, main]
 
+permissions:
+  contents: read
+
 jobs:
-  matrix-contract:
-    name: Integration Matrix Contract
-    # pywin32 and wmi have no Linux builds, so the package only installs on Windows.
-    runs-on: windows-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-
-      - name: Validate integration matrix contract
-        run: |
-          pytest tests/test_core/test_integration_matrix.py -v --tb=short
-
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: windows-latest
@@ -52,12 +32,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Run tests
+      - name: Run unit test suite with coverage
         run: |
-          pytest tests/ -v --tb=short
+          pytest tests/ -v --tb=short --cov=abso --cov-report=term-missing:skip-covered
 
   lint:
-    name: Lint
+    name: Python Lint
     runs-on: ubuntu-latest
 
     steps:
@@ -66,10 +46,10 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: 'pip'
 
-      - name: Install linting tools
+      - name: Install Ruff
         run: |
           python -m pip install --upgrade pip
           pip install ruff
@@ -88,18 +68,99 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: 'pip'
 
-      - name: Install dependencies
+      - name: Install mypy
         run: |
           python -m pip install --upgrade pip
           pip install mypy types-PyYAML
 
-      - name: Run mypy
-        # About 1,170 existing mypy errors (2026-11). The step reports them in
-        # its log without turning the check red; remove this line once the
-        # backlog is cleared so new type errors fail the job again.
+      - name: Ratcheted strict mypy on clean modules
+        run: |
+          mypy abso/utils/atomic_io.py abso/utils/proc.py abso/core/app_paths.py abso/core/display_stability.py abso/data/hardware_db.py --ignore-missing-imports
+
+      - name: Full codebase mypy report (informational)
         continue-on-error: true
         run: |
           mypy abso/ --ignore-missing-imports --no-error-summary
+
+  powershell-lint:
+    name: PowerShell Syntax & Lint
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse all PowerShell scripts with PS 5.1 AST parser
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem abso\tray\*.ps1, scripts\*.ps1)
+          $failed = @()
+          foreach ($f in $files) {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              Write-Host "::error file=$($f.FullName)::$($errors.Count) parse error(s)"
+              foreach ($e in $errors) { Write-Host "  $($e.Extent.StartLineNumber): $($e.Message)" }
+              $failed += $f.FullName
+            }
+          }
+          if ($failed.Count -gt 0) { exit 1 }
+          Write-Host "Parsed $($files.Count) PowerShell scripts with 0 syntax errors."
+
+  gui-frontend:
+    name: GUI Frontend (TypeScript & Vite)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gui
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: 'npm'
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+      - name: Profile-state tests
+        run: npm run test:profile-state
+
+  gui-rust:
+    name: GUI Rust Backend (Tauri)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: gui/src-tauri
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cargo check & tests
+        run: |
+          cargo check
+          cargo test
+
+      - name: Cargo clippy
+        run: cargo clippy -- -D warnings

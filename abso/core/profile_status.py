@@ -63,8 +63,11 @@ def summarize_profile_verification(
         for handler_name, handler_result in handlers.items()
         if isinstance(handler_result, dict) and not bool(handler_result.get("all_active", True))
     ]
-    all_active = bool(verify_result.get("all_active"))
-    if all_active:
+    verify_error = verify_result.get("error")
+    all_active = bool(verify_result.get("all_active")) and not bool(verify_error)
+    if verify_error:
+        status = "error"
+    elif all_active:
         status = "active"
     elif pending_apply:
         status = "pending_apply"
@@ -73,7 +76,7 @@ def summarize_profile_verification(
     else:
         status = "mismatch"
 
-    return {
+    summary: dict[str, Any] = {
         "checked_at": (checked_at or datetime.now()).isoformat(),
         "profile": profile_name,
         "all_active": all_active,
@@ -85,6 +88,9 @@ def summarize_profile_verification(
         # Applied but with no readback; "active" does not cover these.
         "unverified_handlers": list(verify_result.get("unverified_handlers") or []),
     }
+    if verify_error:
+        summary["error"] = str(verify_error)
+    return summary
 
 
 def build_profile_verification_summary(

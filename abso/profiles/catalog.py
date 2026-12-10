@@ -34,6 +34,11 @@ from abso.profiles.fortnite import (
     FortniteHDRProfile,
     FortniteProfile,
 )
+from abso.profiles.generic_gaming import (
+    GamingGSyncProfile,
+    GamingNoSyncProfile,
+    GamingStreamingProfile,
+)
 from abso.profiles.marvel_rivals import MarvelRivalsHDRProfile, MarvelRivalsSDRProfile
 from abso.profiles.overwatch2 import (
     Overwatch2GSyncCaptureProfile,
@@ -167,6 +172,11 @@ def normalize_tray_category(category: str) -> str:
 BUILTIN_TRAY_UI: dict[str, TrayProfileUi] = {
     "productivity": TrayProfileUi("productivity", "Desktop / Productivity", "SDR", 10),
     "productivity-hdr": TrayProfileUi("productivity", "Desktop / Productivity", "HDR", 20),
+    "gaming-gsync": TrayProfileUi("generic-gaming", "Generic Gaming", "G-SYNC / VRR", 50),
+    "gaming-nosync": TrayProfileUi("generic-gaming", "Generic Gaming", "No Sync", 60),
+    "gaming-streaming": TrayProfileUi(
+        "generic-gaming", "Generic Gaming", "Streaming / Capture", 70
+    ),
     "rivals2-gsync-hdr": TrayProfileUi("rivals2", "Rivals 2", "G-SYNC (HDR)", 100),
     "rivals2-gsync-hdr-capture": TrayProfileUi(
         "rivals2", "Rivals 2", "Streaming G-SYNC (HDR)", 110
@@ -764,6 +774,24 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_category="Desktop",
             tray_subtitle="HDR ON | WCG ON | Adaptive VSync | VRR | OLED/Mini-LED",
             sync_mode="agnostic",
+        ),
+        "gaming-gsync": ProfileCatalogEntry(
+            profile_class=GamingGSyncProfile,
+            tray_category="Other",
+            tray_subtitle="Any Game | G-SYNC / VRR | Refresh - 3 Cap",
+            sync_mode="on",
+        ),
+        "gaming-nosync": ProfileCatalogEntry(
+            profile_class=GamingNoSyncProfile,
+            tray_category="Other",
+            tray_subtitle="Any Game | No Sync | Minimum Latency",
+            sync_mode="off",
+        ),
+        "gaming-streaming": ProfileCatalogEntry(
+            profile_class=GamingStreamingProfile,
+            tray_category="Other",
+            tray_subtitle="Any Game | Streaming VRR | Keeps OBS/Overlays",
+            sync_mode="on",
         ),
         "ryujinx-ssbu": ProfileCatalogEntry(
             profile_class=RyujinxSSBUProfile,

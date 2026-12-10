@@ -696,8 +696,7 @@ class Overwatch2GSyncProfile(_Overwatch2BaseProfile):
                 "global_vrr_mode": "fullscreen_and_windowed",
             },
             "ColorProfileSettingsHandler": {
-                # Slightly below neutral (50) to compensate for DCI-P3 oversaturation in SDR.
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
             },
             "OW2ConfigHandler": {
                 **self._borderless_ow2_settings(),
@@ -967,7 +966,7 @@ class Overwatch2GSyncCaptureProfile(_Overwatch2BaseProfile):
                 "global_vrr_mode": "fullscreen_and_windowed",
             },
             "ColorProfileSettingsHandler": {
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
             },
             "OW2ConfigHandler": {
                 **self._borderless_ow2_settings(),

@@ -182,14 +182,7 @@ class MarvelRivalsSDRProfile(_MarvelRivalsBaseProfile):
                 "auto_hdr": False,
             },
             "ColorProfileSettingsHandler": {
-                # SDR path on a wide-gamut OLED: clamp to sRGB ICC and apply
-                # a -5 vibrance compensation (50 - 5 = 45) so saturation lands
-                # at perceptually neutral. Without this, sRGB content on a
-                # DCI-P3 panel reads as oversaturated. The HDR sibling below
-                # uses 50 (neutral) because Windows HDR composition owns gamut
-                # mapping and a vibrance pull-down would fight it.
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -271,7 +264,6 @@ class MarvelRivalsHDRProfile(_MarvelRivalsBaseProfile):
             },
             "MarvelRivalsConfigHandler": {
                 "hdr_output": True,
-                "hdr_nits": 1000,
             },
         }
 

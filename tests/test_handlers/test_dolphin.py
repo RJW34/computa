@@ -158,10 +158,13 @@ def test_audit_flags_smooth_presentation_enabled(tmp_path: Path, monkeypatch) ->
 
     issues = DolphinConfigHandler().audit()
 
-    flagged = {i["setting"]: i for i in issues}
-    assert "SmoothEarlyPresentation" in flagged
-    assert flagged["SmoothEarlyPresentation"]["current"] == "True"
-    assert flagged["SmoothEarlyPresentation"]["recommended"] == "False"
+    flagged = {i.title: i for i in issues}
+    match = [i for i in issues if "SmoothEarlyPresentation" in i.title]
+    assert len(match) == 1
+    assert match[0].current_value == "True"
+    assert match[0].optimal_value == "False"
+    assert match[0].category == "dolphin"
+    assert flagged
 
 
 def test_audit_ignores_profile_dependent_and_absent_keys(
@@ -176,12 +179,12 @@ def test_audit_ignores_profile_dependent_and_absent_keys(
         encoding="utf-8",
     )
 
-    flagged = {i["setting"] for i in DolphinConfigHandler().audit()}
+    flagged = {i.title for i in DolphinConfigHandler().audit()}
 
     # console-parity legitimately wants VSync on.
-    assert "VSync" not in flagged
+    assert not any("VSync" in t for t in flagged)
     # Absent from the fixture entirely - apply() inserts it, not an issue.
-    assert "BorderlessFullscreen" not in flagged
+    assert not any("BorderlessFullscreen" in t for t in flagged)
 
 
 def test_detect_reports_ishiiruka_lineage(tmp_path: Path, monkeypatch) -> None:

@@ -770,6 +770,44 @@
         "transaction_state": "committed",
         "apply_success": true
       }
+    },
+    {
+      "id": "apply-gaming-gsync",
+      "profile_id": "gaming-gsync",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "vrr_confirmed"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-gaming-nosync",
+      "profile_id": "gaming-nosync",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-gaming-streaming",
+      "profile_id": "gaming-streaming",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "vrr_confirmed"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
     }
   ]
 }

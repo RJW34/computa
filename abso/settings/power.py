@@ -9,6 +9,7 @@ from typing import Any
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +113,18 @@ class PowerSettingsHandler(SettingsHandler):
         try:
             # Create Ultimate Performance if requested and not present
             if settings.get("ensure_ultimate_performance") and not self._has_ultimate_performance():
-                self._create_ultimate_performance()
-                changed_keys.append("ensure_ultimate_performance")
-                applied.append("Ultimate Performance plan created")
+                try:
+                    self._create_ultimate_performance()
+                    changed_keys.append("ensure_ultimate_performance")
+                    applied.append("Ultimate Performance plan created")
+                except RuntimeError as e:
+                    # Modern Standby (S0ix) laptops disallow duplicating Ultimate
+                    # Performance; fall back gracefully instead of aborting apply.
+                    logger.info(
+                        "Ultimate Performance unavailable on this machine (likely Modern Standby): %s",
+                        e,
+                    )
+                    skipped.append(f"Ultimate Performance unavailable ({e})")
             elif settings.get("ensure_ultimate_performance"):
                 skipped.append("Ultimate Performance plan already available")
 
@@ -127,6 +137,7 @@ class PowerSettingsHandler(SettingsHandler):
                     skipped.append(f"Power plan already active: {target_plan}")
                 else:
                     plan_id = target_plan
+                    resolved_label = target_plan
 
                     # Handle special names
                     if plan_id == "ultimate_performance":
@@ -135,8 +146,20 @@ class PowerSettingsHandler(SettingsHandler):
                         if found_guid:
                             plan_id = found_guid
                         else:
-                            # Create it if not found
-                            plan_id = self._create_ultimate_performance()
+                            # Create it if not found; on S0ix laptops where Ultimate
+                            # Performance cannot be created, fall back to Balanced AC.
+                            try:
+                                plan_id = self._create_ultimate_performance()
+                            except RuntimeError:
+                                available_guids = {
+                                    p["guid"].lower() for p in self._list_plans()
+                                }
+                                if self.HIGH_PERFORMANCE_GUID.lower() in available_guids:
+                                    plan_id = self.HIGH_PERFORMANCE_GUID
+                                    resolved_label = "high_performance (fallback)"
+                                else:
+                                    plan_id = self.BALANCED_GUID
+                                    resolved_label = "balanced (Modern Standby fallback)"
                     elif plan_id == "high_performance":
                         plan_id = self.HIGH_PERFORMANCE_GUID
                     elif plan_id == "balanced":
@@ -144,7 +167,7 @@ class PowerSettingsHandler(SettingsHandler):
 
                     self._set_active_plan(plan_id)
                     changed_keys.append("active_plan")
-                    applied.append(f"Power plan set: {target_plan}")
+                    applied.append(f"Power plan set: {resolved_label}")
 
             power_setting_changes = 0
 
@@ -376,17 +399,25 @@ class PowerSettingsHandler(SettingsHandler):
             capture_output=True,
             text=True,
             timeout=10,
+            creationflags=no_window_creationflags(),
         )
+
+    # Locale-invariant UUID pattern for powercfg output (works across all Windows UI languages).
+    _PLAN_LINE_RE = re.compile(
+        r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*\(([^)]+)\)",
+        re.IGNORECASE,
+    )
+    _GUID_RE = re.compile(
+        r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+        re.IGNORECASE,
+    )
 
     def _get_active_plan(self) -> dict[str, str]:
         """Get the currently active power plan."""
         try:
             result = self._run_powercfg("/getactivescheme")
             if result.returncode == 0:
-                # Parse output like: "Power Scheme GUID: xxx  (Name)"
-                match = re.search(
-                    r"GUID:\s*([a-f0-9-]+)\s*\(([^)]+)\)", result.stdout, re.IGNORECASE
-                )
+                match = self._PLAN_LINE_RE.search(result.stdout)
                 if match:
                     return {
                         "guid": match.group(1),
@@ -404,9 +435,7 @@ class PowerSettingsHandler(SettingsHandler):
         try:
             result = self._run_powercfg("/list")
             if result.returncode == 0:
-                for match in re.finditer(
-                    r"GUID:\s*([a-f0-9-]+)\s*\(([^)]+)\)", result.stdout, re.IGNORECASE
-                ):
+                for match in self._PLAN_LINE_RE.finditer(result.stdout):
                     plans.append(
                         {
                             "guid": match.group(1),
@@ -499,8 +528,8 @@ class PowerSettingsHandler(SettingsHandler):
         if result.returncode != 0:
             raise RuntimeError(f"Failed to create Ultimate Performance: {result.stderr}")
 
-        # Parse the new GUID from output like "Power Scheme GUID: xxx"
-        match = re.search(r"GUID:\s*([a-f0-9-]+)", result.stdout, re.IGNORECASE)
+        # Parse the new GUID from output (locale-invariant UUID regex)
+        match = self._GUID_RE.search(result.stdout)
         if match:
             return match.group(1)
 
@@ -553,12 +582,17 @@ class PowerSettingsHandler(SettingsHandler):
         try:
             result = self._run_powercfg("/qh", "SCHEME_CURRENT", subgroup, setting)
             if result.returncode == 0:
-                # Parse "Current AC Power Setting Index: 0x000000nn"
+                # Prefer explicit English AC label when present; fall back to
+                # the first 8-digit hex setting index line (AC always precedes DC
+                # in powercfg /qh output on every Windows locale).
                 match = re.search(
                     r"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)", result.stdout
                 )
                 if match:
                     return int(match.group(1), 16)
+                hex_indices = re.findall(r":\s*0x([0-9a-fA-F]{8})\b", result.stdout)
+                if hex_indices:
+                    return int(hex_indices[0], 16)
         except Exception as e:
             logger.debug(f"Failed to get power setting {setting}: {e}")
         return None

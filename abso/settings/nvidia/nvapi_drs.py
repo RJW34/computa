@@ -342,7 +342,7 @@ def _str_to_nvapi_unicode(s: str, arr: NvAPI_UnicodeString) -> None:
     for i, byte_pair in enumerate(range(0, min(len(encoded), (NVAPI_UNICODE_STRING_MAX - 1) * 2), 2)):
         arr[i] = encoded[byte_pair] | (encoded[byte_pair + 1] << 8)
     # Null terminate
-    arr[min(len(s), NVAPI_UNICODE_STRING_MAX - 1)] = 0
+    arr[min(len(encoded) // 2, NVAPI_UNICODE_STRING_MAX - 1)] = 0
 
 
 def _nvapi_unicode_to_str(arr: NvAPI_UnicodeString) -> str:
@@ -381,7 +381,13 @@ class NVAPIError(Exception):
     """NVAPI operation error."""
     def __init__(self, message: str, status: int | None = None):
         self.status = status
-        self.status_name = NvAPIStatus(status).name if status is not None else "UNKNOWN"
+        if status is None:
+            self.status_name = "UNKNOWN"
+        else:
+            try:
+                self.status_name = NvAPIStatus(status).name
+            except ValueError:
+                self.status_name = f"UNKNOWN({status})"
         super().__init__(f"{message} (Status: {self.status_name}, Code: {status})")
 
 
@@ -1118,11 +1124,16 @@ class NVAPIDRS:
                 self.destroy_session()
             except Exception as e:
                 logger.warning(f"Failed to clean up DRS session: {e}")
+            try:
+                self.unload()
+            except Exception as e:
+                logger.debug(f"Failed to unload NVAPI after init error: {e}")
             raise
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Context manager exit."""
+        save_error: Exception | None = None
         if exc_type is None and self._dirty:
             # Reads must never commit the loaded database: verification and
             # detection share this context with callers that modify settings.
@@ -1130,12 +1141,21 @@ class NVAPIDRS:
                 self.save_settings()
             except Exception as e:
                 logger.error(f"Failed to save settings: {e}")
+                save_error = e
         try:
             self.destroy_session()
         except Exception as e:
-            if exc_type is None:
-                raise
-            logger.warning(f"Failed to clean up DRS session: {e}")
+            if exc_type is None and save_error is None:
+                save_error = e
+            else:
+                logger.warning(f"Failed to clean up DRS session: {e}")
+        finally:
+            try:
+                self.unload()
+            except Exception as e:
+                logger.debug(f"Failed to unload NVAPI on exit: {e}")
+        if save_error is not None:
+            raise save_error
         return False
 
 

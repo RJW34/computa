@@ -18,9 +18,10 @@ running game.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,17 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 1
 
 
+def _sanitize_json_numbers(obj: Any) -> Any:
+    """Replace non-finite floats (NaN/Inf) with None so JSON stays RFC-8259 compliant."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_numbers(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_numbers(v) for v in obj]
+    return obj
+
+
 def analysis_to_dict(analysis: FrameTimeAnalysis) -> dict[str, Any]:
     """Serialize a :class:`FrameTimeAnalysis` (including histogram) to a dict."""
     data = asdict(analysis)
@@ -40,7 +52,7 @@ def analysis_to_dict(analysis: FrameTimeAnalysis) -> dict[str, Any]:
     for bucket in data.get("histogram_buckets", []):
         if bucket.get("upper_ms") == float("inf"):
             bucket["upper_ms"] = "inf"
-    return data
+    return _sanitize_json_numbers(data)
 
 
 def analysis_from_dict(data: dict[str, Any]) -> FrameTimeAnalysis:
@@ -71,6 +83,9 @@ def analysis_from_dict(data: dict[str, Any]) -> FrameTimeAnalysis:
         dropped_frame_count=int(data.get("dropped_frame_count", 0)),
         total_frames=int(data.get("total_frames", 0)),
         histogram_buckets=buckets,
+        present_modes=dict(data.get("present_modes") or {}),
+        avg_display_time_ms=data.get("avg_display_time_ms"),
+        avg_click_to_photon_ms=data.get("avg_click_to_photon_ms"),
     )
 
 
@@ -79,19 +94,35 @@ def comparison_to_dict(comparison: ComparisonResult) -> dict[str, Any]:
     return {
         "before": analysis_to_dict(comparison.before),
         "after": analysis_to_dict(comparison.after),
-        "deltas": {name: asdict(delta) for name, delta in comparison.deltas.items()},
+        "deltas": _sanitize_json_numbers(
+            {name: asdict(delta) for name, delta in comparison.deltas.items()}
+        ),
     }
 
 
-def summarize_comparison(comparison: ComparisonResult) -> dict[str, Any]:
+def summarize_comparison(
+    comparison: ComparisonResult,
+    *,
+    noise_band_pct: float = 0.0,
+) -> dict[str, Any]:
     """Produce a compact verdict from a comparison's deltas.
 
     Latency-focused profiles care most about frame-time consistency, so the
     headline metrics are the 1% low FPS and the 99th-percentile frame time.
     """
     deltas = comparison.deltas
-    improved = sum(1 for d in deltas.values() if d.improved and d.absolute != 0.0)
-    regressed = sum(1 for d in deltas.values() if not d.improved and d.absolute != 0.0)
+    threshold = max(0.0, float(noise_band_pct))
+
+    def _is_significant(delta: Any) -> bool:
+        if delta.absolute == 0.0:
+            return False
+        if threshold <= 0.0:
+            return True
+        pct = delta.percentage
+        return not math.isfinite(pct) or abs(pct) >= threshold
+
+    improved = sum(1 for d in deltas.values() if d.improved and _is_significant(d))
+    regressed = sum(1 for d in deltas.values() if not d.improved and _is_significant(d))
 
     headline = []
     for key in ("p1_low_fps", "p99_frame_time_ms", "avg_fps", "frame_time_stdev"):
@@ -139,12 +170,23 @@ def _slugify(value: str) -> str:
 
 
 def _to_iso(timestamp: datetime | str) -> str:
-    return timestamp if isinstance(timestamp, str) else timestamp.isoformat()
+    if isinstance(timestamp, str):
+        return timestamp
+    if timestamp.tzinfo is not None:
+        return timestamp.astimezone(UTC).isoformat()
+    return timestamp.isoformat()
 
 
 def _stamp_token(timestamp: datetime | str) -> str:
-    """Compact sortable token (UTC-ish) used in artifact filenames."""
-    iso = _to_iso(timestamp)
+    """Compact sortable UTC token used in artifact filenames."""
+    if isinstance(timestamp, str):
+        try:
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            iso = parsed.astimezone(UTC).isoformat() if parsed.tzinfo else parsed.isoformat()
+        except ValueError:
+            iso = timestamp
+    else:
+        iso = _to_iso(timestamp)
     return re.sub(r"[^0-9]", "", iso)[:14] or "00000000000000"
 
 

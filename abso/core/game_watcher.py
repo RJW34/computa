@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from abso.core import proc_actions
 from abso.core.process_list import parse_tasklist_csv_processes
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class ProcessInfo:
     name: str
     start_time: datetime
     profile_id: str | None = None
+    start_time_known: bool = True
 
 
 class GameWatcher:
@@ -136,9 +138,32 @@ class GameWatcher:
 
         logger.info("WMI event subscriptions active")
 
+    def _matches_watched_name(self, process_name: str, *, allow_kernel_truncation: bool = False) -> str | None:
+        """Match *process_name* against watched executables, returning the matched name."""
+        lower = process_name.lower()
+        for target in self._executable_names:
+            if lower == target:
+                return process_name
+        # ETW / Win32_ProcessStartTrace truncates ImageFileName at 14 chars
+        # (15-byte ANSI buffer in EPROCESS). Only allow prefix fallback when
+        # the caller explicitly indicates the name came from kernel trace.
+        if allow_kernel_truncation and len(lower) >= 14:
+            for target in self._executable_names:
+                if target.startswith(lower[:14]):
+                    return target
+        return None
+
     def _wmi_start_listener(self) -> None:
         """Thread body: listen for process creation events."""
+        com_initialized = False
         try:
+            try:
+                import pythoncom  # type: ignore[import-untyped]
+
+                pythoncom.CoInitialize()
+                com_initialized = True
+            except ImportError:
+                pass
             import wmi  # type: ignore[import-untyped]
 
             connection = wmi.WMI()
@@ -150,15 +175,22 @@ class GameWatcher:
                 except wmi.x_wmi_timed_out:
                     continue
 
-                process_name: str = event.ProcessName
-                if process_name.lower() not in self._executable_names:
-                    continue
-
                 pid: int = int(event.ProcessID)
+                raw_name: str = str(event.ProcessName or "")
+                # Resolve full executable basename to defeat EPROCESS 14-char truncation.
+                full_name = proc_actions.get_process_image_name(pid) or raw_name
+                matched_name = self._matches_watched_name(
+                    full_name, allow_kernel_truncation=(full_name == raw_name)
+                )
+                if matched_name is None:
+                    continue
+                process_name = full_name if full_name.lower() in self._executable_names else matched_name
+
                 info = ProcessInfo(
                     pid=pid,
                     name=process_name,
                     start_time=datetime.now(),
+                    start_time_known=True,
                 )
 
                 with self._lock:
@@ -178,10 +210,26 @@ class GameWatcher:
         except Exception:
             if not self._stop_event.is_set():
                 logger.error("WMI start listener crashed", exc_info=True)
+        finally:
+            if com_initialized:
+                try:
+                    import pythoncom  # type: ignore[import-untyped]
+
+                    pythoncom.CoUninitialize()
+                except Exception:
+                    pass
 
     def _wmi_stop_listener(self) -> None:
         """Thread body: listen for process exit events."""
+        com_initialized = False
         try:
+            try:
+                import pythoncom  # type: ignore[import-untyped]
+
+                pythoncom.CoInitialize()
+                com_initialized = True
+            except ImportError:
+                pass
             import wmi  # type: ignore[import-untyped]
 
             connection = wmi.WMI()
@@ -193,24 +241,29 @@ class GameWatcher:
                 except wmi.x_wmi_timed_out:
                     continue
 
-                process_name: str = event.ProcessName
-                if process_name.lower() not in self._executable_names:
-                    continue
-
                 pid: int = int(event.ProcessID)
+                raw_name: str = str(event.ProcessName or "")
 
                 with self._lock:
                     info = self._active.pop(pid, None)
 
                 if info is None:
-                    # Process exited that we didn't see start (was
-                    # running before the watcher started).
+                    matched_name = self._matches_watched_name(
+                        raw_name, allow_kernel_truncation=True
+                    )
+                    if matched_name is None:
+                        continue
+                    # Process exited that we didn't see start (was running
+                    # before the watcher started); start_time is unknown so
+                    # CrashDetector must not misdiagnose a 0s crash.
                     info = ProcessInfo(
                         pid=pid,
-                        name=process_name,
+                        name=matched_name,
                         start_time=datetime.now(),
+                        start_time_known=False,
                     )
 
+                process_name = info.name
                 logger.info("Game exited: %s (PID %d)", process_name, pid)
 
                 try:
@@ -225,11 +278,19 @@ class GameWatcher:
         except Exception:
             if not self._stop_event.is_set():
                 logger.error("WMI stop listener crashed", exc_info=True)
+        finally:
+            if com_initialized:
+                try:
+                    import pythoncom  # type: ignore[import-untyped]
+
+                    pythoncom.CoUninitialize()
+                except Exception:
+                    pass
 
     # -- polling fallback ---------------------------------------------------
 
     def _start_polling_watcher(self) -> None:
-        """Start a single daemon thread that polls ``tasklist``."""
+        """Start a single daemon thread that polls running processes."""
         thread = threading.Thread(
             target=self._polling_loop,
             name="abso-poll-watcher",
@@ -241,11 +302,17 @@ class GameWatcher:
         logger.info("Polling watcher active (interval=%.0fs)", _POLL_INTERVAL_SECONDS)
 
     def _polling_loop(self) -> None:
-        """Thread body: periodically check running processes via tasklist."""
+        """Thread body: periodically check running processes."""
         seen_pids: dict[int, str] = {}
+        first_poll = True
 
         while not self._stop_event.is_set():
             current_pids = self._poll_running_processes()
+            if current_pids is None:
+                # Transient snapshot/tasklist error: keep seen_pids intact so
+                # we never fire spurious on_game_exit events.
+                self._stop_event.wait(timeout=_POLL_INTERVAL_SECONDS)
+                continue
 
             # Detect new processes.
             for pid, name in current_pids.items():
@@ -254,6 +321,7 @@ class GameWatcher:
                         pid=pid,
                         name=name,
                         start_time=datetime.now(),
+                        start_time_known=not first_poll,
                     )
                     with self._lock:
                         self._active[pid] = info
@@ -282,6 +350,7 @@ class GameWatcher:
                             pid=pid,
                             name=name,
                             start_time=datetime.now(),
+                            start_time_known=False,
                         )
 
                     logger.info(
@@ -298,25 +367,37 @@ class GameWatcher:
                         )
 
             seen_pids = current_pids
+            first_poll = False
             self._stop_event.wait(timeout=_POLL_INTERVAL_SECONDS)
 
-    def _poll_running_processes(self) -> dict[int, str]:
-        """Query ``tasklist`` for matching game processes.
+    def _poll_running_processes(self) -> dict[int, str] | None:
+        """Query running processes for watched executables.
 
-        Returns:
-            Mapping of PID to process name for watched executables that
-            are currently running.
+        Prefers Win32 ``CreateToolhelp32Snapshot`` (in-process, ~1ms) and
+        falls back to ``tasklist`` when unavailable. Returns ``None`` on a
+        transient query error so the caller never treats a failed poll as
+        "every game exited".
         """
-        matches: dict[int, str] = {}
+        snapshot = proc_actions.snapshot_running_processes()
+        if snapshot is not None:
+            matches: dict[int, str] = {}
+            for pid, _ppid, image_name in snapshot:
+                if image_name.lower() in self._executable_names:
+                    matches[pid] = image_name
+            return matches
 
+        matches = {}
         try:
             result = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
                 timeout=10,
-                creationflags=subprocess.CREATE_NO_WINDOW,  # type: ignore[attr-defined]
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            if result.returncode != 0:
+                logger.error("tasklist polling returned exit code %s", result.returncode)
+                return None
 
             for process in parse_tasklist_csv_processes(result.stdout or ""):
                 if process.pid is None:
@@ -324,8 +405,7 @@ class GameWatcher:
 
                 if process.image_name.lower() in self._executable_names:
                     matches[process.pid] = process.image_name
-
+            return matches
         except (subprocess.TimeoutExpired, OSError) as exc:
             logger.error("tasklist polling failed: %s", exc)
-
-        return matches
+            return None

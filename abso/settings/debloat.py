@@ -10,8 +10,11 @@ user overrides at ~/.abso/debloat_tweaks.yaml.  Tweaks are organized into tiers:
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import json
 import logging
+import re
 import subprocess
 import winreg
 from dataclasses import dataclass, field
@@ -22,6 +25,7 @@ import yaml
 
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 from abso.utils.win_services import query_services
 
 logger = logging.getLogger(__name__)
@@ -43,6 +47,8 @@ REG_TYPE_MAP: dict[str, int] = {
     "EXPAND_SZ": winreg.REG_EXPAND_SZ,
 }
 
+_APPX_NAME_RE = re.compile(r"^[A-Za-z0-9._*-]+$")
+
 # Substrings that indicate persistence / privilege-escalation hot spots in HKLM.
 # A user-supplied debloat YAML must never write to these paths even if the
 # tweak is technically valid Windows configuration.
@@ -51,9 +57,14 @@ _BLOCKED_HKLM_SUBSTRINGS: tuple[str, ...] = (
     r"\RunOnce",
     r"Image File Execution Options",
     r"Winlogon",
-    r"\Services\\",
-    r"Schedule\\TaskCache",
-    r"Policies\\Microsoft\\Windows\\System\\Scripts",
+    "\\Services\\",
+    r"Schedule\TaskCache",
+    r"Policies\Microsoft\Windows\System\Scripts",
+)
+
+_BLOCKED_HKCU_SUBSTRINGS: tuple[str, ...] = (
+    r"\Run",
+    r"\RunOnce",
 )
 
 
@@ -61,6 +72,19 @@ def _is_blocked_hklm_path(key: str) -> bool:
     """True if `key` matches a known persistence/escalation pattern under HKLM."""
     norm = key.replace("/", "\\")
     return any(pattern.lower() in norm.lower() for pattern in _BLOCKED_HKLM_SUBSTRINGS)
+
+
+def _is_blocked_hkcu_path(key: str) -> bool:
+    """True if `key` matches a persistence autorun pattern under HKCU."""
+    norm = key.replace("/", "\\")
+    return any(pattern.lower() in norm.lower() for pattern in _BLOCKED_HKCU_SUBSTRINGS)
+
+
+def _validate_appx_package_name(package_name: str) -> str:
+    """Validate an Appx package name/wildcard before passing to PowerShell."""
+    if not isinstance(package_name, str) or not _APPX_NAME_RE.fullmatch(package_name):
+        raise ValueError(f"Invalid Appx package name: {package_name!r}")
+    return package_name
 
 
 @dataclass(frozen=True)
@@ -243,6 +267,11 @@ class DebloatHandler(SettingsHandler):
         self._tier = max(1, min(tier, 3))
         self._tweaks = load_debloat_tweaks()
 
+    @property
+    def restore_guarantee(self) -> str:
+        """Tier 3 Appx package removals cannot be automatically reinstalled."""
+        return "partial"
+
     # -- Helpers: filtering by tier ------------------------------------------
 
     def _registry_tweaks(self, tier: int | None = None) -> list[RegistryTweak]:
@@ -291,6 +320,11 @@ class DebloatHandler(SettingsHandler):
                 f"Refusing to write debloat tweak {tweak.name!r} to "
                 f"persistence-sensitive HKLM path: {tweak.key}"
             )
+        if tweak.hive == "HKCU" and _is_blocked_hkcu_path(tweak.key):
+            raise ValueError(
+                f"Refusing to write debloat tweak {tweak.name!r} to "
+                f"persistence-sensitive HKCU path: {tweak.key}"
+            )
 
         with winreg.CreateKeyEx(hive_int, tweak.key, 0, winreg.KEY_SET_VALUE) as key:
             winreg.SetValueEx(key, tweak.value, 0, reg_type, value)
@@ -305,6 +339,7 @@ class DebloatHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
             if result.returncode != 0:
                 return None
@@ -329,10 +364,11 @@ class DebloatHandler(SettingsHandler):
             return False
         try:
             result = subprocess.run(
-                ["sc", "config", service_name, f"start={sc_keyword}"],
+                ["sc", "config", service_name, "start=", sc_keyword],
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
             if result.returncode != 0:
                 logger.error(
@@ -354,6 +390,7 @@ class DebloatHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=no_window_creationflags(),
             )
             return result.returncode == 0
         except (subprocess.TimeoutExpired, OSError) as exc:
@@ -365,14 +402,25 @@ class DebloatHandler(SettingsHandler):
     def _is_appx_installed(self, package_name: str) -> bool:
         """Check if an appx package is installed for the current user."""
         try:
+            validated = _validate_appx_package_name(package_name)
+        except ValueError as exc:
+            logger.warning("Refusing invalid appx check name: %s", exc)
+            return False
+        encoded = base64.b64encode(
+            json.dumps({"Name": validated}, ensure_ascii=False).encode("utf-8")
+        ).decode("ascii")
+        script = (
+            "$p = ([Text.Encoding]::UTF8.GetString("
+            f"[Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json); "
+            "if (Get-AppxPackage -Name ([string]$p.Name)) { 'INSTALLED' } else { 'MISSING' }"
+        )
+        try:
             result = subprocess.run(
-                [
-                    "powershell", "-NoProfile", "-Command",
-                    f"if (Get-AppxPackage -Name '{package_name}') {{ 'INSTALLED' }} else {{ 'MISSING' }}",
-                ],
+                ["powershell", "-NoProfile", "-Command", script],
                 capture_output=True,
                 text=True,
                 timeout=15,
+                creationflags=no_window_creationflags(),
             )
             return "INSTALLED" in result.stdout
         except (subprocess.TimeoutExpired, OSError) as exc:
@@ -396,6 +444,7 @@ class DebloatHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=no_window_creationflags(),
             )
         except (subprocess.TimeoutExpired, OSError) as exc:
             logger.debug("Bulk appx listing failed: %s", exc)
@@ -411,14 +460,26 @@ class DebloatHandler(SettingsHandler):
     def _remove_appx_package(self, package_name: str) -> bool:
         """Remove an appx package for the current user."""
         try:
+            validated = _validate_appx_package_name(package_name)
+        except ValueError as exc:
+            logger.error("Refusing invalid appx package removal: %s", exc)
+            return False
+        encoded = base64.b64encode(
+            json.dumps({"Name": validated}, ensure_ascii=False).encode("utf-8")
+        ).decode("ascii")
+        script = (
+            "$p = ([Text.Encoding]::UTF8.GetString("
+            f"[Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json); "
+            "Get-AppxPackage -Name ([string]$p.Name) | "
+            "Remove-AppxPackage -ErrorAction SilentlyContinue"
+        )
+        try:
             result = subprocess.run(
-                [
-                    "powershell", "-NoProfile", "-Command",
-                    f"Get-AppxPackage -Name '{package_name}' | Remove-AppxPackage -ErrorAction SilentlyContinue",
-                ],
+                ["powershell", "-NoProfile", "-Command", script],
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=no_window_creationflags(),
             )
             if result.returncode != 0 and result.stderr.strip():
                 logger.warning("Remove-AppxPackage %s stderr: %s", package_name, result.stderr.strip())

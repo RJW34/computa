@@ -2,7 +2,6 @@
 
 Usage:
   python -m scripts.bind_slippi_nvidia             # verify current state
-  python -m scripts.bind_slippi_nvidia bind        # try NVAPI bind + fallback user profile
   python -m scripts.bind_slippi_nvidia cleanup     # delete the ABSO fallback user profile
   python -m scripts.bind_slippi_nvidia open_nvcp   # launch NVCP 3D settings page
   python -m scripts.bind_slippi_nvidia open_npi    # launch Nvidia Profile Inspector GUI

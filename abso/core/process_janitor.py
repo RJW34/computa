@@ -23,6 +23,7 @@ import logging
 import subprocess
 from dataclasses import dataclass, field
 
+from abso.core import proc_actions
 from abso.core.overlay_policy import OVERLAY_PROCESS_IMAGES
 from abso.core.process_list import parse_tasklist_csv_images
 from abso.utils.proc import no_window_creationflags
@@ -67,35 +68,12 @@ class ProcessSweepResult:
 ALWAYS_SAFE_LAUNCH_KILLSET: tuple[str, ...] = (
     # --- Canonical overlay/capture surfaces shared with apply-time detection ---
     *OVERLAY_PROCESS_IMAGES,
-    # --- NVIDIA overlay sidecar not always surfaced by overlay detection ---
-    "NVIDIA Overlay.exe",
-    # nvcontainer.exe deliberately NOT in this list. Empirically (verified on
-    # 2026-05-22 with NVIDIA 5xx-series drivers on a QD-OLED + WOLED multi-
-    # monitor setup) killing nvcontainer.exe causes two compounding
-    # display-pipeline problems:
-    #
-    #   1. Immediate (~5s after kill): per-display Digital Vibrance is reset
-    #      to the hardware minimum — desktop renders desaturated/grayscale.
-    #   2. Cumulative across multiple kill cycles: NVIDIA driver state
-    #      corrupts in ways that aren't visible in any single setting (per-
-    #      monitor ICC, ACM, WCG, sdr_white_nits and Output Dynamic Range all
-    #      look correct, yet desktop colors still read as muted). Re-applying
-    #      a "known-good" profile does NOT recover. On the affected machine
-    #      a SINGLE Ctrl+Win+Shift+B DWM restart was not enough — the user
-    #      had to fire the shortcut TWICE before the LG OLED's color pipeline
-    #      came back to normal. Plan recovery flows accordingly.
-    #
-    # The earlier assumption that the user-session container was safe to stop
-    # because "the service runs separately" turned out to be wrong on modern
-    # driver branches: the user-session container is what holds DRS context,
-    # color pipeline state, and the per-display USER-policy values.
+    # nvcontainer.exe deliberately NOT in this list (owns DRS & color pipeline).
     # --- Xbox Game Bar sidecar ---
     "gamebarpresencewriter.exe",
-    # --- RTSS / Afterburner OSD sidecars ---
+    # --- RTSS OSD hook loaders (Afterburner/Precision moved to opt-in so fan curves survive) ---
     "RTSSHooksLoader.exe",
     "RTSSHooksLoader64.exe",
-    "MSIAfterburner.exe",
-    "EVGAPrecision_X1.exe",
     # --- 32-bit capture sidecar ---
     "obs32.exe",
     # --- Audio enhancement DPC offenders ---
@@ -105,11 +83,49 @@ ALWAYS_SAFE_LAUNCH_KILLSET: tuple[str, ...] = (
     "Sonic Studio 3.exe",
     # --- Browser PiP / streaming overlays that inject into fullscreen ---
     "GeForceNOW.exe",
-    # --- LLM runtimes ---
-    # Local LLM hosts have no role on a gaming-only PC. User explicitly called
-    # this out; the dev-LLM workflows live on other machines.
+    # --- Crash reporters / telemetry helpers (typical bloatware tray icons) ---
+    "CrashMailer.exe",
+    "CrashMailer_64.exe",
+    # --- Peripheral updaters / AI helpers that do not own live mappings ---
+    "lghub_updater.exe",
+    "LogiAiPromptBuilder.exe",
+)
+
+
+# Background daemons that may interrupt user workflows, cloud sync, comms,
+# VPN routes, local LLMs, or GPU fan curves. Opt-in only: stopped when the
+# user explicitly opts into the aggressive sweep tier.
+OPT_IN_LAUNCH_KILLSET: tuple[str, ...] = (
+    # GPU monitoring / fan-curve tools (killing drops custom fan curves!)
+    "MSIAfterburner.exe",
+    "EVGAPrecision_X1.exe",
+    # NVIDIA updaters (separate from the always-safe overlay container)
+    "GeForce Experience.exe",
+    "NVIDIA Web Helper.exe",
+    # Adobe creative suite background services
+    "AdobeUpdateService.exe",
+    "Adobe Desktop Service.exe",
+    "Creative Cloud.exe",
+    # Razer / ASUS RGB + macro daemons
+    "Razer Synapse 3.exe",
+    "RzSynapse.exe",
+    "RazerCortex.exe",
+    "ArmouryCrate.exe",
+    "ArmourySocketServer.exe",
+    "ROGLiveService.exe",
+    # Windows housekeeping that produces I/O spikes
+    "SearchIndexer.exe",
+    "SearchProtocolHost.exe",
+    "SearchFilterHost.exe",
+    # Cloud sync clients (may be syncing active work; opt-in)
+    "OneDrive.exe",
+    "Dropbox.exe",
+    "DropboxUpdate.exe",
+    "GoogleDriveFS.exe",
+    "googledrivesync.exe",
+    # Local LLM runtimes (may be serving active tasks; opt-in)
     "ollama.exe",
-    "ollama app.exe",  # Windows tray icon for Ollama - separate binary from the CLI
+    "ollama app.exe",
     "ollama_runner.exe",
     "ollama_llama_server.exe",
     "lmstudio.exe",
@@ -121,28 +137,7 @@ ALWAYS_SAFE_LAUNCH_KILLSET: tuple[str, ...] = (
     "llamafile.exe",
     "AnythingLLM.exe",
     "Open WebUI.exe",
-    # --- VPN clients (UI / CLI / tray only) ---
-    # VPN clients add a virtual NIC + encryption pipeline that increases tail
-    # latency on competitive game traffic. The user explicitly called out
-    # Tailscale. Only the UI/CLI/tray binaries are always-safe to stop; the
-    # route-holding *daemons/services* live in OPT_IN (see below) because
-    # force-killing them on a kill-switch VPN can blackhole ALL traffic and
-    # take an online game offline - the opposite of the intent.
-    "tailscale-ipn.exe",
-    "tailscale.exe",
-    "tailscale-tray.exe",
-    "zerotier_desktop_ui.exe",
-    "openvpn-gui.exe",
-    "NordVPN.exe",
-    "ExpressVPN.exe",
-    "ProtonVPN.exe",
-    "Mullvad VPN.exe",
-    "Windscribe.exe",
-    "AirVPN.exe",
-    # --- Chat clients other than Discord (Discord stays protected for teammates) ---
-    # Slack/Teams/Zoom run heavy Electron/Chromium backends that consume CPU
-    # and RAM during gameplay. If you need them up during play, add them to
-    # process_overrides.protect in abso.yaml.
+    # Chat / meeting clients other than Discord (opt-in so calls/work chats aren't killed silently)
     "Slack.exe",
     "ms-teams.exe",
     "Teams.exe",
@@ -154,67 +149,18 @@ ALWAYS_SAFE_LAUNCH_KILLSET: tuple[str, ...] = (
     "Telegram.exe",
     "WhatsApp.exe",
     "Skype.exe",
-    # --- Crash reporters / telemetry helpers (typical bloatware tray icons) ---
-    "CrashMailer.exe",
-    "CrashMailer_64.exe",
-    # --- Cloud sync ---
-    # Sync uploads cause disk + network spikes mid-match. User opted in to
-    # killing these globally; they resume automatically next session.
-    "OneDrive.exe",
-    "Dropbox.exe",
-    "DropboxUpdate.exe",
-    "GoogleDriveFS.exe",
-    "googledrivesync.exe",
-    # --- Peripheral vendor helpers that do not own live mappings ---
-    # CAUTION (corrected 2026-08-02): the earlier note here claimed a G502
-    # "stores DPI/buttons in onboard memory after first save", so G HUB was
-    # only needed for LIGHTSYNC. That is wrong and it caused a real bug.
-    # G HUB has two mutually exclusive modes:
-    #
-    #   - Software profiles (default): button remaps to keystrokes/macros are
-    #     executed by lghub_agent.exe at runtime. Killing the agent reverts
-    #     the device to whatever is in onboard memory, which is NOT a copy of
-    #     the software profile. On the reference machine that silently
-    #     reverted DPI and dropped the G502's side buttons back to their
-    #     default Back/Forward HID codes mid-match.
-    #   - Onboard Memory Mode: assignments live in device firmware and do
-    #     survive the agent dying (and skip the agent's input round trip).
-    #
-    # Stateful mapping/control daemons are NEVER_KILL below. Updaters and the
-    # optional AI helper do not own DPI, buttons, macros, fan curves, or RGB.
-    "lghub_updater.exe",
-    "LogiAiPromptBuilder.exe",
-)
-
-
-# Background daemons that may matter on machines with other hardware
-# (Razer / ASUS peripherals, Adobe creative suite, NVIDIA Experience
-# overlay calibration). Off by default for non-strict profiles; strict
-# G-SYNC and Reflex profiles include them automatically.
-OPT_IN_LAUNCH_KILLSET: tuple[str, ...] = (
-    # NVIDIA updaters (separate from the always-safe overlay container)
-    "GeForce Experience.exe",
-    "NVIDIA Web Helper.exe",
-    # Adobe creative suite background services
-    "AdobeUpdateService.exe",
-    "Adobe Desktop Service.exe",
-    "Creative Cloud.exe",
-    # Razer / ASUS RGB + macro daemons (user may not have these; safe on this PC)
-    "Razer Synapse 3.exe",
-    "RzSynapse.exe",
-    "RazerCortex.exe",
-    "ArmouryCrate.exe",
-    "ArmourySocketServer.exe",
-    "ROGLiveService.exe",
-    # Windows housekeeping that produces I/O spikes
-    "SearchIndexer.exe",
-    "SearchProtocolHost.exe",
-    "SearchFilterHost.exe",
-    # VPN route-holding daemons/services. Force-killing these on a kill-switch
-    # VPN can blackhole ALL traffic, so they are opt-in: strict profiles
-    # include them automatically (the user's explicit aggressive choice), while
-    # productivity/casual profiles leave the tunnel - and any online game
-    # routed through it - intact.
+    # VPN clients and route-holding daemons/services (opt-in)
+    "tailscale-ipn.exe",
+    "tailscale.exe",
+    "tailscale-tray.exe",
+    "zerotier_desktop_ui.exe",
+    "openvpn-gui.exe",
+    "NordVPN.exe",
+    "ExpressVPN.exe",
+    "ProtonVPN.exe",
+    "Mullvad VPN.exe",
+    "Windscribe.exe",
+    "AirVPN.exe",
     "tailscaled.exe",
     "ZeroTier One.exe",
     "wireguard.exe",
@@ -293,6 +239,12 @@ NEVER_KILL_IMAGES: frozenset[str] = frozenset(
         "BEServiceLauncher.exe",
         "vgc.exe",
         "vgtray.exe",
+        "NEACSafe64.exe",
+        "FACEITService.exe",
+        "EAAntiCheat.GameService.exe",
+        "EAAntiCheat.GameServiceLauncher.exe",
+        "SGuard64.exe",
+        "SGuardSvc64.exe",
         # --- Launchers the games depend on ---
         "Steam.exe",
         "steamwebhelper.exe",
@@ -306,9 +258,10 @@ NEVER_KILL_IMAGES: frozenset[str] = frozenset(
         "Slippi Dolphin.exe",
         "Ryujinx.exe",
         "Ryubing.exe",
-        # --- ABSO + tray + interpreter (cannot kill self) ---
+        # --- ABSO + tray + GUI + interpreter (cannot kill self) ---
         "computa.exe",
         "abso.exe",  # pre-rebrand backend name
+        "abso-gui.exe",
         "python.exe",
         "pythonw.exe",
         "powershell.exe",
@@ -534,12 +487,18 @@ class ProcessJanitor:
         return cleaned
 
     def _query_process_running(self, image_name: str) -> bool | None:
-        """Return True/False when tasklist can confirm, or None when it cannot.
+        """Return True/False when the process table can confirm, or None when it cannot.
 
-        A tasklist failure (unavailable / timeout / non-zero exit) returns None
-        so callers can distinguish "confirmed gone" from "could not verify" and
-        never report an unverifiable kill as a success.
+        Uses ``CreateToolhelp32Snapshot`` first to avoid spawning ``tasklist``
+        subprocesses, falling back to ``tasklist`` only if the snapshot fails.
+        A query failure returns None so callers can distinguish "confirmed gone"
+        from "could not verify" and never report an unverifiable kill as a success.
         """
+        target = image_name.lower()
+        snapshot = proc_actions.snapshot_running_processes()
+        if snapshot is not None:
+            return any(name.lower() == target for _pid, _ppid, name in snapshot)
+
         try:
             completed = subprocess.run(
                 ["tasklist", "/FI", f"IMAGENAME eq {image_name}", "/FO", "CSV", "/NH"],
@@ -557,17 +516,21 @@ class ProcessJanitor:
 
         if completed.returncode != 0:
             return None
-        return image_name.lower() in parse_tasklist_csv_images(completed.stdout or "")
+        return target in parse_tasklist_csv_images(completed.stdout or "")
 
     def _snapshot_running_images(self) -> frozenset[str] | None:
         """Return every running image name (lowercased), or None if unknown.
 
-        One unfiltered ``tasklist`` call answers the pre-kill gate for an
-        entire killset. Returning ``None`` (rather than an empty set) keeps a
-        failed query distinguishable from "nothing is running", so callers can
-        fall back to per-image queries instead of concluding the machine is
-        idle and skipping every kill.
+        Uses ``CreateToolhelp32Snapshot`` first (zero subprocess spawns), falling
+        back to one unfiltered ``tasklist`` call if the Win32 snapshot fails.
+        Returning ``None`` (rather than an empty set) keeps a failed query
+        distinguishable from "nothing is running", so callers can fall back to
+        per-image queries instead of concluding the machine is idle.
         """
+        snapshot = proc_actions.snapshot_running_processes()
+        if snapshot is not None:
+            return frozenset(name.lower() for _pid, _ppid, name in snapshot)
+
         try:
             completed = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"],

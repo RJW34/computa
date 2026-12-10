@@ -342,8 +342,7 @@ class CounterStrike2Profile(_CounterStrike2BaseProfile):
                 "global_vrr_mode": "off",
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -467,9 +466,7 @@ class CounterStrike2GSyncProfile(_CounterStrike2BaseProfile):
                 "global_vrr_mode": "fullscreen_only",
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                # Existing desaturation preference, not a gamut transform.
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },

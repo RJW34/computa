@@ -184,8 +184,9 @@ class RollbackGuard:
         """
         # First, check the profile's explicit metadata property
         # This allows profiles to explicitly declare their online status
-        if hasattr(profile, "is_online_profile"):
-            return profile.is_online_profile
+        explicit_online = getattr(profile, "is_online_profile", None)
+        if isinstance(explicit_online, bool):
+            return explicit_online
 
         # Check explicit profile IDs
         if profile.profile_id in self.ONLINE_PROFILE_IDS:
@@ -219,9 +220,16 @@ class RollbackGuard:
             if not current_value:
                 # Also check preset for implicit values
                 preset = nvidia_settings.get("preset", "")
+                if isinstance(preset, str):
+                    preset = preset.strip().lower()
                 current_value = self._get_preset_value(preset, setting_name)
 
-            if current_value and current_value in rules["prohibited"]:
+            normalized_value = (
+                current_value.strip().lower()
+                if isinstance(current_value, str)
+                else current_value
+            )
+            if normalized_value and normalized_value in rules["prohibited"]:
                 violation = RollbackViolation(
                     code=f"ROLLBACK_NVIDIA_{setting_name.upper()}",
                     setting=f"NvidiaSettingsHandler.{setting_name}",

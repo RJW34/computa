@@ -128,9 +128,9 @@ function Get-LiveFileFingerprint {
 $liveBefore = Get-LiveFileFingerprint
 
 function Edit-SandboxScript {
-    param([string]$Text, [string]$Old, [string]$New, [string]$What)
+    param([string]$Text, [string]$Old, [string]$New, [string]$What, [string]$TargetName = "ABSO-Tray.ps1")
     $count = ([regex]::Matches($Text, [regex]::Escape($Old))).Count
-    if ($count -ne 1) { throw "Preview patch '$What' expected its anchor once in ABSO-Tray.ps1 but found it $count time(s)." }
+    if ($count -ne 1) { throw "Preview patch '$What' expected its anchor once in $TargetName but found it $count time(s)." }
     return $Text.Replace($Old, $New)
 }
 
@@ -146,10 +146,14 @@ $text = Edit-SandboxScript $text `
     "environment redirect"
 $text = Edit-SandboxScript $text 'if (-not $isAdmin) {' 'if ($false) {' "elevation"
 $text = Edit-SandboxScript $text '$script:mutexName = "Global\ABSO_Tray_SingleInstance_v2"' '$script:mutexName = "Local\computa_tray_preview_$PID"' "mutex name"
-$text = Edit-SandboxScript $text `
-    ($nl + 'Initialize-ProfilesFromCliCatalog' + $nl) `
-    ($nl + '$script:PythonExe = $null' + $nl + 'function Start-BackgroundCatalogRefresh { }' + $nl + 'Initialize-ProfilesFromCliCatalog' + $nl) `
-    "catalog load without the backend"
+$catalogScript = Join-Path $trayCopy "ABSO-Catalog.ps1"
+$catalogText = [System.IO.File]::ReadAllText($catalogScript)
+$catalogNl = if ($catalogText.Contains("`r`n")) { "`r`n" } else { "`n" }
+$catalogText = Edit-SandboxScript $catalogText `
+    ($catalogNl + 'Initialize-ProfilesFromCliCatalog' + $catalogNl) `
+    ($catalogNl + '$script:PythonExe = $null' + $catalogNl + 'function Start-BackgroundCatalogRefresh { }' + $catalogNl + 'Initialize-ProfilesFromCliCatalog' + $catalogNl) `
+    "catalog load without the backend" "ABSO-Catalog.ps1"
+[System.IO.File]::WriteAllText($catalogScript, $catalogText, (New-Object System.Text.UTF8Encoding($true)))
 $text = Edit-SandboxScript $text `
     ('    [System.Windows.Forms.Application]::Run()' + $nl + '    $script:notifyIcon.Visible = $false') `
     ('    Invoke-TrayPreviewCapture -Menu $menu' + $nl + '    $script:notifyIcon.Visible = $false') `
@@ -172,6 +176,7 @@ $script:PreviewOutDir = '__OUTDIR__'
 $script:PythonExe = $null
 function Start-ProcessGuardTimer { }
 function Start-LaunchSanitizerTimer { }
+function Start-BootAutoUpdateCheck { }
 function Invoke-TrayCommandFile { }
 function Invoke-RestartSuccessSoundIfPending { }
 function Start-StartupIconSelfHeal { }

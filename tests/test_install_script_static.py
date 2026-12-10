@@ -134,6 +134,8 @@ def test_portable_installer_is_console_only() -> None:
     text = INSTALL_PS1.read_text(encoding="utf-8")
     assert "System.Windows.Forms" not in text
     assert "computa-setup.exe" in text  # points users at the real installer
+    assert "computa-portable.exe" in text  # prefers self-contained portable exe
+    assert "_internal" in text  # guards against partial one-dir copies
     assert "Copy-Item" in text
 
 
@@ -143,13 +145,19 @@ def test_portable_installer_is_console_only() -> None:
 def test_installer_iss_contract() -> None:
     text = INSTALLER_ISS.read_text(encoding="utf-8")
     assert "AppName=computa" in text
-    # Per-user install: no UAC for the install itself; the first-run window
-    # elevates on its own when it actually needs admin.
-    assert "PrivilegesRequired=lowest" in text
-    assert r"DefaultDirName={localappdata}\AdaptiveBattleStationOptimizer" in text
+    # Elevated install under %ProgramFiles%\computa (Admin-only write ACLs)
+    # so elevated scheduled tasks never execute user-writable scripts.
+    assert "PrivilegesRequired=admin" in text
+    assert r"DefaultDirName={autopf}\computa" in text
+    assert "ChangesEnvironment=yes" in text
+    assert r"AppMutex=Global\ABSO_Tray_SingleInstance_v2" in text
+    assert "CloseApplications=yes" in text
+    assert "[InstallDelete]" in text
     assert "computa.exe" in text
     assert "ABSO-FirstRun.vbs" in text
     assert "postinstall" in text  # finish page offers first-run setup
     assert "NeedsAddPath" in text  # PATH task adds without duplicating
-    assert "'uninstall','--yes'" in text  # uninstall restores the baseline
+    assert "RegWriteExpandStringValue" in text  # preserves REG_EXPAND_SZ
+    assert "CleanupLegacyLocalAppDataBinaries" in text  # migrates old per-user bins
+    assert 'Parameters: "uninstall --yes"' in text  # direct elevated uninstall (no PS interpolation)
     assert "MinVersion=10.0.22000" in text  # Windows 11 only, refused clearly

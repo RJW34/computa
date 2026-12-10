@@ -27,8 +27,10 @@ suite can exercise every path hermetically without touching the real pagefile.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
+import re
 import subprocess
 from typing import Any
 
@@ -47,6 +49,9 @@ _MAX_PAGEFILE_MB = 32768
 # value would let a stray string like "false" silently bypass the gate, so the
 # check below compares against the literal boolean True.
 ACK_KEY = "acknowledge_pagefile_change"
+
+# Strict allowlist for pagefile paths coming from backup JSON or callers.
+_PAGEFILE_NAME_RE = re.compile(r"^[A-Za-z]:\\pagefile\.sys$", re.IGNORECASE)
 
 
 def _recommended_sizes(total_ram_gb: float | None) -> dict[str, int]:
@@ -139,9 +144,26 @@ class PagefileHandler(SettingsHandler):
             return ""
         return (proc.stdout or "").strip()
 
-    # ------------------------------------------------------------------
-    # Read helpers
-    # ------------------------------------------------------------------
+    def _run_ps_checked(self, script: str) -> str:
+        """Run a mutating PowerShell snippet and raise on non-zero exit."""
+        proc = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+            creationflags=no_window_creationflags(),
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise OSError(detail or f"PowerShell exited with code {proc.returncode}")
+        return (proc.stdout or "").strip()
 
     def _read_automatic_managed(self) -> bool | None:
         out = self._run_ps(
@@ -302,6 +324,11 @@ class PagefileHandler(SettingsHandler):
         """
         try:
             original_auto = data.get("automatic_managed")
+            if original_auto is None:
+                logger.warning(
+                    "PagefileHandler backup missing automatic_managed state; skipping restore"
+                )
+                return True
             if original_auto is True:
                 self._set_automatic_managed(True)
                 return True
@@ -371,11 +398,12 @@ class PagefileHandler(SettingsHandler):
         """Set Win32_ComputerSystem.AutomaticManagedPagefile via CIM."""
         flag = "$true" if enabled else "$false"
         script = (
+            "$ErrorActionPreference = 'Stop'; "
             "$cs = Get-CimInstance Win32_ComputerSystem; "
             f"Set-CimInstance -InputObject $cs "
             f"-Property @{{AutomaticManagedPagefile={flag}}}"
         )
-        self._run_ps(script)
+        self._run_ps_checked(script)
 
     def _set_fixed_pagefile(
         self, initial_mb: int, maximum_mb: int, name: str | None = None
@@ -385,24 +413,41 @@ class PagefileHandler(SettingsHandler):
         Args:
             initial_mb: Initial (minimum) pagefile size in megabytes.
             maximum_mb: Maximum pagefile size in megabytes.
-            name: Optional explicit pagefile path; defaults to the system drive
-                ``pagefile.sys`` (``$env:SystemDrive\\pagefile.sys``).
+            name: Optional explicit pagefile path (e.g. ``C:\\pagefile.sys``);
+                defaults to ``$env:SystemDrive\\pagefile.sys``.
         """
-        target = name or "$env:SystemDrive\\pagefile.sys"
-        # Remove any stale setting for this path, then recreate it fixed so the
-        # operation is idempotent across repeated applies.
+        if name is not None:
+            if not isinstance(name, str) or not _PAGEFILE_NAME_RE.fullmatch(name.strip()):
+                raise ValueError(f"Invalid pagefile path: {name!r}")
+            validated_name: str | None = name.strip()
+        else:
+            validated_name = None
+
+        payload = {
+            "Name": validated_name,
+            "InitialSize": int(initial_mb),
+            "MaximumSize": int(maximum_mb),
+        }
+        encoded = base64.b64encode(
+            json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        ).decode("ascii")
+        # Pass all parameters via base64 JSON and avoid WQL string queries
+        # (which require doubled backslashes) by filtering CIM objects directly.
         script = (
-            f"$path = \"{target}\"; "
-            "Get-CimInstance Win32_PageFileSetting "
-            "| Where-Object { $_.Name -eq $path } "
-            "| Remove-CimInstance -ErrorAction SilentlyContinue; "
-            "New-CimInstance -ClassName Win32_PageFileSetting "
-            "-Property @{ Name = $path; "
-            f"InitialSize = {int(initial_mb)}; MaximumSize = {int(maximum_mb)} }} "
-            "-ErrorAction SilentlyContinue | Out-Null; "
-            "Set-CimInstance -Query "
-            "\"SELECT * FROM Win32_PageFileSetting WHERE Name='$path'\" "
-            f"-Property @{{ InitialSize = {int(initial_mb)}; "
-            f"MaximumSize = {int(maximum_mb)} }} -ErrorAction SilentlyContinue"
+            "$ErrorActionPreference = 'Stop'; "
+            "$cfg = ([Text.Encoding]::UTF8.GetString("
+            f"[Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json); "
+            "$path = if ([string]::IsNullOrWhiteSpace([string]$cfg.Name)) "
+            "{ \"$env:SystemDrive\\pagefile.sys\" } else { [string]$cfg.Name }; "
+            "$existing = @(Get-CimInstance Win32_PageFileSetting "
+            "| Where-Object { $_.Name -ieq $path }); "
+            "if ($existing.Count -gt 0) { "
+            "$existing | Set-CimInstance -Property @{ "
+            "InitialSize = [uint32]$cfg.InitialSize; "
+            "MaximumSize = [uint32]$cfg.MaximumSize } "
+            "} else { "
+            "New-CimInstance -ClassName Win32_PageFileSetting -Property @{ "
+            "Name = $path; InitialSize = [uint32]$cfg.InitialSize; "
+            "MaximumSize = [uint32]$cfg.MaximumSize } | Out-Null }"
         )
-        self._run_ps(script)
+        self._run_ps_checked(script)

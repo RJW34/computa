@@ -11,8 +11,10 @@ Integrates validation subsystems:
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,8 +36,39 @@ from abso.core.stability_gate import StabilityGate, StabilityGateResult
 from abso.profiles.base import BaseProfile
 from abso.profiles.catalog import get_profile_classes, resolve_profile_id
 from abso.profiles.profile_bases import inject_nvidia_profile_identity
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
+
+
+def _detect_system_ram_gb() -> int | None:
+    """Return total physical RAM in GiB via Win32 GlobalMemoryStatusEx, or None."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(_MemoryStatusEx)]
+        kernel32.GlobalMemoryStatusEx.restype = ctypes.c_bool
+        if kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) and status.ullTotalPhys > 0:
+            return max(1, round(status.ullTotalPhys / (1024**3)))
+    except Exception:  # noqa: BLE001 - best-effort hardware probe
+        return None
+    return None
 
 
 def _collect_override_conflicts(
@@ -174,11 +207,15 @@ class ProfileApplier:
         self.force_aggressive = force_aggressive
 
         # Initialize subsystems
+        ram_gb = _detect_system_ram_gb()
         self._fallback_controller = FallbackController()
         self._capability_engine = CapabilityEngine()
-        self._linter = ProfileLinter()
+        self._linter = ProfileLinter(system_ram_gb=ram_gb or 32)
         self._rollback_guard = RollbackGuard(mode=rollback_guard_mode)
-        self._stability_gate = StabilityGate(fallback_controller=self._fallback_controller)
+        self._stability_gate = StabilityGate(
+            fallback_controller=self._fallback_controller,
+            system_ram_gb=ram_gb,
+        )
         self._network_scope = NetworkScopeManager()
         self._multimon_detector = MultiMonitorDetector()
         self._overlay_manager = OverlayManager()
@@ -244,7 +281,7 @@ class ProfileApplier:
         )
 
         # === PHASE 0/1: Display prep + capability graph ===
-        preparation = self._prepared_profiles.get(profile_name, None)
+        preparation = self._prepared_profiles.pop(profile_name, None)
         if preparation is None:
             preparation = self._prepare_profile_environment(profile_name, profile)
 
@@ -264,13 +301,32 @@ class ProfileApplier:
             result.error = preparation.error
             return result
 
-        # Collect all settings from profile
+        # Collect all settings from profile, resolve runtime defaults, and merge
+        # abso.yaml profile_overrides BEFORE safety gates so user overrides
+        # cannot silently bypass Linter, RollbackGuard, StabilityGate, or NetworkScope.
+        config_manager = ConfigManager()
+        profile_overrides = config_manager.get_profile_overrides(profile_name)
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        override_conflicts: list[str] = []
+        settings_map = self._apply_profile_overrides_to_map(
+            profile,
+            settings_map,
+            profile_overrides,
+            override_conflicts=override_conflicts,
+        )
+        for conflict in override_conflicts:
+            message = (
+                f"Config override conflict: {conflict} "
+                "(abso.yaml profile_overrides wins; remove the stale override "
+                "if this is not intentional)"
+            )
+            logger.warning(message)
+            self._append_unique(result.warnings, message)
 
         # === PHASE 2: Profile Linting ===
         if not self.skip_linting:
-            lint_result = self._linter.lint(profile)
+            lint_result = self._linter.lint(profile, settings_map=settings_map)
             result.lint_result = lint_result
             result.lint_warnings = len(lint_result.warnings)
             # Other lint warnings are only counted; these describe how the
@@ -320,29 +376,18 @@ class ProfileApplier:
             settings_map = self._network_scope.get_scoped_settings(settings_map, network_result)
 
         # === PHASE 6: Build final settings / preflight ===
-        config_manager = ConfigManager()
-        profile_overrides = config_manager.get_profile_overrides(profile_name)
-        override_conflicts: list[str] = []
         final_settings_map = self._finalize_handler_settings(
             profile,
             profile_name,
             settings_map,
-            profile_overrides,
-            override_conflicts=override_conflicts,
+            None,
         )
-        for conflict in override_conflicts:
-            message = (
-                f"Config override conflict: {conflict} "
-                "(abso.yaml profile_overrides wins; remove the stale override "
-                "if this is not intentional)"
-            )
-            logger.warning(message)
-            self._append_unique(result.warnings, message)
 
         preflight_failures = self._run_handler_preflight(
             profile_name,
             profile,
             final_settings_map,
+            config_manager=config_manager,
         )
         if preflight_failures and not self.force_aggressive:
             result.success = False
@@ -402,9 +447,6 @@ class ProfileApplier:
                 if handler_result.get("success", False):
                     applied.append(handler_name)
                     changed.extend(self._handler_changed_settings(handler_name, handler_result))
-                    if handler_result.get("requires_reboot", False):
-                        requires_reboot = True
-                        reboot_reasons.append(handler_name)
                     if handler_result.get("requires_restart", False):
                         # Application restarts (currently OBS) are not Windows
                         # reboot gates. Existing notices reach CLI/GUI/tray.
@@ -413,7 +455,23 @@ class ProfileApplier:
                             restart_note = "Restart the affected application to load its saved settings."
                         self._append_unique(result.notices, restart_note)
                 else:
+                    # A handler may partially mutate state before failing on a
+                    # later key; capture any explicitly reported changes so
+                    # rollback and reboot tracking never lose those mutations.
+                    changed.extend(
+                        self._handler_changed_settings(
+                            handler_name,
+                            handler_result,
+                            conservative_fallback=False,
+                        )
+                    )
                     failed.append(f"{handler_name}: {handler_result.get('error', 'Unknown error')}")
+
+                if handler_result.get("requires_reboot", False):
+                    requires_reboot = True
+                    for reason in handler_result.get("reboot_reasons") or [handler_name]:
+                        if reason not in reboot_reasons:
+                            reboot_reasons.append(str(reason))
 
                 # Carry forward the handler's local "applied" list so downstream consumers
                 # (tray suppression, GUI surfacing) can see granular setting lines, not just
@@ -660,26 +718,101 @@ class ProfileApplier:
         preparation = self._prepare_profile_environment(profile_name, profile)
         self._prepared_profiles[profile_name] = preparation
 
-        if not preparation.success:
+        if not preparation.success and not self.force_aggressive:
             return preparation.error
 
         config_manager = ConfigManager()
+        profile_overrides = config_manager.get_profile_overrides(profile_name)
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        settings_map = self._apply_profile_overrides_to_map(
+            profile,
+            settings_map,
+            profile_overrides,
+        )
+
+        lint_result: LintResult | None = None
+        if not self.skip_linting:
+            lint_result = self._linter.lint(profile, settings_map=settings_map)
+            if lint_result.has_errors and not self.force_aggressive:
+                error_codes = [e.code for e in lint_result.errors]
+                return f"Lint failed: {', '.join(error_codes)}"
+
+        if not self.skip_rollback_guard:
+            rollback_result = self._rollback_guard.check(profile, settings_map)
+            if rollback_result.violations:
+                if self._rollback_guard.mode == "block" and not self.force_aggressive:
+                    violation_codes = [v.code for v in rollback_result.violations]
+                    return f"Rollback violations: {', '.join(violation_codes)}"
+                settings_map = self._rollback_guard.apply_overrides(
+                    settings_map, rollback_result
+                )
+
+        if not self.skip_stability_gate and not self.force_aggressive:
+            settings_map, _ = self._stability_gate.process(
+                profile, settings_map, lint_result
+            )
+
+        if not self.skip_network_scope:
+            network_result = self._network_scope.apply_scope(profile, settings_map)
+            settings_map = self._network_scope.get_scoped_settings(
+                settings_map, network_result
+            )
+
         final_settings = self._finalize_handler_settings(
             profile,
             profile_name,
             settings_map,
-            config_manager.get_profile_overrides(profile_name),
+            None,
         )
         preflight_failures = self._run_handler_preflight(
             profile_name,
             profile,
             final_settings,
+            config_manager=config_manager,
         )
-        if preflight_failures:
+        if preflight_failures and not self.force_aggressive:
             return preflight_failures[0]
+
+        contract_violations = self._validate_profile_contract(
+            profile_name,
+            profile,
+            final_settings,
+        )
+        if contract_violations and not self.force_aggressive:
+            return "Profile contract violations: " + "; ".join(contract_violations)
         return None
+
+    def _apply_profile_overrides_to_map(
+        self,
+        profile: BaseProfile,
+        settings_map: dict[str, dict[str, Any]],
+        profile_overrides: Any | None,
+        *,
+        override_conflicts: list[str] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Merge abso.yaml profile_overrides into *settings_map* before safety gates."""
+        if not profile_overrides:
+            return {name: values.copy() for name, values in settings_map.items()}
+
+        merged_map: dict[str, dict[str, Any]] = {}
+        for handler in profile.get_handlers():
+            handler_name = handler.__class__.__name__
+            if handler_name in settings_map:
+                settings = settings_map[handler_name].copy()
+            else:
+                settings = (profile.get_settings(handler_name) or {}).copy()
+            pre_override = settings
+            merged = self._merge_overrides(settings, handler_name, profile_overrides)
+            if override_conflicts is not None and merged is not pre_override:
+                _collect_override_conflicts(
+                    handler_name, pre_override, merged, override_conflicts
+                )
+            merged_map[handler_name] = merged
+        for handler_name, settings in settings_map.items():
+            if handler_name not in merged_map:
+                merged_map[handler_name] = settings.copy()
+        return merged_map
 
     def _collect_settings(self, profile: BaseProfile) -> dict[str, dict[str, Any]]:
         """Collect all settings from a profile's handlers.
@@ -787,10 +920,24 @@ class ProfileApplier:
         """
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        settings_map = self._apply_profile_overrides_to_map(
+            profile,
+            settings_map,
+            profile_overrides,
+        )
 
         lint_result: LintResult | None = None
         if not self.skip_linting:
-            lint_result = self._linter.lint(profile)
+            lint_result = self._linter.lint(profile, settings_map=settings_map)
+
+        if not self.skip_rollback_guard:
+            rollback_result = self._rollback_guard.check(profile, settings_map)
+            if rollback_result.violations and (
+                self._rollback_guard.mode == "override" or self.force_aggressive
+            ):
+                settings_map = self._rollback_guard.apply_overrides(
+                    settings_map, rollback_result
+                )
 
         stability_gate_result: StabilityGateResult | None = None
         if not self.skip_stability_gate and not self.force_aggressive:
@@ -809,7 +956,7 @@ class ProfileApplier:
             profile,
             profile_name,
             settings_map,
-            profile_overrides,
+            None,
         )
         return final_settings, lint_result, stability_gate_result, network_scope_result
 
@@ -833,10 +980,13 @@ class ProfileApplier:
         profile_name: str,
         profile: BaseProfile,
         final_settings: dict[str, dict[str, Any]],
+        *,
+        config_manager: ConfigManager | None = None,
     ) -> list[str]:
         """Run handler preflight checks before any apply side effects."""
         failures: list[str] = []
-        config_manager = ConfigManager()
+        if config_manager is None:
+            config_manager = ConfigManager()
 
         for handler in profile.get_handlers():
             handler_name = handler.__class__.__name__
@@ -875,6 +1025,8 @@ class ProfileApplier:
     def _handler_changed_settings(
         handler_name: str,
         handler_result: dict[str, Any],
+        *,
+        conservative_fallback: bool = True,
     ) -> list[str]:
         """Return settings that actually changed, if the handler reported them.
 
@@ -914,7 +1066,7 @@ class ProfileApplier:
                     return [handler_name]
             return []
 
-        return [handler_name]
+        return [handler_name] if conservative_fallback else []
 
     def _check_game_running(self, executable_hints: list[str]) -> list[str]:
         """Check if any of the profile's game executables are currently running.
@@ -935,6 +1087,7 @@ class ProfileApplier:
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=no_window_creationflags(),
             )
             if result.returncode == 0:
                 running_procs = parse_tasklist_csv_images(result.stdout or "")
@@ -1056,10 +1209,20 @@ class ProfileApplier:
         if reboot_pending is None:
             try:
                 from abso.core.app_paths import app_state_file
+                from abso.core.state_reconcile import state_file_write_targets
                 from abso.core.state_store import read_state_snapshot
 
+                package_root = Path(__file__).resolve().parents[2]
+                primary = (
+                    app_state_file()
+                    if getattr(sys, "frozen", False)
+                    else package_root / ".abso_state.json"
+                )
+                targets = state_file_write_targets(primary, package_root=package_root)
+                snapshot = read_state_snapshot(targets)
+                active_profile = resolve_profile_id(snapshot.get("current_profile"))
                 reboot_pending = bool(
-                    read_state_snapshot([app_state_file()]).get("reboot_pending", False)
+                    active_profile == profile_name and snapshot.get("reboot_pending", False)
                 )
             except Exception:  # noqa: BLE001 — verify must never fail because of state IO
                 reboot_pending = False

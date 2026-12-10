@@ -1,8 +1,9 @@
-# ABSO-Settings.ps1 - Settings panel and config persistence for computa tray
+﻿# ABSO-Settings.ps1 - Settings panel and config persistence for computa tray
 
 $script:ConfigDir = Join-Path $env:APPDATA "ABSO"
 $script:ConfigFile = Join-Path $script:ConfigDir "tray-config.json"
 $script:SettingsForm = $null
+$script:SettingsPanelState = $null
 
 # ============================================================================
 # CONFIG MANAGEMENT
@@ -67,6 +68,10 @@ function Get-DefaultConfig {
         # game runs (emulators). Allowed by default; the per-profile catalog flag
         # decides which profiles actually assert it (shooters do not).
         keepAwakeWhileGaming = $true
+        # Auto-Update: on the first tray launch after Windows boots, check
+        # GitHub Releases once in the background, verify SHA-256 checksums,
+        # and silently upgrade installed copies when no game is active.
+        autoUpdate = $true
     }
 }
 
@@ -1179,6 +1184,13 @@ function Show-SettingsPanel {
     $form.ForeColor = [System.Drawing.Color]::FromArgb(255, 225, 244, 240)
     $form.Font = New-Object System.Drawing.Font("Segoe UI", 9)
     $form.TopMost = $true
+    $form.AutoScroll = $true
+    $settingsOwnedFonts = [System.Collections.Generic.List[System.Drawing.Font]]::new()
+    $settingsNoteFont = New-Object System.Drawing.Font("Segoe UI", 7.5)
+    $settingsBtnFont = New-Object System.Drawing.Font("Segoe UI", 9)
+    $settingsOwnedFonts.Add($form.Font)
+    $settingsOwnedFonts.Add($settingsNoteFont)
+    $settingsOwnedFonts.Add($settingsBtnFont)
 
     $settingsHeaderPulseTimer = $null
     $settingsPreviewPulseTimer = $null
@@ -1414,15 +1426,17 @@ function Show-SettingsPanel {
     })
     $settingsPreviewPulseTimer.Start()
     $defCombo.Add_SelectedIndexChanged({
+        $st = $script:SettingsPanelState
+        if (-not $st) { return }
         Set-SettingsProfilePreview `
-            -ProfileId (Get-SelectedDefaultProfileId -ComboBox $defCombo) `
+            -ProfileId (Get-SelectedDefaultProfileId -ComboBox $st.DefCombo) `
             -Profiles $script:Profiles `
-            -PreviewPanel $profilePreview `
-            -IconBox $previewIcon `
-            -NameLabel $previewName `
-            -MetaLabel $previewMeta `
-            -NoteLabel $previewNote `
-            -Config $Config
+            -PreviewPanel $st.ProfilePreview `
+            -IconBox $st.PreviewIcon `
+            -NameLabel $st.PreviewName `
+            -MetaLabel $st.PreviewMeta `
+            -NoteLabel $st.PreviewNote `
+            -Config $st.Config
     })
     $y += 78
 
@@ -1544,9 +1558,98 @@ function Show-SettingsPanel {
     $form.Controls.Add($volValueLabel)
 
     $volTrack.Add_ValueChanged({
-        $volValueLabel.Text = "$($volTrack.Value)%"
+        $st = $script:SettingsPanelState
+        if ($st -and $st.VolValueLabel -and $st.VolTrack) {
+            $st.VolValueLabel.Text = "$($st.VolTrack.Value)%"
+        }
     })
-    $y += 48
+    $y += 42
+
+    # --- Theme Pack ---
+    $themeLabel = New-Object System.Windows.Forms.Label
+    $themeLabel.Text = "Theme:"
+    $themeLabel.Location = New-Object System.Drawing.Point(16, ($y + 4))
+    $themeLabel.AutoSize = $true
+    $form.Controls.Add($themeLabel)
+
+    $themeCombo = New-SettingsThemedControl -TypeName "ComputaComboBox" -FallbackTypeName "System.Windows.Forms.ComboBox"
+    $themeCombo.Location = New-Object System.Drawing.Point(80, $y)
+    $themeCombo.Size = New-Object System.Drawing.Size(220, 26)
+    $themeCombo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $themeCombo.BackColor = [System.Drawing.Color]::FromArgb(255, 13, 42, 50)
+    $themeCombo.ForeColor = [System.Drawing.Color]::FromArgb(255, 225, 244, 240)
+    $availableThemes = [System.Collections.Generic.List[string]]::new()
+    $availableThemes.Add("default")
+    try {
+        $themesRoot = Join-Path $PSScriptRoot "themes"
+        if (Test-Path -LiteralPath $themesRoot) {
+            Get-ChildItem -LiteralPath $themesRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                if ($_.Name -ine "default" -and -not $availableThemes.Contains($_.Name)) {
+                    $availableThemes.Add($_.Name)
+                }
+            }
+        }
+    } catch {}
+    foreach ($tName in $availableThemes) { $themeCombo.Items.Add($tName) | Out-Null }
+    $activeTheme = if ($Config.ContainsKey("theme") -and -not [string]::IsNullOrWhiteSpace("$($Config.theme)")) { "$($Config.theme)" } else { "default" }
+    $themeIdx = $themeCombo.Items.IndexOf($activeTheme)
+    $themeCombo.SelectedIndex = if ($themeIdx -ge 0) { $themeIdx } else { 0 }
+    $form.Controls.Add($themeCombo)
+    $y += 36
+
+    # --- Governor & Sanitizer Section ---
+    $govLabel = New-SettingsSectionHeaderPanel `
+        -Text "GOVERNOR & SANITIZER" `
+        -Action "Governor" `
+        -Color ([System.Drawing.Color]::FromArgb(255, 0, 245, 212))
+    $govLabel.Location = New-Object System.Drawing.Point(16, $y)
+    $form.Controls.Add($govLabel)
+    $y += 28
+
+    $aggressiveJanitorCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
+    $aggressiveJanitorCheck.Text = "Aggressive sanitizer (opt-in tier)"
+    $aggressiveJanitorCheck.Checked = [bool]$Config.aggressiveProcessJanitor
+    $aggressiveJanitorCheck.Location = New-Object System.Drawing.Point(16, $y)
+    $aggressiveJanitorCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
+    if ($aggressiveJanitorCheck -is [System.Windows.Forms.CheckBox] -and $aggressiveJanitorCheck.GetType().Name -eq 'CheckBox') { $aggressiveJanitorCheck.AutoSize = $true }
+    $form.Controls.Add($aggressiveJanitorCheck)
+    $y += 24
+
+    $cpuBalancerCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
+    $cpuBalancerCheck.Text = "CPU Balancer priority restraint"
+    $cpuBalancerCheck.Checked = [bool]$Config.cpuBalancer
+    $cpuBalancerCheck.Location = New-Object System.Drawing.Point(16, $y)
+    $cpuBalancerCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
+    if ($cpuBalancerCheck -is [System.Windows.Forms.CheckBox] -and $cpuBalancerCheck.GetType().Name -eq 'CheckBox') { $cpuBalancerCheck.AutoSize = $true }
+    $form.Controls.Add($cpuBalancerCheck)
+    $y += 24
+
+    $cpuSetsCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
+    $cpuSetsCheck.Text = "Force CPU Sets steering on all profiles"
+    $cpuSetsCheck.Checked = [bool]$Config.cpuSets
+    $cpuSetsCheck.Location = New-Object System.Drawing.Point(16, $y)
+    $cpuSetsCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
+    if ($cpuSetsCheck -is [System.Windows.Forms.CheckBox] -and $cpuSetsCheck.GetType().Name -eq 'CheckBox') { $cpuSetsCheck.AutoSize = $true }
+    $form.Controls.Add($cpuSetsCheck)
+    $y += 24
+
+    $ecoModeCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
+    $ecoModeCheck.Text = "EcoQoS background herding"
+    $ecoModeCheck.Checked = [bool]$Config.ecoMode
+    $ecoModeCheck.Location = New-Object System.Drawing.Point(16, $y)
+    $ecoModeCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
+    if ($ecoModeCheck -is [System.Windows.Forms.CheckBox] -and $ecoModeCheck.GetType().Name -eq 'CheckBox') { $ecoModeCheck.AutoSize = $true }
+    $form.Controls.Add($ecoModeCheck)
+    $y += 24
+
+    $watchdogCheck = New-SettingsThemedControl -TypeName "ComputaToggle" -FallbackTypeName "System.Windows.Forms.CheckBox"
+    $watchdogCheck.Text = "Declarative process watchdog"
+    $watchdogCheck.Checked = [bool]$Config.watchdog
+    $watchdogCheck.Location = New-Object System.Drawing.Point(16, $y)
+    $watchdogCheck.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 228, 225)
+    if ($watchdogCheck -is [System.Windows.Forms.CheckBox] -and $watchdogCheck.GetType().Name -eq 'CheckBox') { $watchdogCheck.AutoSize = $true }
+    $form.Controls.Add($watchdogCheck)
+    $y += 28
 
     # Gradient separator (gold gradient line)
     $sep2 = New-Object System.Windows.Forms.Panel
@@ -1600,7 +1703,7 @@ function Show-SettingsPanel {
     $hk1Text.Size = New-Object System.Drawing.Size(200, 26)
     $hk1Text.BackColor = [System.Drawing.Color]::FromArgb(255, 13, 42, 50)
     $hk1Text.ForeColor = [System.Drawing.Color]::FromArgb(255, 225, 244, 240)
-    $hk1Text.ReadOnly = $true
+    $hk1Text.ReadOnly = $false
     $form.Controls.Add($hk1Text)
 
     $hk1Status = New-HotkeyStatusChipLabel -Name "openMenu"
@@ -1620,7 +1723,7 @@ function Show-SettingsPanel {
     $hk2Text.Size = New-Object System.Drawing.Size(200, 26)
     $hk2Text.BackColor = [System.Drawing.Color]::FromArgb(255, 13, 42, 50)
     $hk2Text.ForeColor = [System.Drawing.Color]::FromArgb(255, 225, 244, 240)
-    $hk2Text.ReadOnly = $true
+    $hk2Text.ReadOnly = $false
     $form.Controls.Add($hk2Text)
 
     $hk2Status = New-HotkeyStatusChipLabel -Name "restore"
@@ -1657,10 +1760,10 @@ function Show-SettingsPanel {
     }
     $profilesFolderBtn.Add_Click({
         $profilesDir = Join-Path $env:USERPROFILE ".abso\profiles"
-        if (-not (Test-Path $profilesDir)) {
+        if (-not (Test-Path -LiteralPath $profilesDir)) {
             New-Item -ItemType Directory -Path $profilesDir -Force | Out-Null
         }
-        Start-Process "explorer.exe" -ArgumentList $profilesDir
+        Start-Process "explorer.exe" -ArgumentList "`"$profilesDir`""
     })
     $form.Controls.Add($profilesFolderBtn)
     $y += 48
@@ -1685,19 +1788,42 @@ function Show-SettingsPanel {
         $saveBtn.Padding = New-Object System.Windows.Forms.Padding(8, 0, 6, 0)
     }
     $saveBtn.Add_Click({
-        $Config.soundEnabled = $soundCheck.Checked
-        $Config.soundVolume = $volTrack.Value / 100.0
-        $Config.notificationsEnabled = $toastCheck.Checked
-        $Config.showQuickPanel = $quickPanelCheck.Checked
-        # Save default profile selection
-        if ($defCombo.SelectedIndex -le 0) {
-            $Config.defaultProfile = $null
-        } else {
-            $Config.defaultProfile = Get-SelectedDefaultProfileId -ComboBox $defCombo
+        $st = $script:SettingsPanelState
+        if (-not $st) {
+            $owner = $this.FindForm()
+            if ($owner) { $owner.Close() }
+            return
         }
-        Save-TrayConfig $Config
-        if ($OnSave) { & $OnSave $Config }
-        $form.Close()
+        $cfg = $st.Config
+        $cfg.soundEnabled = [bool]$st.SoundCheck.Checked
+        $cfg.soundVolume = [double]$st.VolTrack.Value / 100.0
+        $cfg.notificationsEnabled = [bool]$st.ToastCheck.Checked
+        $cfg.showQuickPanel = [bool]$st.QuickPanelCheck.Checked
+        if ($st.ThemeCombo -and $st.ThemeCombo.SelectedItem) {
+            $cfg.theme = "$($st.ThemeCombo.SelectedItem)"
+        }
+        $cfg.aggressiveProcessJanitor = [bool]$st.AggressiveJanitorCheck.Checked
+        $cfg.cpuBalancer = [bool]$st.CpuBalancerCheck.Checked
+        $cfg.cpuSets = [bool]$st.CpuSetsCheck.Checked
+        $cfg.ecoMode = [bool]$st.EcoModeCheck.Checked
+        $cfg.watchdog = [bool]$st.WatchdogCheck.Checked
+        if (-not ($cfg.hotkeys -is [hashtable])) { $cfg.hotkeys = @{} }
+        if ($st.Hk1Text -and -not [string]::IsNullOrWhiteSpace($st.Hk1Text.Text)) {
+            $cfg.hotkeys.openMenu = $st.Hk1Text.Text.Trim()
+        }
+        if ($st.Hk2Text -and -not [string]::IsNullOrWhiteSpace($st.Hk2Text.Text)) {
+            $cfg.hotkeys.restore = $st.Hk2Text.Text.Trim()
+        }
+        # Save default profile selection
+        if ($st.DefCombo.SelectedIndex -le 0) {
+            $cfg.defaultProfile = $null
+        } else {
+            $cfg.defaultProfile = Get-SelectedDefaultProfileId -ComboBox $st.DefCombo
+        }
+        Save-TrayConfig $cfg
+        if ($st.OnSave) { & $st.OnSave $cfg }
+        $owner = $this.FindForm()
+        if ($owner) { $owner.Close() }
     })
     $form.Controls.Add($saveBtn)
 
@@ -1709,7 +1835,7 @@ function Show-SettingsPanel {
     $closeBtn.ForeColor = [System.Drawing.Color]::FromArgb(255, 155, 180, 178)
     $closeBtn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $closeBtn.FlatAppearance.BorderSize = 0
-    $closeBtn.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $closeBtn.Font = $settingsBtnFont
     $closeBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
     if (Get-Command New-ActionBitmap -ErrorAction SilentlyContinue) {
         $closeBtn.Image = New-ActionBitmap -Action "Close" -Color ([System.Drawing.Color]::FromArgb(255, 155, 180, 178))
@@ -1717,29 +1843,73 @@ function Show-SettingsPanel {
         $closeBtn.TextImageRelation = [System.Windows.Forms.TextImageRelation]::ImageBeforeText
         $closeBtn.Padding = New-Object System.Windows.Forms.Padding(8, 0, 6, 0)
     }
-    $closeBtn.Add_Click({ $form.Close() })
+    $closeBtn.Add_Click({
+        $owner = $this.FindForm()
+        if ($owner) { $owner.Close() }
+    })
     $form.Controls.Add($closeBtn)
 
     $requiredClientHeight = [Math]::Max(
         $profilesFolderBtn.Bottom,
         [Math]::Max($saveBtn.Bottom, $closeBtn.Bottom)
     ) + 16
-    if ($form.ClientSize.Height -lt $requiredClientHeight) {
-        $form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, $requiredClientHeight)
+    $maxHeight = [Math]::Max(640, [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height - 80)
+    $targetClientHeight = [Math]::Min($requiredClientHeight, $maxHeight)
+    if ($form.ClientSize.Height -lt $targetClientHeight) {
+        $form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, $targetClientHeight)
+    }
+
+    $script:SettingsPanelState = @{
+        Form                   = $form
+        Config                 = $Config
+        OnSave                 = $OnSave
+        DefCombo               = $defCombo
+        ProfilePreview         = $profilePreview
+        PreviewIcon            = $previewIcon
+        PreviewName            = $previewName
+        PreviewMeta            = $previewMeta
+        PreviewNote            = $previewNote
+        ToastCheck             = $toastCheck
+        QuickPanelCheck        = $quickPanelCheck
+        SoundCheck             = $soundCheck
+        VolTrack               = $volTrack
+        VolValueLabel          = $volValueLabel
+        ThemeCombo             = $themeCombo
+        AggressiveJanitorCheck = $aggressiveJanitorCheck
+        CpuBalancerCheck       = $cpuBalancerCheck
+        CpuSetsCheck           = $cpuSetsCheck
+        EcoModeCheck           = $ecoModeCheck
+        WatchdogCheck          = $watchdogCheck
+        Hk1Text                = $hk1Text
+        Hk2Text                = $hk2Text
+        HeaderPulseTimer       = $settingsHeaderPulseTimer
+        PreviewPulseTimer      = $settingsPreviewPulseTimer
+        OwnedFonts             = $settingsOwnedFonts
     }
 
     $script:SettingsForm = $form
     $form.Add_FormClosed({
-        if ($settingsHeaderPulseTimer) {
-            try { $settingsHeaderPulseTimer.Stop() } catch {}
-            try { $settingsHeaderPulseTimer.Dispose() } catch {}
+        $st = $script:SettingsPanelState
+        if ($st) {
+            if ($st.HeaderPulseTimer) {
+                try { $st.HeaderPulseTimer.Stop() } catch {}
+                try { $st.HeaderPulseTimer.Dispose() } catch {}
+            }
+            if ($st.PreviewPulseTimer) {
+                try { $st.PreviewPulseTimer.Stop() } catch {}
+                try { $st.PreviewPulseTimer.Dispose() } catch {}
+            }
+            if ($st.Form) {
+                Clear-SettingsGeneratedImages -Root $st.Form
+            }
+            if ($st.OwnedFonts) {
+                foreach ($f in $st.OwnedFonts) {
+                    try { if ($f) { $f.Dispose() } } catch {}
+                }
+            }
         }
-        if ($settingsPreviewPulseTimer) {
-            try { $settingsPreviewPulseTimer.Stop() } catch {}
-            try { $settingsPreviewPulseTimer.Dispose() } catch {}
-        }
-        Clear-SettingsGeneratedImages -Root $form
-        $form.Dispose()
+        $script:SettingsPanelState = $null
+        try { if ($script:SettingsForm) { $script:SettingsForm.Dispose() } } catch {}
         $script:SettingsForm = $null
     })
     $form.Show()

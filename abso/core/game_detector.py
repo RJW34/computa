@@ -37,6 +37,7 @@ DEFAULT_GAME_DETECTION_MANIFEST: dict[str, Any] = {
         "Counter-Strike 2": ["cs2.exe"],
         "Deadlock": ["deadlock.exe", "project8.exe"],
         "Diablo IV": ["Diablo IV.exe"],
+        "Overwatch 2": ["Overwatch.exe"],
         "Slippi Launcher": ["Slippi Dolphin.exe", "Dolphin.exe"],
         # Steam app 252950; never treat its generic launcher as the game.
         "Rocket League": ["RocketLeague.exe"],
@@ -49,6 +50,7 @@ DEFAULT_GAME_DETECTION_MANIFEST: dict[str, Any] = {
     ],
     "epic_game_patterns": {
         "Rocket League": ["RocketLeague.exe"],
+        "Marvel Rivals": ["Marvel.exe", "Marvel-Win64-Shipping.exe"],
         "Rivals 2": ["Rivals2.exe", "Rivals2-Win64-Shipping.exe", "RivalsofAether2.exe"],
         "Fortnite": [
             "FortniteClient-Win64-Shipping.exe",
@@ -89,8 +91,17 @@ DEFAULT_GAME_DETECTION_MANIFEST: dict[str, Any] = {
         "%APPDATA%\\Slippi Launcher\\netplay",
         "%LOCALAPPDATA%\\SlippiOnline",
         "~\\AppData\\Roaming\\Slippi Launcher",
+        "%LOCALAPPDATA%\\Ryujinx",
+        "%APPDATA%\\Ryujinx",
+        "%PROGRAMFILES%\\Ryujinx",
     ],
-    "standalone_executables": ["Slippi Dolphin.exe", "Dolphin.exe"],
+    "standalone_executables": [
+        "Slippi Dolphin.exe",
+        "Dolphin.exe",
+        "Ryujinx.exe",
+        "Ryujinx.Ava.exe",
+        "Ryujinx.Headless.SDL2.exe",
+    ],
 }
 
 GAME_DETECTION_MANIFEST = load_game_detection_manifest(
@@ -138,52 +149,45 @@ def detect_installed_games() -> list[InstalledGame]:
 
 
 def _get_steam_library_folders() -> list[Path]:
-    """Get all Steam library folders from registry and config."""
+    """Get all Steam library folders from both HKLM and HKCU registry + libraryfolders.vdf."""
     folders: list[Path] = []
+    steam_roots: list[Path] = []
 
-    # Try to get Steam install path from registry
-    try:
-        key = winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SOFTWARE\WOW6432Node\Valve\Steam"
-        )
+    registry_sources = (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Valve\Steam", "SteamPath"),
+    )
+    for hive, subkey, value_name in registry_sources:
         try:
-            steam_path, _ = winreg.QueryValueEx(key, "InstallPath")
+            key = winreg.OpenKey(hive, subkey)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue
+        try:
+            steam_path, _ = winreg.QueryValueEx(key, value_name)
             steam_folder = Path(steam_path)
-            if steam_folder.exists():
-                folders.append(steam_folder / "steamapps" / "common")
+            if steam_folder.exists() and steam_folder not in steam_roots:
+                steam_roots.append(steam_folder)
         except FileNotFoundError:
             pass
-        winreg.CloseKey(key)
-    except FileNotFoundError:
-        pass
+        finally:
+            winreg.CloseKey(key)
 
-    # Also check current user registry
-    try:
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"SOFTWARE\Valve\Steam"
-        )
-        try:
-            steam_path, _ = winreg.QueryValueEx(key, "SteamPath")
-            steam_folder = Path(steam_path)
-            if steam_folder.exists():
-                common_folder = steam_folder / "steamapps" / "common"
-                if common_folder not in folders and common_folder.exists():
-                    folders.append(common_folder)
-
-                # Parse libraryfolders.vdf for additional library locations
-                vdf_path = steam_folder / "steamapps" / "libraryfolders.vdf"
-                if vdf_path.exists():
-                    additional = _parse_steam_library_folders(vdf_path)
-                    for folder in additional:
-                        if folder not in folders:
-                            folders.append(folder)
-        except FileNotFoundError:
-            pass
-        winreg.CloseKey(key)
-    except FileNotFoundError:
-        pass
+    for steam_folder in steam_roots:
+        common_folder = steam_folder / "steamapps" / "common"
+        if common_folder.exists() and common_folder not in folders:
+            folders.append(common_folder)
+        # Parse libraryfolders.vdf for additional library locations on both HKLM & HKCU roots
+        for vdf_candidate in (
+            steam_folder / "steamapps" / "libraryfolders.vdf",
+            steam_folder / "config" / "libraryfolders.vdf",
+        ):
+            if vdf_candidate.exists():
+                for folder in _parse_steam_library_folders(vdf_candidate):
+                    if folder not in folders:
+                        folders.append(folder)
 
     return folders
 
@@ -613,9 +617,11 @@ def _detect_battlenet_games() -> list[InstalledGame]:
                 game_folder = Path(install_path)
 
                 if game_folder.exists():
+                    found = _find_game_executables(
+                        game_folder, config["executables"], max_depth=3
+                    )
                     for exe_name in config["executables"]:
-                        exe_path = game_folder / exe_name
-                        if exe_path.exists():
+                        if exe_name.lower() in found:
                             games.append(InstalledGame(
                                 name=game_name,
                                 executable=exe_name,
@@ -623,17 +629,6 @@ def _detect_battlenet_games() -> list[InstalledGame]:
                                 platform="battle_net",
                             ))
                             break
-
-                        # Also search subdirectories
-                        for found_exe in game_folder.rglob(exe_name):
-                            if found_exe.is_file():
-                                games.append(InstalledGame(
-                                    name=game_name,
-                                    executable=exe_name,
-                                    install_path=game_folder,
-                                    platform="battle_net",
-                                ))
-                                break
             except FileNotFoundError:
                 pass
             winreg.CloseKey(key)
@@ -664,15 +659,20 @@ def _detect_standalone_games() -> list[InstalledGame]:
         DEFAULT_GAME_DETECTION_MANIFEST["standalone_executables"],
     )
 
-    for slippi_path in slippi_locations:
-        if slippi_path.exists():
-            found = _find_game_executables(slippi_path, executables, max_depth=5)
+    for standalone_path in slippi_locations:
+        if standalone_path.exists():
+            found = _find_game_executables(standalone_path, executables, max_depth=5)
             for exe_name in executables:
                 if exe_name.lower() in found:
+                    game_name = (
+                        "Ryujinx (SSBU)"
+                        if exe_name.lower().startswith("ryujinx")
+                        else "Slippi Melee"
+                    )
                     games.append(InstalledGame(
-                        name="Slippi Melee",
+                        name=game_name,
                         executable=exe_name,
-                        install_path=slippi_path,
+                        install_path=standalone_path,
                         platform="standalone",
                     ))
 
@@ -707,7 +707,9 @@ def match_games_to_profiles(
     return games
 
 
-def get_profile_suggestions() -> dict[str, list[InstalledGame]]:
+def get_profile_suggestions(
+    detected_games: list[InstalledGame] | None = None,
+) -> dict[str, list[InstalledGame]]:
     """Get profile suggestions based on detected installed games.
 
     Returns:
@@ -715,7 +717,7 @@ def get_profile_suggestions() -> dict[str, list[InstalledGame]]:
     """
     from abso.profiles import get_all_profiles
 
-    games = detect_installed_games()
+    games = detect_installed_games() if detected_games is None else detected_games
     profiles = get_all_profiles()
 
     matched_games = match_games_to_profiles(games, profiles)

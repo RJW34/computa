@@ -24,10 +24,14 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
 
 from abso.core.process_janitor import CAPTURE_ALLOWED_IMAGES, NEVER_KILL_IMAGES
+from abso.utils.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +218,9 @@ def _get_foreground_pid(user32: ctypes.WinDLL | None = None) -> int | None:
 # ---------------------------------------------------------------------------
 # Herder
 # ---------------------------------------------------------------------------
+_UNSET: Any = object()
+
+
 class EcoQosHerder:
     """Throttle busy background images to E-cores for a game session.
 
@@ -237,7 +244,10 @@ class EcoQosHerder:
         lister: Callable[[], list[tuple[int, str]]] | None = None,
         setter: Callable[[int, str], bool] | None = None,
         foreground_pid_getter: Callable[[], int | None] | None = None,
+        creation_time_getter: Callable[[int], int | None] | None = None,
+        journal_path: Path | None = None,
     ) -> None:
+        using_real_win32 = lister is None and setter is None
         self._game_pid = game_pid
         self._background = {name.lower() for name in background_images}
         never = NEVER_ECO_IMAGES if never_eco is None else {n.lower() for n in never_eco}
@@ -245,7 +255,16 @@ class EcoQosHerder:
         self._lister = lister or _enumerate_processes
         self._setter = setter or set_process_eco_qos
         self._fg = foreground_pid_getter or _get_foreground_pid
-        self._throttled: set[int] = set()
+        if creation_time_getter is not None:
+            self._get_creation_time: Callable[[int], int | None] | None = creation_time_getter
+        elif using_real_win32:
+            from abso.core.proc_actions import get_process_creation_time
+
+            self._get_creation_time = get_process_creation_time
+        else:
+            self._get_creation_time = None
+        self._journal_path = journal_path
+        self._throttled: dict[int, int | None] = {}  # pid -> creation_time
 
     def _should_throttle(self, pid: int, name: str, foreground_pid: int | None) -> bool:
         if pid == self._game_pid or pid == foreground_pid or pid <= 4:
@@ -255,25 +274,119 @@ class EcoQosHerder:
             return False
         return name_lower in self._background
 
-    def herd(self) -> int:
-        """Throttle every eligible background image. Returns count newly throttled."""
+    def _write_journal(self) -> None:
+        if self._journal_path is None:
+            return
+        try:
+            if not self._throttled:
+                self._journal_path.unlink(missing_ok=True)
+                return
+            payload = {
+                "game_pid": self._game_pid,
+                "throttled": [
+                    {"pid": pid, "creation_time": ctime}
+                    for pid, ctime in self._throttled.items()
+                ],
+            }
+            atomic_write_json(self._journal_path, payload, indent=2)
+        except OSError as exc:
+            logger.debug("EcoQoS journal write skipped: %s", exc)
+
+    @classmethod
+    def recover_stale_journal(
+        cls,
+        journal_path: Path,
+        *,
+        setter: Callable[[int, str], bool] | None = None,
+        creation_time_getter: Callable[[int], int | None] | None = None,
+    ) -> int:
+        """Reset any EcoQoS-throttled PIDs left behind by an unclean crash."""
+        if not journal_path.exists():
+            return 0
+        try:
+            data = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+        except (json.JSONDecodeError, OSError):
+            journal_path.unlink(missing_ok=True)
+            return 0
+        entries = data.get("throttled") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            journal_path.unlink(missing_ok=True)
+            return 0
+        if creation_time_getter is None:
+            from abso.core.proc_actions import get_process_creation_time
+
+            creation_time_getter = get_process_creation_time
+        apply_set = setter or set_process_eco_qos
+        recovered = 0
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            pid = item.get("pid")
+            saved_ctime = item.get("creation_time")
+            if not isinstance(pid, int):
+                continue
+            if saved_ctime is not None and creation_time_getter(pid) != saved_ctime:
+                continue
+            if apply_set(pid, "reset"):
+                recovered += 1
+        journal_path.unlink(missing_ok=True)
+        return recovered
+
+    def herd(
+        self,
+        *,
+        processes: Sequence[tuple[int, str] | tuple[int, str, int]] | None = None,
+        foreground_pid: int | None = _UNSET,
+    ) -> int:
+        """Throttle every eligible background image. Returns count newly throttled.
+
+        Accepts an optional shared process snapshot (2- or 3-tuples) and
+        pre-fetched ``foreground_pid`` so callers like :class:`CpuBalancer`
+        avoid taking a redundant toolhelp snapshot every poll.
+        """
         if not self._background:
             return 0
-        foreground_pid = self._fg()
+        fg_pid = self._fg() if foreground_pid is _UNSET else foreground_pid
+        raw_procs = self._lister() if processes is None else processes
+        live_pids: set[int] = set()
         newly = 0
-        for pid, name in self._lister():
+        for item in raw_procs:
+            pid = int(item[0])
+            name = str(item[1])
+            live_pids.add(pid)
             if pid in self._throttled:
                 continue
-            if self._should_throttle(pid, name, foreground_pid) and self._setter(pid, "eco"):
-                self._throttled.add(pid)
-                newly += 1
+            if self._should_throttle(pid, name, fg_pid):
+                ctime = (
+                    self._get_creation_time(pid)
+                    if self._get_creation_time is not None
+                    else None
+                )
+                if self._setter(pid, "eco"):
+                    self._throttled[pid] = ctime
+                    newly += 1
+        # Prune exited PIDs so a later PID reuse is evaluated fresh.
+        pruned = False
+        for pid in list(self._throttled):
+            if pid not in live_pids:
+                self._throttled.pop(pid, None)
+                pruned = True
+        if newly or pruned:
+            self._write_journal()
         return newly
 
     def release_all(self) -> None:
         """Reset EcoQoS on every process this herder throttled."""
-        for pid in list(self._throttled):
+        for pid, saved_ctime in list(self._throttled.items()):
+            if (
+                saved_ctime is not None
+                and self._get_creation_time is not None
+                and self._get_creation_time(pid) != saved_ctime
+            ):
+                continue
             self._setter(pid, "reset")
         self._throttled.clear()
+        self._write_journal()
 
     @property
     def throttled_pids(self) -> frozenset[int]:

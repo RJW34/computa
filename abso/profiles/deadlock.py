@@ -278,8 +278,7 @@ class DeadlockProfile(_DeadlockBaseProfile):
                 "global_vrr_mode": "off",
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -411,10 +410,7 @@ class DeadlockGSyncProfile(_DeadlockBaseProfile):
                 "global_vrr_mode": "fullscreen_only",
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                # Slightly below neutral to compensate for DCI-P3
-                # oversaturation in SDR.
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },

@@ -1,6 +1,7 @@
 # ruff: noqa: F821, UP009
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ EXCLUDES = [
 
 ROOT_DIR = Path(globals().get('__file__', 'abso.spec')).resolve().parent
 TRAY_DIR = ROOT_DIR / 'abso' / 'tray'
-TRAY_BUNDLE_EXTENSIONS = {'.ico', '.json', '.mp3', '.ps1', '.vbs', '.wav'}
+TRAY_BUNDLE_EXTENSIONS = {'.dll', '.exe', '.ico', '.json', '.mp3', '.ps1', '.vbs', '.wav'}
 TRAY_BUNDLE_EXCLUDE_FILENAMES = {
     # Deprecated ad-hoc diagnostics used broad process killing and should not
     # ship into the one-file fallback bundle.
@@ -48,20 +49,27 @@ def _tray_data_files():
 
 
 def _tray_theme_data_files():
-    # Theme packs live in per-theme subfolders; whatever themes exist at build
-    # time (always themes/default, plus any local personal themes) ship with
-    # the bundle, preserving the themes/<name>/ layout.
+    # Ship ONLY themes/default by default so non-redistributable personal
+    # theme packs never leak into dist/computa/ or dist/computa-portable.exe.
+    # Local developer deploys may opt in via ABSO_BUNDLE_LOCAL_THEMES=1.
     themes_dir = TRAY_DIR / 'themes'
     if not themes_dir.exists():
         return []
-    return [
-        (
-            _repo_relative(path),
-            'abso\\tray\\' + '\\'.join(path.parent.relative_to(TRAY_DIR).parts),
-        )
-        for path in sorted(themes_dir.rglob('*'), key=lambda item: str(item).lower())
-        if path.is_file() and path.suffix.lower() in TRAY_BUNDLE_EXTENSIONS
-    ]
+    include_local = os.environ.get('ABSO_BUNDLE_LOCAL_THEMES', '').strip() == '1'
+    search_roots = [themes_dir] if include_local else [themes_dir / 'default']
+    files = []
+    for root in search_roots:
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob('*'), key=lambda item: str(item).lower()):
+            if path.is_file() and path.suffix.lower() in TRAY_BUNDLE_EXTENSIONS:
+                files.append(
+                    (
+                        _repo_relative(path),
+                        'abso\\tray\\' + '\\'.join(path.parent.relative_to(TRAY_DIR).parts),
+                    )
+                )
+    return files
 
 
 TRAY_DATA_FILES = _tray_data_files()
@@ -78,7 +86,6 @@ a = Analysis(
         ('abso\\data\\debloat_tweaks.yaml', 'abso\\data'),
         ('abso\\data\\monitor_osd.yaml', 'abso\\data'),
         ('abso\\core\\manifests\\game_detection.json', 'abso\\core\\manifests'),
-        ('abso\\core\\manifests\\integration_test_matrix.json', 'abso\\core\\manifests'),
         ('abso\\core\\manifests\\linter_rules.json', 'abso\\core\\manifests'),
     ] + TRAY_DATA_FILES + TRAY_THEME_DATA_FILES,
     hiddenimports=[
@@ -103,6 +110,8 @@ a = Analysis(
         # it -- otherwise the exception-isolated import would silently no-op the
         # fix that keeps borderless G-SYNC from regressing to half refresh.
         'abso.core.vrr_reconcile',
+        # Boot-time auto-updater (imported lazily inside `computa update`).
+        'abso.core.updater',
     ],
     hookspath=[],
     hooksconfig={},
@@ -173,7 +182,7 @@ portable_exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=STRIP,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,

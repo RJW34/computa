@@ -13,6 +13,9 @@
     "Diablo IV": [
       "Diablo IV.exe"
     ],
+    "Overwatch 2": [
+      "Overwatch.exe"
+    ],
     "Slippi Launcher": [
       "Slippi Dolphin.exe",
       "Dolphin.exe"
@@ -36,6 +39,10 @@
   "epic_game_patterns": {
     "Rocket League": [
       "RocketLeague.exe"
+    ],
+    "Marvel Rivals": [
+      "Marvel.exe",
+      "Marvel-Win64-Shipping.exe"
     ],
     "Fortnite": [
       "FortniteClient-Win64-Shipping.exe",
@@ -88,11 +95,17 @@
   "standalone_locations": [
     "%APPDATA%\\Slippi Launcher\\netplay",
     "%LOCALAPPDATA%\\SlippiOnline",
-    "~\\AppData\\Roaming\\Slippi Launcher"
+    "~\\AppData\\Roaming\\Slippi Launcher",
+    "%LOCALAPPDATA%\\Ryujinx",
+    "%APPDATA%\\Ryujinx",
+    "%PROGRAMFILES%\\Ryujinx"
   ],
   "standalone_executables": [
     "Slippi Dolphin.exe",
-    "Dolphin.exe"
+    "Dolphin.exe",
+    "Ryujinx.exe",
+    "Ryujinx.Ava.exe",
+    "Ryujinx.Headless.SDL2.exe"
   ],
   "uninstall_games": {
     "PACDeluxe": {

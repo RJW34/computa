@@ -39,6 +39,25 @@ class PokemonAutoChessProfile(WebGLBaseProfile):
     def executable_hints(self) -> list[str]:
         return ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"]
 
+    @property
+    def nvidia_binding_executables(self) -> list[str]:
+        # Never bind global browser executables to a game DRS profile.
+        return []
+
+    def get_handlers(self):
+        # Exclude ProcessPriorityHandler so global browsers never receive
+        # persistent IFEO PerfOptions priority writes.
+        return [
+            handler
+            for handler in super().get_handlers()
+            if handler.__class__.__name__ != "ProcessPriorityHandler"
+        ]
+
+    def _base_settings(self) -> dict[str, dict[str, Any]]:
+        settings = super()._base_settings()
+        settings.pop("ProcessPriorityHandler", None)
+        return settings
+
     def _settings_overrides(self) -> dict[str, dict[str, Any]]:
         return {
             "NvidiaSettingsHandler": {

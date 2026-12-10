@@ -32,7 +32,7 @@ import logging
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from abso.core import cpu_sets
+from abso.core import cpu_sets, proc_actions
 from abso.core.cpu_sets import CorePartition
 from abso.utils.atomic_io import atomic_write_json
 
@@ -99,12 +99,26 @@ def default_journal_path() -> Path:
     return app_data_dir() / "partition-steer.journal"
 
 
+def _default_never_steer_images() -> frozenset[str]:
+    """Union OS floor, non-steerable NEVER_KILL images, and user protect overrides."""
+    from abso.core.process_janitor import NEVER_KILL_IMAGES, _load_user_process_overrides
+
+    user_protect, _ = _load_user_process_overrides(strict=False)
+    # Discord is in NEVER_KILL_IMAGES (never terminate) yet explicitly listed in
+    # DEFAULT_BACKGROUND_STEER_IMAGES (full-speed background placement) unless
+    # the user adds it to process_overrides.protect.
+    steerable_defaults = {n.lower() for n in DEFAULT_BACKGROUND_STEER_IMAGES}
+    protected_floor = (NEVER_KILL_IMAGES - steerable_defaults) | NEVER_STEER_IMAGES
+    return frozenset(protected_floor | user_protect)
+
+
 class PartitionSteerer:
     """Two-sided CPU Sets steering for one game session.
 
     Every :meth:`sweep` steers the game process and its descendants toward the
-    partition's game side and any running background-list image toward the
-    background side. :meth:`release_all` clears everything it steered.
+    partition's game side (when ``steer_game=True``) and any running
+    background-list image toward the background side. :meth:`release_all` clears
+    everything it steered.
 
     Dependencies are injected so the decision logic is fully unit-testable
     without touching real processes.
@@ -120,19 +134,29 @@ class PartitionSteerer:
         steer: Callable[[int, tuple[int, ...]], bool] | None = None,
         clear: Callable[[int], bool] | None = None,
         journal_path: Path | None = None,
+        get_creation_time: Callable[[int], int | None] | None = None,
+        steer_game: bool = True,
     ) -> None:
         self._game_pid = game_pid
         self._partition = partition
         self._background = {name.lower() for name in background_images}
-        never = NEVER_STEER_IMAGES if never_steer is None else {n.lower() for n in never_steer}
+        never = (
+            _default_never_steer_images()
+            if never_steer is None
+            else {n.lower() for n in never_steer}
+        )
         self._never_steer = frozenset(never)
+        self._steer_game = bool(steer_game)
         self._steer = steer or (lambda pid, ids: cpu_sets.steer_process_to_sets(pid, ids))
         self._clear = clear or (lambda pid: cpu_sets.clear_process_cpu_sets(pid))
         self._journal_path = journal_path
+        self._get_creation_time = get_creation_time or proc_actions.get_process_creation_time
         # pid -> image name, so the journal doubles as a session status
         # artifact (the tray reads it to log what was steered where).
         self._steered_game: dict[int, str] = {}
         self._steered_background: dict[int, str] = {}
+        self._game_creation_time: int | None = None
+        self._background_creation_times: dict[int, int] = {}
         # Image names belonging to the game itself (learned from the live
         # process list). Protects the browser-game case: if the "game" is
         # chrome.exe, other chrome.exe processes must never be pushed to the
@@ -193,8 +217,11 @@ class PartitionSteerer:
         if game_name:
             self._game_image_names.add(game_name.lower())
 
+        if self._game_creation_time is None and self._game_pid > 4:
+            self._game_creation_time = self._safe_creation_time(self._game_pid)
+
         newly_game = 0
-        if self._partition.has_game_side:
+        if self._steer_game and self._partition.has_game_side:
             for pid in game_side:
                 if pid in self._steered_game or pid <= 4:
                     continue
@@ -211,6 +238,9 @@ class PartitionSteerer:
                     continue
                 if self._steer(pid, self._partition.background_ids):
                     self._steered_background[pid] = name
+                    ct = self._safe_creation_time(pid)
+                    if ct is not None:
+                        self._background_creation_times[pid] = ct
                     newly_background += 1
 
         if newly_game or newly_background:
@@ -243,9 +273,18 @@ class PartitionSteerer:
             return False
         if self._steer(pid, self._partition.background_ids):
             self._steered_background[pid] = name
+            ct = self._safe_creation_time(pid)
+            if ct is not None:
+                self._background_creation_times[pid] = ct
             self._write_journal()
             return True
         return False
+
+    def _safe_creation_time(self, pid: int) -> int | None:
+        try:
+            return self._get_creation_time(pid)
+        except Exception:
+            return None
 
     # ------------------------------------------------------------------
     # Release / crash recovery
@@ -259,26 +298,33 @@ class PartitionSteerer:
                 logger.debug("clear cpu sets for pid %d failed: %s", pid, exc)
         self._steered_game.clear()
         self._steered_background.clear()
+        self._background_creation_times.clear()
         self._delete_journal()
 
     def _write_journal(self) -> None:
         if self._journal_path is None:
             return
         try:
-            atomic_write_json(
-                self._journal_path,
-                {
-                    "game_pid": self._game_pid,
-                    "kind": self._partition.kind,
-                    "game_sets": len(self._partition.game_ids),
-                    "background_sets": len(self._partition.background_ids),
-                    "game": {str(pid): name for pid, name in sorted(self._steered_game.items())},
-                    "background": {
-                        str(pid): name
-                        for pid, name in sorted(self._steered_background.items())
-                    },
+            payload: dict[str, object] = {
+                "game_pid": self._game_pid,
+                "kind": self._partition.kind,
+                "game_sets": len(self._partition.game_ids),
+                "background_sets": len(self._partition.background_ids),
+                "game": {str(pid): name for pid, name in sorted(self._steered_game.items())},
+                "background": {
+                    str(pid): name
+                    for pid, name in sorted(self._steered_background.items())
                 },
-            )
+            }
+            if self._game_creation_time is not None:
+                payload["game_creation_time"] = self._game_creation_time
+            if self._background_creation_times:
+                payload["background_creation_times"] = {
+                    str(pid): ct
+                    for pid, ct in sorted(self._background_creation_times.items())
+                    if pid in self._steered_background
+                }
+            atomic_write_json(self._journal_path, payload)
         except Exception as exc:
             logger.debug("partition-steer journal write failed: %s", exc)
 

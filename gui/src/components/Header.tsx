@@ -69,7 +69,7 @@ export function Header({ showBack, title }: HeaderProps) {
           </div>
         </div>
 
-        <nav className="hidden xl:flex items-center gap-1.5" aria-label="Primary">
+        <nav className="hidden md:flex items-center gap-1.5" aria-label="Primary">
           {navItems.map(({ page, label, icon: Icon }) => (
             <button
               key={page}
@@ -88,6 +88,7 @@ export function Header({ showBack, title }: HeaderProps) {
             variant="ghost"
             size="icon"
             title="Settings"
+            aria-label="Open Settings"
             onClick={() => setPage('settings')}
             className={cn(currentPage === 'settings' && 'bg-primary/10 text-primary')}
           >
@@ -98,6 +99,7 @@ export function Header({ showBack, title }: HeaderProps) {
             size="icon"
             onClick={cycleTheme}
             title={`Theme: ${theme}`}
+            aria-label={`Switch theme (current: ${theme})`}
             className="hidden sm:inline-flex"
           >
             {theme === 'dark' ? (

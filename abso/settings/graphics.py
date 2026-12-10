@@ -352,14 +352,78 @@ class GraphicsSettingsHandler(SettingsHandler):
     def restore(self, data: dict[str, Any]) -> bool:
         """Restore graphics settings from backup."""
         try:
-            if "mpo_disabled" in data:
+            if "mpo_disabled" in data and data["mpo_disabled"] is not None:
                 self._set_mpo_disabled(data["mpo_disabled"])
             if "game_dvr_behavior" in data and data["game_dvr_behavior"] is not None:
                 self._set_game_dvr_behavior(data["game_dvr_behavior"])
+            if "auto_color_management" in data and isinstance(
+                data["auto_color_management"], dict
+            ):
+                self._restore_auto_color_management(data["auto_color_management"])
             return True
         except Exception as e:
             logger.error(f"Failed to restore graphics settings: {e}")
             return False
+
+    def _restore_auto_color_management(self, acm_data: dict[str, Any]) -> None:
+        """Restore per-monitor and HKCU Auto Color Management from backup."""
+        per_monitor = acm_data.get("per_monitor")
+        if isinstance(per_monitor, dict):
+            for monitor_id, enabled in per_monitor.items():
+                sub_path = f"{self.MONITOR_DATA_STORE_KEY}\\{monitor_id}"
+                try:
+                    with winreg.OpenKey(
+                        winreg.HKEY_LOCAL_MACHINE,
+                        sub_path,
+                        0,
+                        winreg.KEY_SET_VALUE,
+                    ) as sub:
+                        if enabled is None:
+                            with contextlib.suppress(FileNotFoundError):
+                                winreg.DeleteValue(sub, "AutoColorManagementEnabled")
+                        else:
+                            winreg.SetValueEx(
+                                sub,
+                                "AutoColorManagementEnabled",
+                                0,
+                                winreg.REG_DWORD,
+                                1 if enabled else 0,
+                            )
+                except OSError as exc:
+                    logger.debug(
+                        "Failed to restore ACM for monitor %s: %s", monitor_id, exc
+                    )
+
+        if "global" in acm_data:
+            global_val = acm_data["global"]
+            try:
+                if global_val is None:
+                    with (
+                        contextlib.suppress(FileNotFoundError),
+                        winreg.OpenKey(
+                            winreg.HKEY_CURRENT_USER,
+                            self.COLOR_MANAGEMENT_KEY,
+                            0,
+                            winreg.KEY_SET_VALUE,
+                        ) as key,
+                    ):
+                        winreg.DeleteValue(key, "AutoColorManagement")
+                else:
+                    with winreg.CreateKeyEx(
+                        winreg.HKEY_CURRENT_USER,
+                        self.COLOR_MANAGEMENT_KEY,
+                        0,
+                        winreg.KEY_SET_VALUE,
+                    ) as key:
+                        winreg.SetValueEx(
+                            key,
+                            "AutoColorManagement",
+                            0,
+                            winreg.REG_DWORD,
+                            1 if global_val else 0,
+                        )
+            except OSError as exc:
+                logger.debug("Failed to restore HKCU AutoColorManagement: %s", exc)
 
     # Private helper methods
 
@@ -720,7 +784,13 @@ class GraphicsSettingsHandler(SettingsHandler):
                 0,
                 winreg.KEY_ALL_ACCESS,
             ) as key:
-                winreg.SetValueEx(key, "AutoColorManagement", 0, winreg.REG_DWORD, value)
+                try:
+                    prev_global = winreg.QueryValueEx(key, "AutoColorManagement")[0]
+                except FileNotFoundError:
+                    prev_global = None
+                if prev_global != value:
+                    winreg.SetValueEx(key, "AutoColorManagement", 0, winreg.REG_DWORD, value)
+                    result["applied_count"] += 1
         except Exception as e:
             # HKCU write failing is non-fatal if the per-monitor writes
             # succeeded — those are authoritative.

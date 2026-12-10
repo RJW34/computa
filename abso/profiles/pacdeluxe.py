@@ -51,6 +51,22 @@ class PACDeluxeProfile(WebGLBaseProfile):
         return ["pac-deluxe.exe", "msedgewebview2.exe"]
 
     @property
+    def nvidia_binding_executables(self) -> list[str]:
+        # Bind only the PACDeluxe binary; never hijack global msedgewebview2.exe.
+        return ["pac-deluxe.exe"]
+
+    def get_handlers(self):
+        from abso.settings.process_priority import ProcessPriorityHandler
+
+        handlers = []
+        for handler in super().get_handlers():
+            if isinstance(handler, ProcessPriorityHandler):
+                handlers.append(ProcessPriorityHandler(["pac-deluxe.exe"]))
+            else:
+                handlers.append(handler)
+        return handlers
+
+    @property
     def nvidia_profile_name(self) -> str | None:
         return "PACDeluxe (Pokemon Auto Chess)"
 

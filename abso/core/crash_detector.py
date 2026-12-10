@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from abso.core.app_paths import app_data_dir
+from abso.utils.atomic_io import atomic_write_json
 
 if TYPE_CHECKING:
     from abso.core.backup import BackupManager
@@ -34,9 +36,9 @@ _MIN_RUNTIME_SECONDS: float = 60.0
 _PROFILE_APPLY_WINDOW = timedelta(minutes=5)
 _CRASH_COUNT_UNSTABLE: int = 3
 
-# Persistence path
-_CRASH_HISTORY_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "ABSO"
-_CRASH_HISTORY_FILE = _CRASH_HISTORY_DIR / "crash_history.json"
+
+def _default_crash_history_file() -> Path:
+    return app_data_dir(create=False) / "crash_history.json"
 
 
 @dataclass
@@ -98,9 +100,12 @@ class CrashDetector:
         self,
         backup_manager: BackupManager,
         stability_gate: StabilityGate | None = None,
+        *,
+        history_file: Path | None = None,
     ) -> None:
         self._backup_manager = backup_manager
         self._stability_gate = stability_gate
+        self._history_file = history_file or _default_crash_history_file()
         self._history = self._load_history()
 
         # Track the most recent profile application for the rollback
@@ -166,8 +171,11 @@ class CrashDetector:
         """
         runtime = (datetime.now() - process_info.start_time).total_seconds()
         game_exe = process_info.name.lower()
+        start_time_known = bool(getattr(process_info, "start_time_known", True))
 
-        is_crash = self._evaluate_crash(runtime, exit_code)
+        is_crash = self._evaluate_crash(
+            runtime, exit_code, start_time_known=start_time_known
+        )
 
         if not is_crash:
             logger.debug(
@@ -266,15 +274,20 @@ class CrashDetector:
         self,
         runtime_seconds: float,
         exit_code: int | None,
+        *,
+        start_time_known: bool = True,
     ) -> bool:
         """Determine whether an exit event qualifies as a probable crash.
 
         A crash is diagnosed when *either* condition is met:
-        - The process ran for less than ``_MIN_RUNTIME_SECONDS``.
         - A non-zero exit code was explicitly reported.
+        - The process start time was observed (``start_time_known=True``) and
+          it ran for less than ``_MIN_RUNTIME_SECONDS``.
         """
         if exit_code is not None and exit_code != 0:
             return True
+        if not start_time_known:
+            return False
         return runtime_seconds < _MIN_RUNTIME_SECONDS
 
     def _resolve_profile_id(self, process_info: ProcessInfo) -> str | None:
@@ -305,13 +318,17 @@ class CrashDetector:
         try:
             target_backup = self._last_backup_id or "latest"
             restore_summary = self._backup_manager.restore_backup(target_backup)
-            if restore_summary.complete:
+            if not restore_summary.has_blocking_issues:
                 logger.info("Auto-rollback completed successfully")
                 return True
 
-            incomplete = restore_summary.failed_components + restore_summary.skipped_components
+            incomplete = [
+                item
+                for item in (restore_summary.failed_components + restore_summary.skipped_components)
+                if bool(item.get("blocking", True))
+            ]
             handlers = ", ".join(item["handler"] for item in incomplete)
-            logger.error("Auto-rollback incomplete for handlers: %s", handlers)
+            logger.error("Auto-rollback incomplete for restorable handlers: %s", handlers)
             return False
         except Exception:
             logger.error(
@@ -385,12 +402,12 @@ class CrashDetector:
 
     def _load_history(self) -> CrashHistory:
         """Load crash history from disk."""
-        if not _CRASH_HISTORY_FILE.exists():
-            logger.debug("No crash history file at %s", _CRASH_HISTORY_FILE)
+        if not self._history_file.exists():
+            logger.debug("No crash history file at %s", self._history_file)
             return CrashHistory()
 
         try:
-            data = json.loads(_CRASH_HISTORY_FILE.read_text(encoding="utf-8"))
+            data = json.loads(self._history_file.read_text(encoding="utf-8-sig"))
             history = CrashHistory.from_dict(data)
             logger.info(
                 "Loaded crash history: %d records", len(history.records),
@@ -401,13 +418,9 @@ class CrashDetector:
             return CrashHistory()
 
     def _save_history(self) -> None:
-        """Persist crash history to disk."""
+        """Persist crash history to disk atomically."""
         try:
-            _CRASH_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-            _CRASH_HISTORY_FILE.write_text(
-                json.dumps(self._history.to_dict(), indent=2),
-                encoding="utf-8",
-            )
-            logger.debug("Saved crash history to %s", _CRASH_HISTORY_FILE)
+            atomic_write_json(self._history_file, self._history.to_dict(), indent=2)
+            logger.debug("Saved crash history to %s", self._history_file)
         except OSError as exc:
             logger.error("Failed to save crash history: %s", exc)

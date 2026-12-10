@@ -43,6 +43,11 @@ TRAY_RUNTIME_MODULES: tuple[str, ...] = (
     "ABSO-Settings.ps1",
     "ABSO-StartupState.ps1",
     "ABSO-QuickPanel.ps1",
+    "ABSO-Catalog.ps1",
+    "ABSO-Apply.ps1",
+    "ABSO-Menu.ps1",
+    "ABSO-Dialogs.ps1",
+    "ABSO-SessionWatch.ps1",
 )
 
 
@@ -322,7 +327,7 @@ def _build_tray_runtime_marker_check(
     data["installed_modules"] = installed_modules
 
     try:
-        marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        marker = json.loads(marker_path.read_text(encoding="utf-8-sig"))
         if not isinstance(marker, dict):
             raise ValueError("marker JSON root is not an object")
     except FileNotFoundError:
@@ -522,7 +527,7 @@ def build_health_report(
     state_data: dict[str, Any] | None = None
     try:
         if state_file.exists():
-            state_data = json.loads(state_file.read_text(encoding="utf-8"))
+            state_data = json.loads(state_file.read_text(encoding="utf-8-sig"))
             checks["state_file"] = {"status": "ok", "data": state_data}
         else:
             checks["state_file"] = {"status": "warning", "error": "State file not found"}
@@ -549,7 +554,14 @@ def build_health_report(
         if current_profile:
             from abso.core.applier import ProfileApplier
 
-            verify_result = ProfileApplier().verify_profile(str(current_profile))
+            applier = ProfileApplier()
+            initial_reboot_pending = (
+                bool(state_data.get("reboot_pending", False)) if state_data else False
+            )
+            verify_result = applier.verify_profile(
+                str(current_profile),
+                reboot_pending=initial_reboot_pending,
+            )
             updated_state, cleared_reboot_pending = reconcile_reboot_pending_after_verified_boot(
                 state_data,
                 verify_result,
@@ -564,6 +576,11 @@ def build_health_report(
                 }
                 if mirror_warnings:
                     checks["state_file"]["mirror_warnings"] = mirror_warnings
+                if verify_result.get("pending_reboot_gated_settings"):
+                    verify_result = applier.verify_profile(
+                        str(current_profile),
+                        reboot_pending=False,
+                    )
 
             reboot_pending = bool(state_data.get("reboot_pending")) if state_data else False
             verification_summary = summarize_profile_verification(
@@ -597,7 +614,7 @@ def build_health_report(
                 ),
                 "verification_summary": verification_summary,
                 "verify_detail_included": include_verify_details,
-                "verify_detail_command": "abso state --json --verify",
+                "verify_detail_command": "computa state --json --verify",
             }
             if include_verify_details:
                 profile_verify_data["verify"] = verify_result
@@ -619,7 +636,7 @@ def build_health_report(
                 "error": "No current profile recorded",
             }
     except Exception as e:
-        checks["profile_verify"] = {"status": "warning", "error": str(e)}
+        checks["profile_verify"] = {"status": "error", "error": str(e)}
 
     try:
         fallback_rows = FallbackController().list_all()
@@ -659,30 +676,36 @@ def write_health_bundle(report: dict[str, Any], output_dir: Path) -> Path:
     """Write diagnostics report and logs to a zipped bundle."""
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    bundle_root = output_dir / f"abso_health_{stamp}"
-    bundle_root.mkdir(parents=True, exist_ok=True)
+    base_name = f"abso_health_{stamp}"
+    archive_base = output_dir / base_name
+    collision = 0
+    while archive_base.with_suffix(".zip").exists():
+        collision += 1
+        archive_base = output_dir / f"{base_name}_{collision}"
 
-    report_path = bundle_root / "report.json"
-    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    with tempfile.TemporaryDirectory(prefix="abso_health_stage_") as staging_dir:
+        bundle_root = Path(staging_dir)
+        report_path = bundle_root / "report.json"
+        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    temp_dir = Path(tempfile.gettempdir())
-    log_candidates = [
-        temp_dir / "abso_tray.log",
-        temp_dir / "abso_tray_startup.log",
-    ]
-    logs_dir = bundle_root / "logs"
-    copied_any = False
-    for log_path in log_candidates:
-        if not log_path.exists():
-            continue
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(log_path, logs_dir / log_path.name)
-        copied_any = True
-    if not copied_any:
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        (logs_dir / "README.txt").write_text(
-            "No tray logs were found in temp directory.", encoding="utf-8"
-        )
+        temp_dir = Path(tempfile.gettempdir())
+        log_candidates = [
+            temp_dir / "abso_tray.log",
+            temp_dir / "abso_tray_startup.log",
+        ]
+        logs_dir = bundle_root / "logs"
+        copied_any = False
+        for log_path in log_candidates:
+            if not log_path.exists():
+                continue
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(log_path, logs_dir / log_path.name)
+            copied_any = True
+        if not copied_any:
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            (logs_dir / "README.txt").write_text(
+                "No tray logs were found in temp directory.", encoding="utf-8"
+            )
 
-    archive_path = Path(shutil.make_archive(str(bundle_root), "zip", root_dir=bundle_root))
+        archive_path = Path(shutil.make_archive(str(archive_base), "zip", root_dir=bundle_root))
     return archive_path

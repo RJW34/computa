@@ -20,7 +20,6 @@ from __future__ import annotations
 import concurrent.futures
 import ctypes
 import logging
-import os
 from ctypes import (
     POINTER,
     Structure,
@@ -34,6 +33,13 @@ from ctypes import (
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
+
+from abso.settings.nvidia.nvapi_core import (
+    find_nvapi_dll as _find_nvapi_dll_shared,
+)
+from abso.settings.nvidia.nvapi_core import (
+    make_nvapi_version as _make_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,11 +105,6 @@ class NvColorSelectionPolicy(IntEnum):
 # =============================================================================
 # Structures
 # =============================================================================
-
-
-def _make_version(struct_cls: type, version: int) -> int:
-    """NVAPI MAKE_NVAPI_VERSION macro."""
-    return ctypes.sizeof(struct_cls) | (version << 16)
 
 
 NvPhysicalGpuHandle = c_void_p
@@ -258,23 +259,8 @@ class NVAPIDisplay:
     # ---------------------------------------------------------------------
 
     def _find_nvapi_dll(self) -> Path | None:
-        """Locate nvapi64.dll in System32 (or the driver store fallback)."""
-        system32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
-        candidate = system32 / "nvapi64.dll"
-        if candidate.exists():
-            return candidate
-
-        driver_store = system32 / "DriverStore" / "FileRepository"
-        if driver_store.exists():
-            try:
-                for folder in driver_store.iterdir():
-                    if folder.is_dir() and folder.name.lower().startswith("nv"):
-                        maybe = folder / "nvapi64.dll"
-                        if maybe.exists():
-                            return maybe
-            except OSError:
-                return None
-        return None
+        """Locate nvapi64.dll via the shared nvapi_core loader."""
+        return _find_nvapi_dll_shared()
 
     def _query_interface(self, interface_id: int) -> c_void_p:
         if self._nvapi is None:
@@ -501,12 +487,15 @@ class NVAPIDisplay:
         self,
         display_id: int,
         target: NvDynamicRange,
+        *,
+        policy: NvColorSelectionPolicy = NvColorSelectionPolicy.USER,
     ) -> dict[str, Any]:
         """Set Output Dynamic Range on ``display_id`` to ``target``.
 
         Reads current state first, mutates only ``dynamicRange`` and
-        ``colorSelectionPolicy`` (USER so the driver persists it), then
-        writes back with the same struct version the GET succeeded with.
+        ``colorSelectionPolicy`` (USER by default so the driver persists it, or
+        the caller-supplied policy during restore), then writes back with the
+        same struct version the GET succeeded with.
 
         Returns dict: {"success": bool, "before": int|None, "after": int|None,
                        "changed": bool, "error": str|None}.
@@ -527,10 +516,11 @@ class NVAPIDisplay:
 
         payload, version_label = result
         before = int(payload.data.dynamicRange)
+        before_policy = int(payload.data.colorSelectionPolicy)
         outcome["before"] = before
 
-        if before == int(target) and int(payload.data.colorSelectionPolicy) == NvColorSelectionPolicy.USER:
-            # Already in the target state with USER policy — idempotent no-op.
+        if before == int(target) and before_policy == int(policy):
+            # Already in the target state with desired policy — idempotent no-op.
             outcome["success"] = True
             outcome["after"] = before
             outcome["changed"] = False
@@ -540,7 +530,7 @@ class NVAPIDisplay:
         # as they were so we don't force a driver-rejected combination.
         payload.cmd = NvColorCmd.SET
         payload.data.dynamicRange = int(target)
-        payload.data.colorSelectionPolicy = int(NvColorSelectionPolicy.USER)
+        payload.data.colorSelectionPolicy = int(policy)
 
         status = self._color_control(display_id, payload)
         if status != NvAPIStatus.OK:
@@ -551,11 +541,13 @@ class NVAPIDisplay:
         verify = self._try_get(display_id)
         if verify is not None:
             outcome["after"] = int(verify[0].data.dynamicRange)
+            after_policy = int(verify[0].data.colorSelectionPolicy)
         else:
             outcome["after"] = int(target)
+            after_policy = int(policy)
 
         outcome["success"] = True
-        outcome["changed"] = before != outcome["after"]
+        outcome["changed"] = (before != outcome["after"]) or (before_policy != after_policy)
         return outcome
 
 

@@ -29,6 +29,8 @@ import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from abso.utils.proc import no_window_creationflags
+
 logger = logging.getLogger(__name__)
 
 # Bump this whenever KNOWN_BAD_KBS or the surrounding audit logic is touched.
@@ -209,9 +211,14 @@ def uninstall_kb(kb_id: str) -> bool:
             capture_output=True,
             text=True,
             timeout=120,
+            creationflags=no_window_creationflags(),
         )
         if result.returncode == 0:
             logger.info(f"Successfully uninstalled {kb_id}")
+            return True
+        elif result.returncode == 3010:
+            # ERROR_SUCCESS_REBOOT_REQUIRED: uninstall succeeded, reboot needed to complete
+            logger.info(f"Successfully uninstalled {kb_id} (reboot required to complete)")
             return True
         elif result.returncode == 0x80240017:
             # Not applicable / not installed

@@ -23,6 +23,7 @@ from abso.core.exceptions import (
     ConfigSaveError,
     ConfigValidationError,
 )
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -525,6 +526,16 @@ class ConfigManager:
         "DebloatHandler",
     }
 
+    @classmethod
+    def _known_handlers(cls) -> set[str]:
+        """Return all known handler names dynamically from the handler registry."""
+        try:
+            from abso.core.handler_registry import get_all_handler_names
+
+            return set(cls.KNOWN_HANDLERS) | set(get_all_handler_names())
+        except Exception:  # noqa: BLE001 - fallback to static set if registry import fails
+            return set(cls.KNOWN_HANDLERS)
+
     def __init__(self, config_path: Path | None = None) -> None:
         """Initialize configuration manager.
 
@@ -557,7 +568,7 @@ class ConfigManager:
             return ABSOConfig()
 
         try:
-            content = self.config_path.read_text(encoding="utf-8")
+            content = self.config_path.read_text(encoding="utf-8-sig")
             data = yaml.safe_load(content)
 
             if data is None:
@@ -606,14 +617,14 @@ class ConfigManager:
                 "# Per-game Windows optimization\n"
                 "# See docs/API.md for configuration options\n\n"
             )
-            yaml_content += yaml.dump(
+            yaml_content += yaml.safe_dump(
                 data,
                 default_flow_style=False,
                 sort_keys=False,
                 allow_unicode=True,
             )
 
-            self.config_path.write_text(yaml_content, encoding="utf-8")
+            atomic_write_text(self.config_path, yaml_content, encoding="utf-8")
             logger.info(f"Configuration saved to {self.config_path}")
 
             # Update cached config
@@ -686,7 +697,7 @@ class ConfigManager:
 #     - SomePersonalApp.exe
 """
         try:
-            self.config_path.write_text(default_yaml, encoding="utf-8")
+            atomic_write_text(self.config_path, default_yaml, encoding="utf-8")
             logger.info(f"Created default configuration at {self.config_path}")
         except OSError as e:
             raise ConfigSaveError("Failed to create default configuration", details=str(e)) from e
@@ -709,8 +720,9 @@ class ConfigManager:
         warnings: list[str] = []
 
         # Validate disabled handlers
+        known_handlers = self._known_handlers()
         for handler in config.disabled_handlers:
-            if handler not in self.KNOWN_HANDLERS:
+            if handler not in known_handlers:
                 warnings.append(f"Unknown handler in disabled_handlers: {handler}")
 
         # Validate profile overrides reference existing profiles
@@ -789,11 +801,91 @@ class ConfigManager:
         if unknown_keys:
             logger.warning(f"Unknown configuration keys: {unknown_keys}")
 
-        # Validate types
-        if "disabled_handlers" in data and not isinstance(data["disabled_handlers"], list):
-            raise ConfigValidationError(
-                "Invalid type for disabled_handlers", details="Must be a list of handler names"
-            )
+        # Validate types and ranges
+        if "disabled_handlers" in data:
+            dh = data["disabled_handlers"]
+            if not isinstance(dh, list) or not all(isinstance(item, str) for item in dh):
+                raise ConfigValidationError(
+                    "Invalid type for disabled_handlers",
+                    details="Must be a list of handler name strings",
+                )
+
+        if "max_backups" in data:
+            mb = data["max_backups"]
+            if isinstance(mb, bool) or not isinstance(mb, int) or mb < 1:
+                raise ConfigValidationError(
+                    "Invalid value for max_backups",
+                    details="Must be an integer >= 1",
+                )
+
+        if "color" in data and data["color"] is not None:
+            color = data["color"]
+            if not isinstance(color, dict):
+                raise ConfigValidationError(
+                    "Invalid type for color",
+                    details="Must be a YAML mapping",
+                )
+            dv = color.get("digital_vibrance")
+            if dv is not None and (
+                isinstance(dv, bool) or not isinstance(dv, int) or not (0 <= dv <= 100)
+            ):
+                raise ConfigValidationError(
+                    "Invalid value for color.digital_vibrance",
+                    details="Must be an integer between 0 and 100",
+                )
+
+        if "process_overrides" in data and data["process_overrides"] is not None:
+            po = data["process_overrides"]
+            if not isinstance(po, dict):
+                raise ConfigValidationError(
+                    "Invalid type for process_overrides",
+                    details="Must be a YAML mapping",
+                )
+            for field_name in ("protect", "kill"):
+                if field_name in po and po[field_name] is not None:
+                    val = po[field_name]
+                    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+                        raise ConfigValidationError(
+                            f"Invalid type for process_overrides.{field_name}",
+                            details="Must be a list of executable names",
+                        )
+
+        if "cpu_limiter" in data and data["cpu_limiter"] is not None:
+            cl = data["cpu_limiter"]
+            if not isinstance(cl, dict):
+                raise ConfigValidationError(
+                    "Invalid type for cpu_limiter",
+                    details="Must be a YAML mapping",
+                )
+            kc = cl.get("keep_cores")
+            if kc is not None and (isinstance(kc, bool) or not isinstance(kc, int) or kc < 1):
+                raise ConfigValidationError(
+                    "Invalid value for cpu_limiter.keep_cores",
+                    details="Must be an integer >= 1",
+                )
+
+        if "watchdog" in data and data["watchdog"] is not None:
+            wd = data["watchdog"]
+            if not isinstance(wd, dict):
+                raise ConfigValidationError(
+                    "Invalid type for watchdog",
+                    details="Must be a YAML mapping",
+                )
+            for numeric_key in (
+                "poll_interval_seconds",
+                "sustain_seconds",
+                "cooldown_seconds",
+            ):
+                val = wd.get(numeric_key)
+                if val is not None and (
+                    isinstance(val, bool)
+                    or not isinstance(val, (int, float))
+                    or val <= 0
+                ):
+                    raise ConfigValidationError(
+                        f"Invalid value for watchdog.{numeric_key}",
+                        details="Must be a positive number",
+                    )
 
     def _config_to_dict(self, config: ABSOConfig) -> dict[str, Any]:
         """Convert configuration to dictionary for serialization.

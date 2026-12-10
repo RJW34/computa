@@ -265,7 +265,19 @@ def apply_pending_profile_settings(
         result["notices"].append("Dry run only; no settings were written.")
         return result
 
-    if not is_admin_func():
+    # Only require admin elevation when at least one planned action touches
+    # HKLM/machine-wide settings; HKCU-only repairs (Game Mode, global FSO,
+    # Game DVR behavior) can apply cleanly without elevation.
+    needs_admin = any(
+        action["pending_setting"]
+        in {
+            "GraphicsSettingsHandler.mpo_disabled",
+            "GraphicsSettingsHandler.disable_auto_color_management",
+        }
+        or action["handler"] == "InterruptModeHandler"
+        for action in actions
+    )
+    if needs_admin and not is_admin_func():
         result["error"] = "Admin privileges required to apply pending profile settings"
         return result
 
@@ -297,7 +309,15 @@ def apply_pending_profile_settings(
         }
         if not handler_settings:
             continue
-        handler_result = _handler_factory(handler_name)().apply(handler_settings)
+        try:
+            handler_result = _handler_factory(handler_name)().apply(handler_settings)
+        except Exception as exc:  # noqa: BLE001 - preserve earlier handler reboot/change state
+            result["handler_results"][handler_name] = {
+                "success": False,
+                "error": str(exc),
+            }
+            failure = f"{handler_name}: {exc}"
+            break
         result["handler_results"][handler_name] = handler_result
 
         changed_keys = list(handler_result.get("changed_keys") or [])

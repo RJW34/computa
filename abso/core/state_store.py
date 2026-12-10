@@ -33,9 +33,10 @@ def sanitize_state_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "reboot_pending": bool(state.get("reboot_pending", False)),
         "reboot_reasons": list(state.get("reboot_reasons") or []),
     }
-    # reboot_required_at is transient; the setup keys record the pre-computa
-    # baseline that `uninstall` restores and must survive every later rewrite.
-    for key in ("reboot_required_at", *SETUP_STATE_KEYS):
+    # reboot_required_at and updated_at are freshness/reconciliation timestamps;
+    # the setup keys record the pre-computa baseline that `uninstall` restores
+    # and must survive every later rewrite.
+    for key in ("reboot_required_at", "updated_at", *SETUP_STATE_KEYS):
         if key in state:
             snapshot[key] = state[key]
     return snapshot
@@ -60,7 +61,7 @@ def read_state_file(path: Path) -> dict[str, Any] | None:
 def state_sort_value(path: Path, state: dict[str, Any]) -> float:
     """Return a comparable freshness value for a state candidate."""
     timestamps = [
-        timestamp for key in ("applied_at", "reboot_required_at")
+        timestamp for key in ("applied_at", "reboot_required_at", "updated_at")
         if (timestamp := parse_state_timestamp(state.get(key))) is not None
     ]
     if timestamps:

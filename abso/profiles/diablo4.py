@@ -10,7 +10,7 @@ from abso.profiles.profile_bases import (
     fso_overrides,
     merged_handler_settings,
 )
-from abso.settings.registry import WIN32_PRIORITY_GAMING_OFFLINE
+from abso.settings.registry import WIN32_PRIORITY_GAMING_ONLINE
 
 if TYPE_CHECKING:
     from abso.settings.base import SettingsHandler
@@ -125,7 +125,7 @@ class _Diablo4BaseProfile(BaseProfile):
                 # manages Win32PrioritySeparation instead of leaving it at the
                 # live value (every other gaming profile sets this, and the
                 # auditor flags any non-gaming value as suboptimal).
-                "win32_priority_separation": WIN32_PRIORITY_GAMING_OFFLINE,
+                "win32_priority_separation": WIN32_PRIORITY_GAMING_ONLINE,
                 # Diablo IV is a cinematic ARPG, not a twitch shooter. Use the
                 # Medium MMCSS scheduling category (same as productivity / emulator
                 # profiles) instead of the High setting inherited by ReflexShooter
@@ -154,7 +154,6 @@ class _Diablo4BaseProfile(BaseProfile):
             "MouseSettingsHandler": {
                 "disable_acceleration": True,
                 "set_linear_curve": True,
-                "mouse_sensitivity": 10,
             },
             "GraphicsSettingsHandler": {
                 "disable_global_fso": False,
@@ -275,7 +274,6 @@ class Diablo4Profile(_Diablo4BaseProfile):
             "Diablo4ConfigHandler": {
                 "hdr_output": True,
                 "hdr_black_point": 0.0001,
-                "hdr_white_point": 1000.0,
                 "hdr_brightness": 250.0,
             },
             "ColorProfileSettingsHandler": {
@@ -333,8 +331,7 @@ class Diablo4SDRProfile(_Diablo4BaseProfile):
                 "hdr_output": False,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "cinematic",
             },

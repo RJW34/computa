@@ -16,6 +16,7 @@ import yaml
 
 from abso.profiles.base import (
     VALID_CPU_AFFINITY_STRATEGIES,
+    VALID_CPU_PARTITION_POLICIES,
     VALID_GRAPHICS_APIS,
     VALID_NETWORK_SCOPES,
     BaseProfile,
@@ -31,9 +32,9 @@ from abso.profiles.catalog import (
     tray_category_choices,
 )
 from abso.profiles.profile_bases import (
+    CompetitiveFpsBaseProfile,
     EmulatorLatencyBaseProfile,
     ReflexShooterBaseProfile,
-    Rivals2BaseProfile,
     WebGLBaseProfile,
     add_legacy_system_tweaks,
     build_standard_handlers,
@@ -77,6 +78,7 @@ _ALLOWED_FIELDS = _REQUIRED_FIELDS | _OPTIONAL_FIELDS
 _METADATA_PROPERTIES: set[str] = {
     "is_online_profile",
     "is_emulator_profile",
+    "is_capture_safe",
     "requires_reflex",
     "is_sdr_only",
     "network_scope",
@@ -84,15 +86,58 @@ _METADATA_PROPERTIES: set[str] = {
     "allows_aggressive_settings",
     "include_legacy_tweaks",
     "cpu_affinity_strategy",
+    "cpu_partition_policy",
+    "keep_awake_while_gaming",
+    "nvidia_profile_name",
+    "nvidia_binding_executables",
 }
 _BOOLEAN_METADATA_PROPERTIES: set[str] = {
     "is_online_profile",
     "is_emulator_profile",
+    "is_capture_safe",
     "requires_reflex",
     "is_sdr_only",
     "allows_aggressive_settings",
     "include_legacy_tweaks",
+    "keep_awake_while_gaming",
 }
+
+_KNOWN_HANDLER_NAMES: frozenset[str] = frozenset(
+    {
+        "WindowsSettingsHandler",
+        "PowerSettingsHandler",
+        "RegistrySettingsHandler",
+        "NvidiaSettingsHandler",
+        "AmdSettingsHandler",
+        "NvidiaNotificationHandler",
+        "NetworkSettingsHandler",
+        "MouseSettingsHandler",
+        "GraphicsSettingsHandler",
+        "MemorySettingsHandler",
+        "ProcessPriorityHandler",
+        "CpuAffinityHandler",
+        "ColorProfileSettingsHandler",
+        "DisplayColorRangeHandler",
+        "AudioEngineHandler",
+        "GameDvrHandler",
+        "InterruptModeHandler",
+        "NicDriverHandler",
+        "Rivals2ConfigHandler",
+        "OW2ConfigHandler",
+        "Diablo4ConfigHandler",
+        "FortniteConfigHandler",
+        "MarvelRivalsConfigHandler",
+        "SlippiDolphinConfigHandler",
+        "TimerSettingsHandler",
+        "StandbyListHandler",
+        "StorageSettingsHandler",
+        "UsbPowerHandler",
+        "ScheduledTasksHandler",
+        "VbsOptInHandler",
+        "DiagnosticsHandler",
+        "ObsSettingsHandler",
+    }
+)
 
 
 def _field_type_error(path: Path, field: str, expected: str) -> ValueError:
@@ -204,7 +249,6 @@ class BalancedBaseProfile(BaseProfile):
             "MouseSettingsHandler": {
                 "disable_acceleration": True,
                 "set_linear_curve": True,
-                "mouse_sensitivity": 10,
             },
             "GraphicsSettingsHandler": {
                 "disable_global_fso": True,
@@ -214,7 +258,6 @@ class BalancedBaseProfile(BaseProfile):
                 "io_priority": 2,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
                 "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "balanced",
@@ -243,7 +286,7 @@ class YAMLProfileLoader:
     """Loads user-defined YAML profiles as dynamic BaseProfile subclasses."""
 
     BASE_TEMPLATES: dict[str, type[BaseProfile]] = {
-        "competitive_fps": Rivals2BaseProfile,
+        "competitive_fps": CompetitiveFpsBaseProfile,
         "reflex_shooter": ReflexShooterBaseProfile,
         "emulator": EmulatorLatencyBaseProfile,
         "browser": WebGLBaseProfile,
@@ -416,6 +459,11 @@ class YAMLProfileLoader:
                     "settings",
                     "a mapping of non-empty handler names to settings mappings",
                 )
+            if handler_name not in _KNOWN_HANDLER_NAMES:
+                raise ValueError(
+                    f"Unknown settings handler '{handler_name}' in {path}. "
+                    f"Valid options: {sorted(_KNOWN_HANDLER_NAMES)}"
+                )
             if not isinstance(handler_settings, dict):
                 raise _field_type_error(
                     path,
@@ -463,6 +511,30 @@ class YAMLProfileLoader:
             VALID_CPU_AFFINITY_STRATEGIES,
             allow_none=True,
         )
+        _normalize_literal_metadata(
+            path,
+            metadata,
+            "cpu_partition_policy",
+            VALID_CPU_PARTITION_POLICIES,
+        )
+        if "nvidia_profile_name" in metadata:
+            npn = metadata["nvidia_profile_name"]
+            if npn is not None and (not isinstance(npn, str) or not npn.strip()):
+                raise _field_type_error(
+                    path,
+                    "metadata.nvidia_profile_name",
+                    "a non-empty string or null",
+                )
+        if "nvidia_binding_executables" in metadata:
+            nbe = metadata["nvidia_binding_executables"]
+            if not isinstance(nbe, list) or not all(
+                isinstance(item, str) and item.strip() for item in nbe
+            ):
+                raise _field_type_error(
+                    path,
+                    "metadata.nvidia_binding_executables",
+                    "a list of non-empty strings",
+                )
 
         in_game_settings = data.get("in_game_settings", [])
         if not isinstance(in_game_settings, list):

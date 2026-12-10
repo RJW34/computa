@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 from abso.utils.win_services import query_services
 
 # Type alias for severity levels
@@ -196,11 +197,26 @@ class ServicesSettingsHandler(SettingsHandler):
     def restore(self, data: dict[str, Any]) -> bool:
         """Restore service settings from backup."""
         try:
+            all_ok = True
             services = data.get("services", {})
             for service_name, service_info in services.items():
-                if service_info.get("exists") and service_info.get("start_type") is not None:
-                    self._set_service_start_type(service_name, service_info["start_type"])
-            return True
+                if not service_info.get("exists"):
+                    continue
+                start_type = service_info.get("start_type")
+                if start_type is not None:
+                    res = self._set_service_start_type(service_name, start_type)
+                    if isinstance(res, dict) and not res.get("success", True):
+                        logger.error(
+                            "Failed to restore service %s start_type=%s: %s",
+                            service_name,
+                            start_type,
+                            res.get("error"),
+                        )
+                        all_ok = False
+                        continue
+                if service_info.get("state") == "running" and start_type != self.START_DISABLED:
+                    self._start_service(service_name)
+            return all_ok
         except Exception as e:
             logger.error(f"Failed to restore service settings: {e}")
             return False
@@ -222,6 +238,7 @@ class ServicesSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
 
             if query_result.returncode == 0:
@@ -241,6 +258,7 @@ class ServicesSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
 
             if qc_result.returncode == 0:
@@ -276,10 +294,11 @@ class ServicesSettingsHandler(SettingsHandler):
 
         try:
             result = subprocess.run(
-                ["sc", "config", service_name, f"start={sc_start_type}"],
+                ["sc", "config", service_name, "start=", sc_start_type],
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:
@@ -301,10 +320,26 @@ class ServicesSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=no_window_creationflags(),
             )
             return result.returncode == 0
         except Exception as e:
             logger.debug(f"Failed to stop service {service_name}: {e}")
+            return False
+
+    def _start_service(self, service_name: str) -> bool:
+        """Start a stopped service (best-effort during restore)."""
+        try:
+            result = subprocess.run(
+                ["sc", "start", service_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                creationflags=no_window_creationflags(),
+            )
+            return result.returncode == 0
+        except Exception as e:
+            logger.debug(f"Failed to start service {service_name}: {e}")
             return False
 
     def _start_type_to_string(self, start_type: int) -> str:

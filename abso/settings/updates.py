@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import winreg
+from datetime import UTC, datetime
 from typing import Any
 
 from abso.core.models import Issue
@@ -110,12 +111,12 @@ class UpdatesSettingsHandler(SettingsHandler):
     def restore(self, data: dict[str, Any]) -> bool:
         """Restore Windows Update settings from backup."""
         try:
-            do_settings = data.get("delivery_optimization", {})
-            if "download_mode" in do_settings:
+            do_settings = data.get("delivery_optimization") or {}
+            if do_settings.get("download_mode") is not None:
                 self._set_delivery_optimization_mode(do_settings["download_mode"])
 
-            active_hours = data.get("active_hours", {})
-            if "start" in active_hours and "end" in active_hours:
+            active_hours = data.get("active_hours") or {}
+            if active_hours.get("start") is not None and active_hours.get("end") is not None:
                 self._set_active_hours(active_hours["start"], active_hours["end"])
 
             return True
@@ -191,11 +192,13 @@ class UpdatesSettingsHandler(SettingsHandler):
                 0,
                 winreg.KEY_READ
             )
-            with contextlib.suppress(FileNotFoundError):
-                result["start"] = winreg.QueryValueEx(key, "ActiveHoursStart")[0]
-            with contextlib.suppress(FileNotFoundError):
-                result["end"] = winreg.QueryValueEx(key, "ActiveHoursEnd")[0]
-            winreg.CloseKey(key)
+            try:
+                with contextlib.suppress(FileNotFoundError):
+                    result["start"] = winreg.QueryValueEx(key, "ActiveHoursStart")[0]
+                with contextlib.suppress(FileNotFoundError):
+                    result["end"] = winreg.QueryValueEx(key, "ActiveHoursEnd")[0]
+            finally:
+                winreg.CloseKey(key)
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -239,8 +242,16 @@ class UpdatesSettingsHandler(SettingsHandler):
             )
             try:
                 value = winreg.QueryValueEx(key, "PauseUpdatesExpiryTime")[0]
-                # If there's a pause expiry time in the future, updates are paused
-                return value is not None and len(value) > 0
+                if not value or not str(value).strip():
+                    return False
+                raw = str(value).strip()
+                try:
+                    expiry = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=UTC)
+                    return expiry > datetime.now(UTC)
+                except ValueError:
+                    return True
             except FileNotFoundError:
                 return False
             finally:

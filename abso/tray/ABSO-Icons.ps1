@@ -1,4 +1,4 @@
-# ABSO-Icons.ps1 - Dynamic icon generation module for computa tray
+﻿# ABSO-Icons.ps1 - Dynamic icon generation module for computa tray
 # Generates tray icons programmatically using GDI+ with gradients and glow effects
 
 # Icon States:
@@ -12,6 +12,7 @@
 # The active theme pack (ABSO-ThemePack.ps1) may override any state with an
 # .ico file; the generated icons above are the always-available fallback.
 
+if (-not ("IconHelper" -as [type])) {
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -21,6 +22,7 @@ public class IconHelper {
     public static extern bool DestroyIcon(IntPtr handle);
 }
 "@ -ErrorAction SilentlyContinue
+}
 
 $script:IconSize = 16
 $script:AnimationFrame = 0
@@ -684,7 +686,8 @@ function Resolve-GameVisualIdentityGroup {
         "deadlock", "call-of-duty", "diablo4", "ryujinx-ssbu", "pokemon-auto-chess",
         "pacdeluxe", "productivity", "valorant", "apex-legends", "counter-strike-2",
         "rocket-league", "minecraft", "league-of-legends", "destiny-2",
-        "elden-ring", "halo-infinite", "cyberpunk-2077", "helldivers-2"
+        "elden-ring", "halo-infinite", "cyberpunk-2077", "helldivers-2",
+        "generic-gaming", "gaming"
     )
     $aliases = @{
         "super-smash-bros-melee-slippi" = "slippi-melee"
@@ -802,6 +805,11 @@ function Resolve-GameVisualIdentityGroup {
         "helldivers2-exe" = "helldivers-2"
         "desktop-productivity" = "productivity"
         "desktop" = "productivity"
+        "generic-gaming" = "generic-gaming"
+        "gaming" = "generic-gaming"
+        "gaming-gsync" = "generic-gaming"
+        "gaming-nosync" = "generic-gaming"
+        "gaming-streaming" = "generic-gaming"
     }
 
     if ($aliases.ContainsKey($normalized)) { return $aliases[$normalized] }
@@ -967,6 +975,13 @@ function Get-GameVisualIdentity {
                 Name = "Rocket League"; Primary = [System.Drawing.Color]::FromArgb(255, 63, 154, 255)
                 Secondary = [System.Drawing.Color]::FromArgb(255, 255, 157, 54)
                 Shadow = [System.Drawing.Color]::FromArgb(255, 23, 46, 88)
+            }
+        }
+        "generic-gaming" {
+            @{
+                Name = "Generic Gaming"; Primary = [System.Drawing.Color]::FromArgb(255, 92, 198, 255)
+                Secondary = [System.Drawing.Color]::FromArgb(255, 154, 134, 255)
+                Shadow = [System.Drawing.Color]::FromArgb(255, 28, 42, 68)
             }
         }
         "minecraft" {
@@ -1792,6 +1807,22 @@ function New-GameBitmap {
             $coreBrush.Dispose()
 
             $g.FillEllipse($highlightBrush, 4, 3, 4, 2)
+        }
+
+        "generic-gaming" {
+            # Generic Gaming: crisp gamepad silhouette on a subtle glow.
+            $g.FillEllipse($glowBrush, 1, 1, 14, 14)
+            $padBrush = New-Object System.Drawing.SolidBrush($darker)
+            $g.FillEllipse($padBrush, 2, 5, 6, 7)
+            $g.FillEllipse($padBrush, 8, 5, 6, 7)
+            $g.FillRectangle($padBrush, 5, 5, 6, 5)
+            $padBrush.Dispose()
+            $btnBrush = New-Object System.Drawing.SolidBrush($Color)
+            $g.FillRectangle($btnBrush, 4, 7, 3, 1)
+            $g.FillRectangle($btnBrush, 5, 6, 1, 3)
+            $g.FillEllipse($btnBrush, 10, 6, 2, 2)
+            $g.FillEllipse($btnBrush, 11, 8, 2, 2)
+            $btnBrush.Dispose()
         }
 
         "rocket-league" {

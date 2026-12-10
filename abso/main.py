@@ -1,8 +1,10 @@
 """CLI entry point for ABSO."""
 
+import contextlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -37,7 +39,11 @@ from abso.core.backup_actions import (
     prune_backup_payload,
 )
 from abso.core.detector import HardwareDetector
-from abso.core.exceptions import BackupNotFoundError, ProfileLaunchError
+from abso.core.exceptions import (
+    BackupNotFoundError,
+    ProfileLaunchError,
+    ProfileNotFoundError,
+)
 from abso.core.hardware_summary import (
     build_detect_payload,
     detect_bios_info,
@@ -137,13 +143,36 @@ def set_current_profile(
 ) -> None:
     """Save the current profile to state file (atomic write)."""
     canonical_profile_name = resolve_profile_id(profile_name) or profile_name
+    previous = _read_state_snapshot()
+    merged_reasons = list(reboot_reasons or [])
+    reboot_pending = bool(requires_reboot)
+
+    # Preserve an existing un-rebooted reboot gate when re-applying the same
+    # profile so a clean reapply cannot silently clear a pending MPO/HAGS reboot.
+    prev_profile = resolve_profile_id(previous.get("current_profile"))
+    if prev_profile == canonical_profile_name and previous.get("reboot_pending") and not reboot_pending:
+        boot_time = _get_system_boot_time()
+        prev_timestamps = [
+            ts
+            for key in ("applied_at", "reboot_required_at")
+            if (ts := state_reconcile.parse_state_timestamp(previous.get(key))) is not None
+        ]
+        still_pre_boot = boot_time is None or not prev_timestamps or boot_time.timestamp() <= max(prev_timestamps)
+        if still_pre_boot:
+            reboot_pending = True
+            for reason in previous.get("reboot_reasons") or []:
+                if reason not in merged_reasons:
+                    merged_reasons.append(reason)
+
+    now_iso = datetime.now().isoformat()
     state: dict[str, Any] = {
         "current_profile": canonical_profile_name,
-        "applied_at": datetime.now().isoformat(),
-        "reboot_pending": requires_reboot,
-        "reboot_reasons": reboot_reasons or [],
+        "applied_at": now_iso,
+        "reboot_pending": reboot_pending,
+        "reboot_reasons": merged_reasons,
     }
-    previous = _read_state_snapshot()
+    if reboot_pending and not requires_reboot and previous.get("reboot_required_at"):
+        state["reboot_required_at"] = previous["reboot_required_at"]
     for key in state_store.SETUP_STATE_KEYS:
         if key in previous:
             state[key] = previous[key]
@@ -215,8 +244,33 @@ def _reconcile_reboot_pending_after_verified_boot(
     return updated
 
 
-def clear_current_profile() -> None:
-    """Clear the active profile state file after a restore/reset."""
+def clear_current_profile(*, remove_files: bool = False) -> None:
+    """Clear the active profile state after a restore/reset or uninstall.
+
+    By default, if setup metadata (``setup_completed`` / ``baseline_backup_id``)
+    is recorded, keep the state file with ``current_profile=None`` so
+    ``computa uninstall`` can still find the pre-computa baseline. Pass
+    ``remove_files=True`` (used by ``uninstall``) to delete the files outright.
+    """
+    if not remove_files:
+        previous = _read_state_snapshot()
+        setup_fields = {
+            key: previous[key]
+            for key in state_store.SETUP_STATE_KEYS
+            if key in previous
+        }
+        if setup_fields:
+            cleared: dict[str, Any] = {
+                "current_profile": None,
+                "applied_at": None,
+                "reboot_pending": False,
+                "reboot_reasons": [],
+                "updated_at": datetime.now().isoformat(),
+                **setup_fields,
+            }
+            _write_state_snapshot(cleared)
+            return
+
     mirror_warnings = state_store.remove_state_targets(_state_file_targets())
     for warning in mirror_warnings:
         logger.warning(
@@ -1034,7 +1088,7 @@ def apply_pending(profile_name: str | None, dry_run: bool, json_output: bool) ->
 
     try:
         result = _apply_pending_profile_settings(profile_name, dry_run=dry_run)
-    except ValueError as e:
+    except (ProfileNotFoundError, ValueError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -1118,7 +1172,7 @@ def games(json_output: bool) -> None:
             }
             for game in detected_games
         ]
-        suggestions = get_profile_suggestions()
+        suggestions = get_profile_suggestions(detected_games=detected_games)
         suggestions_data = {
             profile: [g.name for g in matched] for profile, matched in suggestions.items()
         }
@@ -1155,7 +1209,7 @@ def games(json_output: bool) -> None:
         console.print()
 
     # Show profile suggestions
-    suggestions = get_profile_suggestions()
+    suggestions = get_profile_suggestions(detected_games=detected_games)
     if suggestions:
         console.print("[bold cyan]Suggested profiles:[/bold cyan]")
         for profile_name, matched_games in suggestions.items():
@@ -1168,6 +1222,11 @@ def games(json_output: bool) -> None:
 @click.argument("profile_name")
 @click.option("--no-backup", is_flag=True, help="Skip automatic backup (not recommended)")
 @click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Validate prerequisites and preview planned settings without modifying the system",
+)
+@click.option(
     "--benchmark", is_flag=True, help="Capture before/after frame times (requires PresentMon)"
 )
 @click.option(
@@ -1179,6 +1238,7 @@ def games(json_output: bool) -> None:
 def apply(
     profile_name: str,
     no_backup: bool,
+    dry_run: bool,
     benchmark: bool,
     no_fallback: bool,
     json_output: bool,
@@ -1188,6 +1248,62 @@ def apply(
     PROFILE_NAME is the profile to apply (e.g., slippi-melee, rivals2-nosync, diablo4).
     """
     profile_name = resolve_profile_id(profile_name) or profile_name
+
+    if dry_run:
+        from abso.core.config import ConfigManager
+
+        applier = ProfileApplier()
+        try:
+            profile = applier._get_profile(profile_name)
+            prereq_error = applier.validate_profile_prerequisites(profile_name)
+            cfg = ConfigManager()
+            overrides = cfg.get_profile_overrides(profile_name)
+            final_settings, lint_res, gate_res, net_res = applier._build_effective_settings_map(
+                profile_name, profile, overrides
+            )
+            disabled = [
+                h.__class__.__name__
+                for h in profile.get_handlers()
+                if cfg.is_handler_disabled(h.__class__.__name__)
+            ]
+            planned = {
+                name: vals
+                for name, vals in final_settings.items()
+                if vals and name not in disabled
+            }
+            payload = {
+                "dry_run": True,
+                "profile": profile_name,
+                "valid": prereq_error is None,
+                "error": prereq_error,
+                "planned_handlers": list(planned.keys()),
+                "planned_settings": planned,
+                "disabled_handlers": disabled,
+                "lint_warnings": len(lint_res.warnings) if lint_res else 0,
+                "gated_settings_blocked": gate_res.blocked_count if gate_res else 0,
+                "network_scope_changes": list(net_res.changes_made) if net_res else [],
+            }
+        except (ProfileNotFoundError, ValueError) as exc:
+            if json_output:
+                json_error(str(exc))
+            console.print(f"[red]Error: {exc}[/red]")
+            sys.exit(1)
+
+        if json_output:
+            output_json(payload, success=bool(payload["valid"]))
+            return
+        console.print(Panel(f"Dry Run Preview: {profile_name}", style="bold blue"))
+        if payload["valid"]:
+            console.print("[green]Preflight checks passed. No settings were modified.[/green]")
+        else:
+            console.print(f"[red]Preflight blocked: {prereq_error}[/red]")
+        console.print(f"Planned handlers ({len(planned)}): {', '.join(planned.keys()) or '(none)'}")
+        if disabled:
+            console.print(f"[dim]Disabled handlers skipped: {', '.join(disabled)}[/dim]")
+        if not payload["valid"]:
+            sys.exit(1)
+        return
+
     current_profile = get_current_profile()
     same_current_profile = (
         current_profile is not None and resolve_profile_id(current_profile) == profile_name
@@ -1389,6 +1505,22 @@ def apply(
         display_reset = run_post_apply_display_reset(actual_profile_name, tx, result)
 
         if json_output:
+            benchmark_payload = None
+            if apply_succeeded and benchmark and benchmark_baseline and benchmark_exe:
+                try:
+                    from dataclasses import asdict
+
+                    after_capture = bench.capture(benchmark_exe, duration_seconds=30)
+                    after_analysis = bench.analyze(after_capture)
+                    comparison = bench.compare(benchmark_baseline, after_analysis)
+                    benchmark_payload = {
+                        "executable": benchmark_exe,
+                        "before": asdict(comparison.before),
+                        "after": asdict(comparison.after),
+                        "deltas": {k: asdict(v) for k, v in comparison.deltas.items()},
+                    }
+                except Exception as exc:
+                    benchmark_payload = {"executable": benchmark_exe, "error": str(exc)}
             if apply_succeeded:
                 set_current_profile(
                     actual_profile_name,
@@ -1397,8 +1529,7 @@ def apply(
                 )
             applied_settings = result.applied_settings if result else []
             failed_settings = result.failed_settings if result else []
-            output_json(
-                {
+            json_data: dict[str, Any] = {
                     "success": tx.success,
                     "profile": actual_profile_name,
                     "requested_profile": requested_profile_name,
@@ -1441,9 +1572,10 @@ def apply(
                     "compliance": tx.compliance_report.to_dict() if tx.compliance_report else None,
                     "launch_sweep": launch_sweep,
                     "display_reset": display_reset,
-                },
-                success=tx.success,
-            )
+                }
+            if benchmark_payload is not None:
+                json_data["benchmark"] = benchmark_payload
+            output_json(json_data, success=tx.success)
             return
 
         if tx.backup_id and not no_backup:
@@ -1627,7 +1759,7 @@ def apply(
                 )
             sys.exit(1)
 
-    except ValueError as e:
+    except (ProfileNotFoundError, ValueError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2124,7 +2256,7 @@ def reapply(json_output: bool) -> None:
             console.print(f"\n[red]Failed to re-apply profile: {error}[/red]")
             sys.exit(1)
 
-    except ValueError as e:
+    except (ProfileNotFoundError, ValueError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2209,7 +2341,7 @@ def verify(profile_name: str, json_output: bool) -> None:
         if unverified_line:
             console.print(f"\n[dim]{unverified_line}[/dim]")
 
-    except ValueError as e:
+    except (ProfileNotFoundError, ValueError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2279,12 +2411,16 @@ def restore(backup_id: str, json_output: bool) -> None:
         console.print(
             f"\n[green]Backup '{backup_id}' restore completed for fully restorable handlers.[/green]"
         )
-        console.print("[yellow]Some changes may require a reboot.[/yellow]")
-        console.print("[dim]Restoring to previously-active settings does not need a reboot.[/dim]")
-    except FileNotFoundError:
+        console.print("[yellow]Some restored settings (such as HAGS or MPO) may require a reboot to take effect.[/yellow]")
+    except (BackupNotFoundError, FileNotFoundError):
         if json_output:
             json_error(f"Backup '{backup_id}' not found")
         console.print(f"[red]Error: Backup '{backup_id}' not found.[/red]")
+        sys.exit(1)
+    except ValueError as e:
+        if json_output:
+            json_error(str(e))
+        console.print(f"[red]Error: {e}[/red]")
         sys.exit(1)
     except Exception as e:
         if json_output:
@@ -2301,7 +2437,12 @@ def restore(backup_id: str, json_output: bool) -> None:
     is_flag=True,
     help="Only remove tray autostart and ABSO state; leave current system settings as-is",
 )
-def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool) -> None:
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Clear ABSO state even if baseline restoration fails",
+)
+def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool, force: bool) -> None:
     """Restore the setup baseline and remove ABSO from this system.
 
     Restores the baseline backup captured by 'computa setup' (system settings as
@@ -2337,7 +2478,7 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool) -> None:
             console.print(f"System settings will be restored from baseline: {baseline_id}")
         else:
             console.print(
-                "[yellow]No baseline backup found — system settings will be left as "
+                "[yellow]No baseline backup found - system settings will be left as "
                 "they are now. Use 'computa restore <id>' first if you want a specific "
                 "backup restored.[/yellow]"
             )
@@ -2355,11 +2496,14 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool) -> None:
         "manual_cleanup": [],
     }
 
+    restore_failed = False
     if baseline_id and not skip_restore:
         try:
             restore_summary = BackupManager(BACKUPS_DIR).restore_backup(baseline_id).to_dict()
             result["restore_performed"] = True
             result["restore_summary"] = restore_summary
+            if restore_summary.get("has_blocking_issues"):
+                restore_failed = True
             if not json_output:
                 if restore_summary.get("has_blocking_issues"):
                     console.print(
@@ -2368,6 +2512,7 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool) -> None:
                 else:
                     console.print(f"[green]Baseline '{baseline_id}' restored.[/green]")
         except Exception as e:
+            restore_failed = True
             result["restore_error"] = str(e)
             if not json_output:
                 console.print(f"[red]Baseline restore failed: {e}[/red]")
@@ -2384,21 +2529,31 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool) -> None:
         if not json_output:
             console.print(f"[yellow]Tray autostart removal failed: {e}[/yellow]")
 
-    try:
-        clear_current_profile()
-        result["state_cleared"] = True
-    except Exception as e:
-        result["state_clear_error"] = str(e)
+    if restore_failed and not force:
+        result["state_cleared"] = False
+        if not json_output:
+            console.print(
+                "[yellow]Preserved ABSO state because baseline restore failed. "
+                "Retry or pass --force to clear state anyway.[/yellow]"
+            )
+    else:
+        try:
+            clear_current_profile(remove_files=True)
+            result["state_cleared"] = True
+        except Exception as e:
+            result["state_clear_error"] = str(e)
 
+    appdata_root = os.environ.get("APPDATA")
+    roaming_dir = Path(appdata_root) if appdata_root else Path.home() / "AppData" / "Roaming"
     manual_paths = [
         str(get_data_dir()),
         str(BACKUPS_DIR),
-        str(Path(os.environ.get("APPDATA", "")) / "ABSO"),
+        str(roaming_dir / "ABSO"),
     ]
     result["manual_cleanup"] = manual_paths
 
     if json_output:
-        output_json(result)
+        output_json(result, success=not (restore_failed and not force))
         return
 
     console.print()
@@ -2451,15 +2606,30 @@ def backup_create(json_output: bool) -> None:
 
 @cli.command("backup-delete")
 @click.argument("backup_id")
+@click.option("--yes", "-y", "assume_yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--force", is_flag=True, help="Allow deleting a setup baseline backup")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON for GUI integration")
-def backup_delete(backup_id: str, json_output: bool) -> None:
+def backup_delete(backup_id: str, assume_yes: bool, force: bool, json_output: bool) -> None:
     """Delete a backup by ID."""
+    if (
+        not json_output
+        and not assume_yes
+        and not click.confirm(f"Delete backup '{backup_id}'?", default=False)
+    ):
+        console.print("[dim]Cancelled.[/dim]")
+        return
+
     try:
-        payload = delete_backup_payload(BACKUPS_DIR, backup_id)
+        payload = delete_backup_payload(BACKUPS_DIR, backup_id, allow_baseline=force)
     except BackupNotFoundError:
         if json_output:
             json_error(f"Backup '{backup_id}' not found")
         console.print(f"[red]Error: Backup '{backup_id}' not found.[/red]")
+        sys.exit(1)
+    except ValueError as e:
+        if json_output:
+            json_error(str(e))
+        console.print(f"[red]Error: {e}[/red]")
         sys.exit(1)
 
     if json_output:
@@ -2470,7 +2640,13 @@ def backup_delete(backup_id: str, json_output: bool) -> None:
 
 
 @cli.command()
-@click.option("--keep", "-k", type=int, default=20, help="Number of backups to keep (default: 20)")
+@click.option(
+    "--keep",
+    "-k",
+    type=click.IntRange(min=1),
+    default=20,
+    help="Number of non-baseline backups to keep (default: 20)",
+)
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON for GUI integration")
 def prune(keep: int, json_output: bool) -> None:
     """Remove old backups, keeping the most recent N.
@@ -2479,18 +2655,21 @@ def prune(keep: int, json_output: bool) -> None:
     Setup baselines are always kept and do not count toward the limit.
     """
     existing = list_backup_payloads(BACKUPS_DIR)
+    prunable = [b for b in existing if b.get("backup_type") != "baseline"]
 
     if json_output:
         output_json(prune_backup_payload(BACKUPS_DIR, keep=keep))
         return
 
-    if len(existing) <= keep:
+    if len(prunable) <= keep:
         console.print(
-            f"[green]Nothing to prune. {len(existing)} backup(s) exist, limit is {keep}.[/green]"
+            f"[green]Nothing to prune. {len(prunable)} non-baseline backup(s) exist, limit is {keep}.[/green]"
         )
         return
 
-    console.print(f"[yellow]Found {len(existing)} backups, pruning to keep {keep}...[/yellow]")
+    console.print(
+        f"[yellow]Found {len(prunable)} non-baseline backups, pruning to keep {keep}...[/yellow]"
+    )
     payload = prune_backup_payload(BACKUPS_DIR, keep=keep)
     deleted = payload["deleted"]
 
@@ -2536,6 +2715,11 @@ def timer(resolution: float, keep_alive: bool, status: bool, json_output: bool) 
         console.print("[red]Error: Timer resolution API not available.[/red]")
         sys.exit(1)
 
+    def _fmt_ms(val: Any) -> str:
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return f"{val:.3f}ms"
+        return "Unknown"
+
     # Status-only mode
     if status or (json_output and not keep_alive):
         if json_output:
@@ -2552,14 +2736,14 @@ def timer(resolution: float, keep_alive: bool, status: bool, json_output: bool) 
             )
             return
         console.print(Panel("Timer Resolution", style="bold blue"))
-        console.print(f"Current: {current.get('current_resolution_ms', 'Unknown'):.3f}ms")
-        console.print(f"Minimum: {current.get('maximum_resolution_ms', 'Unknown'):.3f}ms")
+        console.print(f"Current: {_fmt_ms(current.get('current_resolution_ms'))}")
+        console.print(f"Minimum: {_fmt_ms(current.get('maximum_resolution_ms'))}")
         return
 
     if not json_output:
         console.print(Panel("Timer Resolution", style="bold blue"))
-        console.print(f"Current: {current.get('current_resolution_ms', 'Unknown'):.3f}ms")
-        console.print(f"Minimum: {current.get('maximum_resolution_ms', 'Unknown'):.3f}ms")
+        console.print(f"Current: {_fmt_ms(current.get('current_resolution_ms'))}")
+        console.print(f"Minimum: {_fmt_ms(current.get('maximum_resolution_ms'))}")
         console.print()
 
     # Set the resolution
@@ -2619,7 +2803,7 @@ def report(profile_name: str, json_output: bool) -> None:
             return
 
         console.print(f"[green]Report generated: {report_path}[/green]")
-    except ValueError as e:
+    except (ProfileNotFoundError, ValueError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2846,18 +3030,35 @@ def display_diagnostics(
 @cli.command()
 @click.option("--init", is_flag=True, help="Create default configuration file")
 @click.option("--show", is_flag=True, help="Show current configuration")
-def config(init: bool, show: bool) -> None:
+@click.option("--validate", is_flag=True, help="Validate configuration file and report warnings")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+def config(init: bool, show: bool, validate: bool, json_output: bool) -> None:
     """Manage ABSO configuration file.
 
-    Configuration is stored in abso.yaml in the current directory.
+    Configuration is stored in abso.yaml in the current directory (or
+    %LOCALAPPDATA%\\AdaptiveBattleStationOptimizer when packaged).
     Use profile_overrides to customize settings per game profile.
     """
-    from abso.core.config import ConfigManager, profile_override_section_names
+    from dataclasses import asdict
 
-    config_manager = ConfigManager()
+    from abso.core.config import (
+        CONFIG_ENV_VAR,
+        DEFAULT_CONFIG_NAME,
+        ConfigManager,
+        profile_override_section_names,
+    )
+    from abso.core.exceptions import ConfigLoadError, ConfigValidationError
+
+    config_path = None
+    if init and getattr(sys, "frozen", False) and not os.environ.get(CONFIG_ENV_VAR):
+        config_path = app_data_dir(create=True) / DEFAULT_CONFIG_NAME
+    config_manager = ConfigManager(config_path)
 
     if init:
         if config_manager.config_path.exists():
+            if json_output:
+                output_json({"created": False, "path": str(config_manager.config_path)})
+                return
             console.print(
                 f"[yellow]Configuration already exists: {config_manager.config_path}[/yellow]"
             )
@@ -2865,6 +3066,9 @@ def config(init: bool, show: bool) -> None:
             return
 
         config_manager.create_default()
+        if json_output:
+            output_json({"created": True, "path": str(config_manager.config_path)})
+            return
         console.print(f"[green]Created default config: {config_manager.config_path}[/green]")
         console.print("\nEdit this file to:")
         console.print("  - Override profile settings (profile_overrides)")
@@ -2872,14 +3076,54 @@ def config(init: bool, show: bool) -> None:
         console.print("  - Protect or add processes for the launch sweep (process_overrides)")
         return
 
+    if validate:
+        try:
+            loaded = config_manager.load()
+            warnings = config_manager.validate(loaded)
+        except (ConfigLoadError, ConfigValidationError) as exc:
+            if json_output:
+                json_error(str(exc))
+            console.print(f"[red]Configuration error: {exc}[/red]")
+            sys.exit(1)
+        if json_output:
+            output_json(
+                {
+                    "path": str(config_manager.config_path),
+                    "exists": config_manager.config_path.exists(),
+                    "valid": True,
+                    "warnings": warnings,
+                }
+            )
+            return
+        console.print(f"[green]Configuration is valid: {config_manager.config_path}[/green]")
+        for warning in warnings:
+            console.print(f"[yellow]Warning: {warning}[/yellow]")
+        return
+
     if show:
         if not config_manager.config_path.exists():
+            if json_output:
+                output_json({"exists": False, "path": str(config_manager.config_path), "config": None})
+                return
             console.print("[yellow]No configuration file found.[/yellow]")
             console.print("Run [bold]computa config --init[/bold] to create one.")
             return
 
+        try:
+            cfg = config_manager.config
+        except (ConfigLoadError, ConfigValidationError) as exc:
+            if json_output:
+                json_error(str(exc))
+            console.print(f"[red]Configuration error: {exc}[/red]")
+            sys.exit(1)
+
+        cfg_dict = asdict(cfg)
+        if json_output:
+            output_json({"exists": True, "path": str(config_manager.config_path), "config": cfg_dict})
+            return
+
         console.print(Panel("Current Configuration", style="bold blue"))
-        cfg = config_manager.config
+        console.print(f"  path: {config_manager.config_path}")
         console.print(f"  max_backups: {cfg.max_backups}")
 
         if cfg.disabled_handlers:
@@ -2895,16 +3139,27 @@ def config(init: bool, show: bool) -> None:
                     override_val = getattr(overrides, attr, {})
                     if override_val:
                         console.print(f"    {attr}: {override_val}")
+
+        for section_name, section_val in cfg_dict.items():
+            if section_name in ("max_backups", "disabled_handlers", "profile_overrides"):
+                continue
+            console.print(f"\n[bold]{section_name}:[/bold] {section_val}")
         return
 
     # Default: show help
     console.print("Use [bold]computa config --init[/bold] to create a configuration file.")
     console.print("Use [bold]computa config --show[/bold] to view current settings.")
+    console.print("Use [bold]computa config --validate[/bold] to validate abso.yaml.")
 
 
 @cli.command()
 @click.argument("process_name")
-@click.option("--duration", default=30, help="Capture duration in seconds")
+@click.option(
+    "--duration",
+    default=30,
+    type=click.IntRange(min=1),
+    help="Capture duration in seconds",
+)
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON")
 def benchmark(process_name: str, duration: int, json_output: bool):
     """Capture frame times using PresentMon for a running game."""
@@ -3118,7 +3373,12 @@ def _benchmark_hardware_metadata() -> dict[str, Any]:
     default=None,
     help="Target process exe (default: the profile's first executable hint)",
 )
-@click.option("--duration", default=30, type=int, help="Capture duration in seconds")
+@click.option(
+    "--duration",
+    default=30,
+    type=click.IntRange(min=1),
+    help="Capture duration in seconds",
+)
 @click.option(
     "--compare/--no-compare",
     "do_compare",
@@ -3959,10 +4219,14 @@ def load(
                 # then; the next snapshot replaces it anyway.
                 logger.debug("load snapshot write skipped: %s", exc)
 
-        stream_snapshots(
-            sampler, build, write,
-            interval_s=interval_ms / 1000.0, samples=samples, should_stop=should_stop,
-        )
+        try:
+            stream_snapshots(
+                sampler, build, write,
+                interval_s=interval_ms / 1000.0, samples=samples, should_stop=should_stop,
+            )
+        finally:
+            if owner_handle is not None and hasattr(sampler, "close_owner"):
+                sampler.close_owner(owner_handle)
         return
 
     results: list[dict[str, Any]] = []
@@ -4150,7 +4414,10 @@ def reset_display(json_output: bool, method: str, hotkey_repeat: int) -> None:
     outcome = refresh_display_pipeline(method=method, hotkey_repeat=hotkey_repeat)
 
     if json_output:
-        output_json({"success": outcome.get("success"), "result": outcome})
+        output_json(
+            {"success": bool(outcome.get("success")), "result": outcome},
+            success=bool(outcome.get("success")),
+        )
         return
 
     if outcome.get("success"):
@@ -4169,15 +4436,30 @@ def reset_display(json_output: bool, method: str, hotkey_repeat: int) -> None:
 # Official repository for release update checks; ABSO_UPDATE_REPO overrides
 # (owner/name) so forks can point at their own releases.
 DEFAULT_UPDATE_REPO = "RJW34/computa"
+_UPDATE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def _version_sort_key(version: str) -> tuple[int, ...]:
-    """Turn '1.2.3' (or 'v1.2.3-beta') into a comparable numeric tuple."""
+    """Turn '1.2.3' (or 'v1.2.3-beta1') into a comparable numeric tuple."""
+    core = version.strip().lstrip("vV").split("+", 1)[0].split("-", 1)[0]
     parts: list[int] = []
-    for chunk in version.split("."):
-        digits = "".join(ch for ch in chunk if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
+    for chunk in core.split("."):
+        match = re.match(r"^(\d+)", chunk.strip())
+        parts.append(int(match.group(1)) if match else 0)
     return tuple(parts)
+
+
+def _is_newer_version(candidate: str, current: str) -> bool:
+    """Return True if *candidate* is strictly newer than *current* (semver-aware)."""
+    cand_key = _version_sort_key(candidate)
+    curr_key = _version_sort_key(current)
+    if cand_key != curr_key:
+        return cand_key > curr_key
+    cand_pre = "-" in candidate.split("+", 1)[0]
+    curr_pre = "-" in current.split("+", 1)[0]
+    # A final release (1.2.3) is newer than its prerelease (1.2.3-beta),
+    # while a prerelease is never newer than the matching final release.
+    return curr_pre and not cand_pre
 
 
 @cli.command("update-check")
@@ -4186,12 +4468,18 @@ def update_check(json_output: bool) -> None:
     """Check GitHub releases for a newer ABSO version.
 
     Compares the installed version against the latest release tag. No
-    download or install happens — updating stays a manual, deliberate step.
+    download or install happens - updating stays a manual, deliberate step.
     """
     import urllib.error
     import urllib.request
 
-    repo = os.environ.get("ABSO_UPDATE_REPO", DEFAULT_UPDATE_REPO)
+    repo = os.environ.get("ABSO_UPDATE_REPO", DEFAULT_UPDATE_REPO).strip()
+    if not _UPDATE_REPO_RE.match(repo) or ".." in repo:
+        message = f"Invalid ABSO_UPDATE_REPO value: {repo!r} (expected 'owner/repo')"
+        if json_output:
+            json_error(message)
+        console.print(f"[red]{message}[/red]")
+        sys.exit(1)
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     request = urllib.request.Request(
         url,
@@ -4221,9 +4509,7 @@ def update_check(json_output: bool) -> None:
 
     latest_tag = str(payload.get("tag_name") or "").strip()
     latest = latest_tag.lstrip("vV")
-    update_available = bool(latest) and (
-        _version_sort_key(latest) > _version_sort_key(__version__)
-    )
+    update_available = bool(latest) and _is_newer_version(latest, __version__)
 
     data = {
         "repo": repo,
@@ -4247,8 +4533,169 @@ def update_check(json_output: bool) -> None:
         console.print("[green]ABSO is up to date.[/green]")
 
 
+@cli.command("update")
+@click.option("--check", "check_only", is_flag=True, help="Only check for updates; do not download")
+@click.option(
+    "--auto",
+    is_flag=True,
+    help="Boot-session gated auto-update (at most once per Windows boot)",
+)
+@click.option(
+    "--stage",
+    "stage_only",
+    is_flag=True,
+    help="Download and SHA-256 verify installer without launching it",
+)
+@click.option("--yes", "-y", is_flag=True, help="Launch verified silent installer immediately")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+def update_cmd(
+    check_only: bool,
+    auto: bool,
+    stage_only: bool,
+    yes: bool,
+    json_output: bool,
+) -> None:
+    """Check for, verify (SHA-256), and install computa updates from GitHub Releases."""
+    from abso.core.updater import launch_silent_installer, stage_update
+
+    result = stage_update(auto=auto, check_only=check_only)
+    status = str(result.get("status") or "")
+
+    if status == "ready_to_install" and not stage_only and not check_only:
+        should_install = yes
+        if not should_install and not json_output:
+            should_install = click.confirm(
+                f"Install verified computa v{result['latest_version']} silently now?",
+                default=True,
+            )
+        if should_install:
+            try:
+                launch_silent_installer(Path(result["installer_path"]), relaunch_tray=True)
+                result["status"] = "installing"
+            except Exception as exc:
+                result["status"] = "install_launch_failed"
+                result["error"] = str(exc)
+
+    if json_output:
+        output_json(result)
+        return
+
+    if result["status"] == "already_checked_this_boot":
+        console.print("[dim]Already checked for updates during this Windows boot.[/dim]")
+        return
+    if result["status"] == "up_to_date":
+        console.print(f"[green]computa v{result['installed_version']} is up to date.[/green]")
+        return
+    if result["status"] == "installing":
+        console.print(
+            f"[green]Launching verified computa v{result['latest_version']} installer...[/green]"
+        )
+        return
+    if result["status"] in {"ready_to_install", "update_available"}:
+        console.print(
+            f"[yellow]Update available:[/yellow] v{result['installed_version']} -> "
+            f"v{result['latest_version']} ({result.get('release_url', '')})"
+        )
+        if result.get("installer_path"):
+            console.print(f"Verified installer staged: {result['installer_path']}")
+        return
+
+    console.print(f"[yellow]{result.get('error') or result['status']}[/yellow]")
+    sys.exit(1)
+
+
+@cli.command(name="gui-init")
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+@click.option("--verify", is_flag=True, help="Include live verification of active profile")
+def gui_init(json_output: bool, verify: bool) -> None:
+    """Return initial GUI state (active profile, profiles, backups, hardware, config) in one call."""
+    from abso.core.config import get_config, resolve_default_config_path
+    from abso.core.detector import HardwareDetector
+    from abso.profiles.catalog import get_profile_manifest
+
+    state_data = dict(_read_state_snapshot())
+    if verify and state_data.get("current_profile"):
+        try:
+            verification = _build_state_verification_summary(str(state_data["current_profile"]))
+            state_data = _reconcile_reboot_pending_after_verified_boot(state_data, verification)
+            state_data["verification"] = verification
+        except Exception as exc:
+            state_data["verification"] = {
+                "checked_at": datetime.now().isoformat(),
+                "profile": str(state_data["current_profile"]),
+                "all_active": False,
+                "status": "error",
+                "pending_apply_settings": [],
+                "pending_reboot_gated_settings": [],
+                "mismatched_handlers": [],
+                "error": str(exc),
+            }
+
+    profiles_data = get_profile_manifest()
+
+    backup_manager = BackupManager(BACKUPS_DIR)
+    backups_data = [
+        {
+            "id": entry["id"],
+            "created_at": entry["created_at"],
+            "components": entry.get("components", []),
+        }
+        for entry in backup_manager.list_backups()
+    ]
+
+    try:
+        hardware_data: dict[str, Any] | None = HardwareDetector().detect_all()
+    except Exception as exc:
+        logger.debug("gui-init hardware detect skipped: %s", exc)
+        hardware_data = None
+
+    config_path = resolve_default_config_path()
+    try:
+        cfg = get_config()
+        config_data: dict[str, Any] = {
+            "config_path": str(config_path),
+            "config_exists": config_path.exists(),
+            "backup_dir": cfg.backup_dir,
+            "disabled_handlers": list(cfg.disabled_handlers),
+            "protected_processes": list(cfg.process_overrides.protect),
+            "extra_kill_processes": list(cfg.process_overrides.kill),
+            "cpu_balancer_enabled": bool(cfg.cpu_balancer.enabled),
+            "watchdog_rule_count": len(cfg.watchdog.rules),
+        }
+    except Exception as exc:
+        config_data = {
+            "config_path": str(config_path),
+            "config_exists": config_path.exists(),
+            "error": str(exc),
+        }
+
+    payload = {
+        "version": __version__,
+        "is_admin": is_admin(),
+        "state": state_data,
+        "profiles": profiles_data,
+        "backups": backups_data,
+        "hardware": hardware_data,
+        "config": config_data,
+    }
+
+    if json_output:
+        output_json(payload)
+        return
+
+    console.print(
+        f"computa v{__version__} - {len(profiles_data)} profiles, "
+        f"{len(backups_data)} backups, active={state_data.get('current_profile') or 'none'}"
+    )
+
+
 def main() -> None:
     """Main entry point."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
     cli()
 
 

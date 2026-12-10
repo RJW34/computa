@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from abso.core.benchmark import ComparisonResult, FrameTimeAnalysis
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,25 @@ logger = logging.getLogger(__name__)
 
 _BLOCK_CHARS: list[str] = ["█", "▇", "▆", "▅", "▄", "▃", "▂", "▁"]
 """Block characters ordered from full to minimum fill."""
+
+_ASCII_BLOCK_CHARS: list[str] = ["#", "#", "=", "=", "-", "-", ".", "."]
+
+
+def _supports_unicode_stdout() -> bool:
+    """Return True when stdout can encode Unicode bar/arrow glyphs cleanly."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        "\u2588\u2191\u2193".encode(encoding)
+        return True
+    except (LookupError, UnicodeEncodeError):
+        return False
+
+
+def _glyphs() -> tuple[str, str, str, list[str]]:
+    """Return (bar_char, up_arrow, down_arrow, block_chars) safe for output."""
+    if _supports_unicode_stdout():
+        return "\u2588", "\u2191", "\u2193", _BLOCK_CHARS
+    return "#", "^", "v", _ASCII_BLOCK_CHARS
 
 _METRIC_DISPLAY_NAMES: dict[str, str] = {
     "avg_fps": "Avg FPS",
@@ -83,13 +104,14 @@ def _format_delta(value: float, unit: str, higher_is_better: bool) -> str:
     sign = "+" if value > 0.0 else ""
     unit_str = f" {unit}" if unit else ""
 
+    _, up_arrow, down_arrow, _ = _glyphs()
     is_improvement = (value > 0.0) == higher_is_better
     if is_improvement:
         indicator = "better"
-        arrow = "\u2191"  # ↑
+        arrow = up_arrow
     else:
         indicator = "worse"
-        arrow = "\u2193"  # ↓
+        arrow = down_arrow
 
     return f"{sign}{value:.2f}{unit_str} {arrow} ({indicator})"
 
@@ -175,7 +197,8 @@ class BenchmarkReportGenerator:
                     bar_len = int((bucket.count / max_count) * 20)
                 else:
                     bar_len = 0
-                bar = "\u2588" * bar_len
+                bar_char, _, _, _ = _glyphs()
+                bar = bar_char * bar_len
                 lines.append(f"{label} |{bar:<20s}| {bucket.count:>6d} ({bucket.percentage:5.1f}%)")
             lines.append("")
 
@@ -292,22 +315,23 @@ class BenchmarkReportGenerator:
             bar_len = int(abs(normalized) / max_abs_pct * chart_half_width)
             bar_len = min(bar_len, chart_half_width)
 
+            bar_char, up_arrow, down_arrow, _ = _glyphs()
             if normalized >= 0.0:
                 left_bar = " " * chart_half_width
-                right_bar = "\u2588" * bar_len + " " * (chart_half_width - bar_len)
+                right_bar = bar_char * bar_len + " " * (chart_half_width - bar_len)
             else:
                 padding = chart_half_width - bar_len
-                left_bar = " " * padding + "\u2588" * bar_len
+                left_bar = " " * padding + bar_char * bar_len
                 right_bar = " " * chart_half_width
 
             if delta.improved:
-                arrow = "\u2191"
+                arrow = up_arrow
             elif delta.absolute == 0.0:
                 arrow = " "
             else:
-                arrow = "\u2193"
+                arrow = down_arrow
 
-            pct_str = f"{pct:+.1f}%" if math.isfinite(pct) else "  N/A"
+            pct_str = f"{pct:+.1f}%" if math.isfinite(delta.percentage) else "  N/A"
             lines.append(
                 f"  {display_name:<18s} {left_bar}|{right_bar} {arrow} {pct_str}"
             )
@@ -383,16 +407,17 @@ class BenchmarkReportGenerator:
             y_val = int(round(threshold_top))
             label = str(y_val).rjust(y_label_width)
 
+            _, _, _, block_chars = _glyphs()
             row_chars: list[str] = []
             for col in range(width):
                 count = counts[col]
                 if count >= threshold_top:
-                    row_chars.append(_BLOCK_CHARS[0])  # full block
+                    row_chars.append(block_chars[0])  # full block
                 elif count > threshold_full:
                     # Fractional fill within this row.
                     frac = (count - threshold_full) / scale
-                    char_idx = max(0, min(len(_BLOCK_CHARS) - 1, int((1.0 - frac) * len(_BLOCK_CHARS))))
-                    row_chars.append(_BLOCK_CHARS[char_idx])
+                    char_idx = max(0, min(len(block_chars) - 1, int((1.0 - frac) * len(block_chars))))
+                    row_chars.append(block_chars[char_idx])
                 else:
                     row_chars.append(" ")
 
@@ -471,11 +496,24 @@ class BenchmarkReportGenerator:
         Returns:
             Absolute path to the saved report file.
         """
+        if (
+            not isinstance(filename, str)
+            or not filename.strip()
+            or filename in (".", "..")
+            or ".." in filename
+            or any(ch in filename for ch in ("/", "\\", ":", "\x00"))
+            or Path(filename).name != filename
+        ):
+            raise ValueError(f"Invalid report filename: {filename!r}")
+
         reports_dir.mkdir(parents=True, exist_ok=True)
-        file_path = reports_dir / filename
-        file_path.write_text(content, encoding="utf-8")
+        resolved_dir = reports_dir.resolve()
+        file_path = (reports_dir / filename).resolve()
+        if file_path == resolved_dir or not file_path.is_relative_to(resolved_dir):
+            raise ValueError(f"Report filename escapes reports directory: {filename!r}")
+        atomic_write_text(file_path, content, encoding="utf-8")
         logger.info("Report saved to %s", file_path)
-        return file_path
+        return reports_dir / filename
 
     # ------------------------------------------------------------------
     # Internal helpers

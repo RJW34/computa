@@ -54,6 +54,7 @@ class VisualSettingsHandler(SettingsHandler):
             "transparency": self._get_transparency_enabled(),
             "animations": self._get_animations_enabled(),
             "menu_animation": self._get_menu_animation(),
+            "menu_show_delay": self._get_menu_show_delay(),
         }
 
     def audit(self) -> list[Issue]:
@@ -136,12 +137,14 @@ class VisualSettingsHandler(SettingsHandler):
     def restore(self, data: dict[str, Any]) -> bool:
         """Restore visual effects settings from backup."""
         try:
-            if "transparency" in data:
-                self._set_transparency_enabled(data["transparency"])
-            if "animations" in data:
-                self._set_animations_enabled(data["animations"])
-            if "menu_animation" in data:
-                self._set_menu_animation(data["menu_animation"])
+            if data.get("transparency") is not None:
+                self._set_transparency_enabled(bool(data["transparency"]))
+            if data.get("animations") is not None:
+                self._set_animations_enabled(bool(data["animations"]))
+            if data.get("menu_show_delay") is not None:
+                self._set_menu_show_delay(str(data["menu_show_delay"]))
+            elif data.get("menu_animation") is not None:
+                self._set_menu_animation(bool(data["menu_animation"]))
             return True
         except Exception as e:
             logger.error(f"Failed to restore visual effects settings: {e}")
@@ -163,7 +166,12 @@ class VisualSettingsHandler(SettingsHandler):
             )
             try:
                 value = winreg.QueryValueEx(key, "VisualFXSetting")[0]
-                return {0: "best_appearance", 1: "best_performance", 2: "custom"}.get(value)
+                return {
+                    0: "auto",
+                    1: "best_appearance",
+                    2: "best_performance",
+                    3: "custom",
+                }.get(value)
             except FileNotFoundError:
                 return None
             finally:
@@ -210,18 +218,17 @@ class VisualSettingsHandler(SettingsHandler):
             winreg.CloseKey(key)
 
     def _get_animations_enabled(self) -> bool | None:
-        """Check if window animations are enabled."""
+        """Check if window minimize/maximize animations are enabled."""
         try:
             key = winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
-                self.DWMAPI_KEY,
+                self.WINDOW_METRICS_KEY,
                 0,
                 winreg.KEY_READ
             )
             try:
-                # EnableAeroPeek controls several animation effects
-                value = winreg.QueryValueEx(key, "EnableAeroPeek")[0]
-                return bool(value)
+                value = winreg.QueryValueEx(key, "MinAnimate")[0]
+                return str(value).strip() != "0"
             except FileNotFoundError:
                 return True  # Default is enabled
             finally:
@@ -235,15 +242,15 @@ class VisualSettingsHandler(SettingsHandler):
         try:
             key = winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
-                self.DWMAPI_KEY,
+                self.WINDOW_METRICS_KEY,
                 0,
-                winreg.KEY_ALL_ACCESS
+                winreg.KEY_SET_VALUE
             )
         except FileNotFoundError:
-            key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.DWMAPI_KEY)
+            key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.WINDOW_METRICS_KEY)
 
         try:
-            winreg.SetValueEx(key, "EnableAeroPeek", 0, winreg.REG_DWORD, 1 if enabled else 0)
+            winreg.SetValueEx(key, "MinAnimate", 0, winreg.REG_SZ, "1" if enabled else "0")
         finally:
             winreg.CloseKey(key)
 
@@ -254,6 +261,39 @@ class VisualSettingsHandler(SettingsHandler):
             ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, 1 if enabled else 0, 0x03)
         except Exception as e:
             logger.debug(f"Failed to update animation via SPI: {e}")
+
+    def _get_menu_show_delay(self) -> str | None:
+        """Return the raw MenuShowDelay registry string (e.g. '400'), or None."""
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                self.DESKTOP_KEY,
+                0,
+                winreg.KEY_READ
+            )
+            try:
+                value = winreg.QueryValueEx(key, "MenuShowDelay")[0]
+                return str(value)
+            except FileNotFoundError:
+                return None
+            finally:
+                winreg.CloseKey(key)
+        except Exception as e:
+            logger.debug(f"Failed to get MenuShowDelay: {e}")
+            return None
+
+    def _set_menu_show_delay(self, delay: str) -> None:
+        """Write an exact MenuShowDelay string value back to Desktop."""
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            self.DESKTOP_KEY,
+            0,
+            winreg.KEY_SET_VALUE
+        )
+        try:
+            winreg.SetValueEx(key, "MenuShowDelay", 0, winreg.REG_SZ, str(delay))
+        finally:
+            winreg.CloseKey(key)
 
     def _get_menu_animation(self) -> bool | None:
         """Check if menu animation is enabled."""

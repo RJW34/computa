@@ -6,6 +6,7 @@ import type {
   Profile,
   Backup,
   BackendStateVerification,
+  GuiConfigSummary,
   Page,
   Theme,
 } from '@/lib/types';
@@ -68,6 +69,11 @@ interface AppState {
   backupsLoading: boolean;
   backupsError: string | null;
   loadBackups: () => Promise<void>;
+
+  // Config & bootstrap
+  configSummary: GuiConfigSummary | null;
+  bootstrapped: boolean;
+  bootstrapFromBackend: () => Promise<void>;
 
   // Settings mode
   settingsMode: 'simple' | 'advanced';
@@ -214,6 +220,53 @@ export const useAppStore = create<AppState>()(
           set({
             backupsLoading: false,
             backupsError: error instanceof Error ? error.message : 'Failed to load backups'
+          });
+        }
+      },
+
+      // Config & bootstrap
+      configSummary: null,
+      bootstrapped: false,
+      bootstrapFromBackend: async () => {
+        set({
+          profilesLoading: true,
+          backupsLoading: true,
+          hardwareLoading: true,
+          backupsError: null,
+          hardwareError: null,
+        });
+        try {
+          const payload = await api.getGuiInit(true);
+          const state = payload.state;
+          set({
+            isAdmin: payload.is_admin,
+            profiles: payload.profiles,
+            profilesLoading: false,
+            backups: payload.backups,
+            backupsLoading: false,
+            hardware: payload.hardware,
+            hardwareLoading: false,
+            configSummary: payload.config,
+            activeProfile: state.current_profile,
+            activeProfileAppliedAt: state.current_profile
+              ? state.applied_at || new Date().toISOString()
+              : null,
+            activeProfileVerification: state.current_profile ? (state.verification ?? null) : null,
+            activeProfileRebootPending: state.current_profile ? state.reboot_pending : false,
+            activeProfileRebootReasons: state.current_profile ? state.reboot_reasons : [],
+            activeProfileStateKnown: true,
+            activeProfileStateError: null,
+            bootstrapped: true,
+          });
+        } catch (error) {
+          set({
+            profilesLoading: false,
+            backupsLoading: false,
+            hardwareLoading: false,
+            activeProfileStateKnown: true,
+            activeProfileStateError:
+              error instanceof Error ? error.message : 'Failed to initialize backend state',
+            bootstrapped: true,
           });
         }
       },

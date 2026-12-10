@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 NetworkScope = Literal["full", "limited", "none"]
 GraphicsApi = Literal["dx11", "dx12", "vulkan", "opengl", "unknown"]
 CpuAffinityStrategy = Literal["p_cores_only", "all_cores", "custom"]
-CpuPartitionPolicy = Literal["off", "game_only", "full"]
+CpuPartitionPolicy = Literal["off", "background_only", "game_only", "full"]
 
 VALID_NETWORK_SCOPES: frozenset[str] = frozenset(get_args(NetworkScope))
 VALID_GRAPHICS_APIS: frozenset[str] = frozenset(get_args(GraphicsApi))
@@ -576,21 +576,17 @@ class BaseProfile(ABC):
     def cpu_partition_policy(self) -> CpuPartitionPolicy:
         """Session core-partitioning behavior while this profile's game runs.
 
-        * ``"full"`` (gaming default) — the tray's governor soft-steers the
-          game and its descendants toward the fast core partition (P-cores on
-          Intel hybrid, the V-Cache CCD on AMD X3D) and steers
-          :attr:`background_steer_images` plus auto-detected heavy background
-          processes toward the remaining cores, at full clock speed.
-        * ``"game_only"`` — only the game-side steering.
+        * ``"background_only"`` (safe gaming default) — steers background apps
+          away from fast cores without opening write handles on anti-cheat game
+          processes or fighting Windows 11 Game Mode on X3D CPUs.
+        * ``"full"`` — opt-in two-sided steering (game -> fast cores,
+          background -> the rest).
+        * ``"game_only"`` — only game-side steering.
         * ``"off"`` (productivity default) — no session steering at all.
-
-        All steering is soft ``SetProcessDefaultCpuSets`` placement (hard
-        affinity untouched, anti-cheat-benign, ephemeral — the OS clears it
-        at process exit) and no-ops safely on single-domain CPUs.
         """
         if (self.optimization_target or "").lower() == "productivity":
             return "off"
-        return "full"
+        return "background_only"
 
     @property
     def background_steer_images(self) -> tuple[str, ...]:
@@ -606,7 +602,7 @@ class BaseProfile(ABC):
             DEFAULT_BACKGROUND_STEER_IMAGES,
         )
 
-        if self.cpu_partition_policy != "full":
+        if self.cpu_partition_policy not in ("full", "background_only"):
             return ()
         images = list(DEFAULT_BACKGROUND_STEER_IMAGES)
         if self.is_capture_safe:

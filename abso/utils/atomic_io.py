@@ -15,6 +15,7 @@ import json
 import os
 import secrets
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,14 @@ def atomic_write_text(
             fh.flush()
             with contextlib.suppress(OSError, AttributeError):
                 os.fsync(fh.fileno())
-        os.replace(staging, target)
+        for attempt in range(5):
+            try:
+                os.replace(staging, target)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
     except Exception:
         with contextlib.suppress(OSError):
             staging.unlink(missing_ok=True)
@@ -79,8 +87,17 @@ def atomic_rename_dir(src: Path | str, dst: Path | str) -> None:
     os.replace(src_path, dst_path)
 
 
-def cleanup_partial(root: Path | str, *, suffix: str = ".partial") -> list[str]:
+def cleanup_partial(
+    root: Path | str,
+    *,
+    suffix: str = ".partial",
+    min_age_seconds: float = 0.0,
+) -> list[str]:
     """Remove any ``*<suffix>`` children under *root*.
+
+    When *min_age_seconds* is positive, entries modified more recently than
+    that threshold are left untouched so concurrent backup/write operations
+    do not delete each other's active staging directories.
 
     Returns the list of removed names. Errors are swallowed per-entry so a
     locked partial dir does not break startup cleanup.
@@ -89,16 +106,20 @@ def cleanup_partial(root: Path | str, *, suffix: str = ".partial") -> list[str]:
     if not root_path.is_dir():
         return []
 
+    now = time.time() if min_age_seconds > 0 else 0.0
     removed: list[str] = []
     for child in root_path.iterdir():
         if not child.name.endswith(suffix):
             continue
         try:
+            if min_age_seconds > 0 and (now - child.stat().st_mtime) < min_age_seconds:
+                continue
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
             else:
                 child.unlink(missing_ok=True)
-            removed.append(child.name)
+            if not child.exists():
+                removed.append(child.name)
         except OSError:
             continue
     return removed

@@ -9,7 +9,8 @@ param(
     [switch]$Install,
     [switch]$Uninstall,
     [switch]$Status,
-    [switch]$Json
+    [switch]$Json,
+    [string]$OutputFile = ""
 )
 
 $StartupFolder = [Environment]::GetFolderPath("Startup")
@@ -36,33 +37,42 @@ function Test-IsAdministrator {
 
 function Write-JsonResult {
     param($Obj)
-    Write-Output ($Obj | ConvertTo-Json -Depth 5 -Compress)
+    $payload = $Obj | ConvertTo-Json -Depth 5 -Compress
+    if (-not [string]::IsNullOrWhiteSpace($OutputFile)) {
+        try {
+            [System.IO.File]::WriteAllText(
+                $OutputFile,
+                $payload,
+                (New-Object System.Text.UTF8Encoding($false))
+            )
+        } catch {}
+    }
+    Write-Output $payload
 }
 
 function Invoke-ElevatedSelf {
     param([string[]]$ForwardArgs)
 
+    $quotedScript = "`"$PSCommandPath`""
     $elevatedArgs = @(
         "-NoProfile",
         "-ExecutionPolicy", "Bypass",
-        "-File", $PSCommandPath
+        "-File", $quotedScript
     ) + $ForwardArgs
 
     $stdoutPath = $null
-    $stderrPath = $null
     try {
         if ($Json) {
+            # Start-Process -Verb RunAs uses ShellExecute and cannot combine with
+            # -RedirectStandardOutput / -RedirectStandardError. Pass -OutputFile so
+            # the elevated child writes its JSON payload atomically to disk.
             $stdoutPath = [System.IO.Path]::GetTempFileName()
-            $stderrPath = "$stdoutPath.err"
-            $proc = Start-Process -FilePath "powershell.exe" -ArgumentList $elevatedArgs -Verb RunAs -Wait -PassThru `
-                -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
-            if (Test-Path $stdoutPath) {
-                Get-Content -Path $stdoutPath -Raw -ErrorAction SilentlyContinue
-            }
-            if ($proc.ExitCode -ne 0 -and (Test-Path $stderrPath)) {
-                $stderr = Get-Content -Path $stderrPath -Raw -ErrorAction SilentlyContinue
-                if (-not [string]::IsNullOrWhiteSpace($stderr)) {
-                    Write-Error $stderr.Trim()
+            $elevatedArgs += @("-OutputFile", "`"$stdoutPath`"")
+            $proc = Start-Process -FilePath "powershell.exe" -ArgumentList $elevatedArgs -Verb RunAs -Wait -PassThru -WindowStyle Hidden
+            if (Test-Path -LiteralPath $stdoutPath) {
+                $content = Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue
+                if (-not [string]::IsNullOrWhiteSpace($content)) {
+                    Write-Output $content.Trim()
                 }
             }
             exit $proc.ExitCode
@@ -89,11 +99,8 @@ function Invoke-ElevatedSelf {
         exit 1
     }
     finally {
-        if ($stdoutPath -and (Test-Path $stdoutPath)) {
-            Remove-Item $stdoutPath -Force -ErrorAction SilentlyContinue
-        }
-        if ($stderrPath -and (Test-Path $stderrPath)) {
-            Remove-Item $stderrPath -Force -ErrorAction SilentlyContinue
+        if ($stdoutPath -and (Test-Path -LiteralPath $stdoutPath)) {
+            Remove-Item -LiteralPath $stdoutPath -Force -ErrorAction SilentlyContinue
         }
     }
 }

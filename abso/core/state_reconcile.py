@@ -57,7 +57,11 @@ def get_system_boot_time() -> datetime | None:
     try:
         import ctypes
 
-        uptime_ms = int(ctypes.windll.kernel32.GetTickCount64())  # type: ignore[attr-defined]
+        kernel32 = ctypes.WinDLL("kernel32")
+        get_tick_count64 = kernel32.GetTickCount64
+        get_tick_count64.argtypes = []
+        get_tick_count64.restype = ctypes.c_uint64
+        uptime_ms = int(get_tick_count64())
     except Exception:  # noqa: BLE001 - state reads should not fail on uptime probes
         return None
     return datetime.now() - timedelta(milliseconds=uptime_ms)
@@ -132,4 +136,5 @@ def reconcile_reboot_pending_after_verified_boot(
     updated["reboot_pending"] = False
     updated["reboot_reasons"] = []
     updated.pop("reboot_required_at", None)
+    updated["updated_at"] = datetime.now().isoformat()
     return updated, True

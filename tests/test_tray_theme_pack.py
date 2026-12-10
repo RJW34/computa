@@ -11,6 +11,14 @@ from abso.core.health import TRAY_RUNTIME_MODULES
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TRAY_DIR = REPO_ROOT / "abso" / "tray"
 TRAY_SCRIPT = TRAY_DIR / "ABSO-Tray.ps1"
+TRAY_CORE_MODULES = (
+    TRAY_SCRIPT,
+    TRAY_DIR / "ABSO-Catalog.ps1",
+    TRAY_DIR / "ABSO-Apply.ps1",
+    TRAY_DIR / "ABSO-Menu.ps1",
+    TRAY_DIR / "ABSO-Dialogs.ps1",
+    TRAY_DIR / "ABSO-SessionWatch.ps1",
+)
 ICONS_SCRIPT = TRAY_DIR / "ABSO-Icons.ps1"
 SETTINGS_SCRIPT = TRAY_DIR / "ABSO-Settings.ps1"
 THEME_PACK_SCRIPT = TRAY_DIR / "ABSO-ThemePack.ps1"
@@ -49,7 +57,7 @@ def test_theme_pack_module_is_hash_tracked() -> None:
 
 def test_sound_events_route_through_theme_cues() -> None:
     """Every sound event resolves via Get-ThemeSoundCue, not a fixed file."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = "\n\n".join(path.read_text(encoding="utf-8") for path in TRAY_CORE_MODULES)
     for sound_event in ("success", "fail", "vrrWarning", "restart"):
         assert f'Get-ThemeSoundCue -SoundEvent "{sound_event}"' in tray
 

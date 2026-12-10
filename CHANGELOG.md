@@ -8,6 +8,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+### Added
+- **Boot-time verified auto-updating (`computa update`):** On the first tray
+  launch after Windows boots, the tray performs one non-blocking background
+  check against GitHub Releases (gated per Windows boot session via
+  `GetTickCount64`), downloads `computa-setup.exe` + `SHA256SUMS.txt` strictly
+  over HTTPS from trusted GitHub hosts, verifies the SHA-256 digest with
+  `hmac.compare_digest`, and silently upgrades installed copies when no game or
+  profile mutation is active — then relaunches the tray via `/RELAUNCHTRAY`.
+  Configurable via `autoUpdate` in `tray-config.json` (enabled by default).
+- **Pre-compiled native tray helpers:** Compiled `ComputaTray.dll` (shared C#
+  Win32 interop types) and `computa-tray.exe` (Win32 GUI-subsystem launcher
+  replacing `wscript.exe` / `ABSO-Tray.vbs` with zero console flash and full
+  VBS fallback).
+- **Modular tray architecture:** Split `ABSO-Tray.ps1` (13,807 LOC -> 3,094 LOC)
+  into five dependency-ordered modules (`ABSO-Catalog.ps1`, `ABSO-Apply.ps1`,
+  `ABSO-Menu.ps1`, `ABSO-Dialogs.ps1`, `ABSO-SessionWatch.ps1`), all tracked in
+  `TRAY_RUNTIME_MODULES` and runtime hash manifests.
+- **Hardware-calibrated generic gaming profiles & shared bases:** Added
+  `generic-gaming` / `generic-gaming-gsync` and `CompetitiveFpsBaseProfile`;
+  removed hardcoded machine-specific color/vibrance/mouse/HDR-nit assumptions
+  so each setup calibrates cleanly to its own display and hardware.
+- **Release checksums (`build.py checksums` / `SHA256SUMS.txt`):** Automatic
+  SHA-256 manifest generation for all built release artifacts.
+
+### Security
+- **Elevated Program Files installation (`%ProgramFiles%\computa`):** Moved
+  installer default from user-writable `%LOCALAPPDATA%` to Admin-ACL
+  `%ProgramFiles%\computa` with automatic migration of legacy binaries while
+  preserving user state, config, and backups.
+- **Hardened command/path/process surfaces:** Eliminated `shell=True` and
+  interpolated PowerShell strings across installer, uninstall, updater,
+  scheduler, tray theme-pack path resolution, and helper scripts; validated
+  `ABSO_UPDATE_REPO`, process/service names, and Tauri IPC payloads.
+
+### Fixed
+- **Correctness & reliability across handlers and runtime:** Fixed registry
+  type/rollback fidelity, transaction state persistence, NVAPI / CCD display
+  routing (`nvapi_core.py`, `ccd_display.py`), HDMI 2.1 / DisplayID 2.0 EDID
+  VRR detection, >4 GB VRAM detection, locale-invariant Windows handler parsing,
+  narrowed default launch killset, and COM GC safety in `BiosDetector`.
+- **Tray & GUI fixes:** Fixed PowerShell 5.1 scope closures in Settings UI,
+  `Install-Startup.ps1 -OutputFile` elevation capture, theme-pack path
+  traversal guards, tray/GUI profile state reconciliation, and Tauri sidecar
+  process cleanup.
+- **Hermetic test suite & CI:** Isolated user state in `tests/conftest.py`,
+  expanded unit coverage across 12 previously untested modules, and untracked
+  personal/generated repo artifacts.
+
 ## [1.2.0] - 2026-12-05
 
 ### Fixed (2026-12-05 - release 1.2.0)

@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from abso.utils.proc import no_window_creationflags
+
 logger = logging.getLogger(__name__)
 
 
@@ -272,6 +274,7 @@ exit $p.ExitCode
                 ["taskkill", "/F", "/IM", "nvidiaProfileInspector.exe"],
                 capture_output=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
         except Exception as e:
             logger.debug(f"Failed to taskkill NPI: {e}")

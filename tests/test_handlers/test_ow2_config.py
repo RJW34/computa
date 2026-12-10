@@ -730,23 +730,23 @@ def test_apply_surfaces_post_write_window_mode_drift(tmp_path: Path) -> None:
     ini_path = tmp_path / "Settings_v0.ini"
     _write_settings_ini(ini_path, SAMPLE_INI)
 
-    real_write_text = Path.write_text
+    from abso.utils.atomic_io import atomic_write_text as real_atomic_write
 
-    def sabotage_write_text(self, content, *args, **kwargs):
-        # Let the handler's write land, then simulate OW2 flipping WindowMode
-        # back to borderless before the post-apply drift check runs.
-        result = real_write_text(self, content, *args, **kwargs)
-        if self == ini_path:
-            mutated = self.read_text(encoding="utf-8").replace(
+    def sabotage_atomic_write(path, content, *args, **kwargs):
+        # Let the handler's atomic write land, then simulate OW2 flipping
+        # WindowMode back to borderless before the post-apply drift check runs.
+        result = real_atomic_write(path, content, *args, **kwargs)
+        if Path(path) == ini_path:
+            mutated = ini_path.read_text(encoding="utf-8").replace(
                 'WindowMode = "0"',
                 'WindowMode = "1"',
             )
-            real_write_text(self, mutated, encoding="utf-8")
+            real_atomic_write(ini_path, mutated)
         return result
 
     with (
         patch("abso.settings.ow2_config._get_ow2_settings_path", return_value=ini_path),
-        patch.object(Path, "write_text", sabotage_write_text),
+        patch("abso.settings.ow2_config.atomic_write_text", side_effect=sabotage_atomic_write),
     ):
         handler = OW2ConfigHandler()
         result = handler.apply({"window_mode": 0})

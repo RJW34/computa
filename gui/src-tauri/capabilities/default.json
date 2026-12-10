@@ -1,25 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for A.B.S.O. GUI",
+  "description": "Default capabilities for computa GUI (shell plugin removed; backend invoked via allowlisted Rust commands)",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "shell:allow-open",
-    "shell:allow-execute",
-    "shell:allow-spawn",
-    "shell:allow-stdin-write",
-    "shell:allow-kill",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "binaries/abso",
-          "cmd": "binaries/abso",
-          "args": true,
-          "sidecar": true
-        }
-      ]
-    }
+    "core:default"
   ]
 }

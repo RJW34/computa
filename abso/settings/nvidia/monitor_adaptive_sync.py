@@ -108,41 +108,6 @@ def _configure_prototypes(user32: Any, dxva2: Any) -> None:
     _prototypes_configured = True
 
 
-def _get_primary_physical_monitor() -> tuple[wintypes.HANDLE, str] | None:
-    """Get the primary monitor's physical monitor handle and description.
-
-    Note: the caller takes ownership of the returned handle and must release
-    the underlying array via ``DestroyPhysicalMonitors``.
-
-    Returns:
-        Tuple of (handle, description) or None if unavailable.
-    """
-    try:
-        dxva2 = ctypes.windll.dxva2
-        user32 = ctypes.windll.user32
-    except OSError:
-        logger.debug("dxva2.dll not available")
-        return None
-
-    _configure_prototypes(user32, dxva2)
-    try:
-        h_monitor = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)
-        count = wintypes.DWORD()
-        if not dxva2.GetNumberOfPhysicalMonitorsFromHMONITOR(h_monitor, byref(count)):
-            return None
-        if count.value == 0:
-            return None
-
-        monitors = (PHYSICAL_MONITOR * count.value)()
-        if not dxva2.GetPhysicalMonitorsFromHMONITOR(h_monitor, count.value, monitors):
-            return None
-
-        return monitors[0].hPhysicalMonitor, monitors[0].szPhysicalMonitorDescription
-    except Exception as e:
-        logger.debug(f"Failed to get physical monitor: {e}")
-        return None
-
-
 def _detect_controller_model(h_physical: wintypes.HANDLE) -> str | None:
     """Detect monitor controller model from DDC/CI capabilities string.
 
@@ -173,14 +138,26 @@ def _detect_controller_model(h_physical: wintypes.HANDLE) -> str | None:
 
 
 def _set_vcp(
-    h_physical: wintypes.HANDLE, code: int, value: int, timeout: float = 5.0,
-) -> bool:
+    h_physical: wintypes.HANDLE,
+    code: int,
+    value: int,
+    timeout: float = 5.0,
+    *,
+    cleanup_on_timeout: tuple[int, ctypes.Array[PHYSICAL_MONITOR]] | None = None,
+) -> tuple[bool, bool]:
     """Set a VCP feature on the monitor with timeout.
 
     DDC/CI calls can hang if the monitor is mid-transition (e.g. after an
     HDR mode switch). A thread-based timeout prevents blocking the apply.
+
+    Returns:
+        Tuple of ``(succeeded, timed_out)``. When ``timed_out`` is True and
+        ``cleanup_on_timeout`` was supplied, the worker thread takes ownership
+        of destroying the physical monitor handles once ``SetVCPFeature``
+        eventually returns, preventing a use-after-free on ``h_physical``.
     """
     result_box: list[bool] = [False]
+    timed_out_event = threading.Event()
 
     def _do_set() -> None:
         try:
@@ -189,14 +166,21 @@ def _set_vcp(
             )
         except Exception:
             result_box[0] = False
+        finally:
+            if timed_out_event.is_set() and cleanup_on_timeout is not None:
+                _destroy_physical_monitors(*cleanup_on_timeout)
 
     t = threading.Thread(target=_do_set, daemon=True)
     t.start()
     t.join(timeout=timeout)
     if t.is_alive():
+        timed_out_event.set()
         logger.warning(f"SetVCPFeature 0x{code:02X}={value} timed out after {timeout}s")
-        return False
-    return result_box[0]
+        # If the thread finished right as we set the flag, ensure cleanup runs once.
+        if not t.is_alive() and cleanup_on_timeout is not None:
+            return False, False
+        return False, True
+    return result_box[0], False
 
 
 def _destroy_physical_monitors(
@@ -218,11 +202,13 @@ def _try_adaptive_sync_toggle(
         user32 = ctypes.windll.user32
     except OSError:
         result["error"] = "dxva2.dll not available"
+        result["retryable"] = False
         return result
 
     _configure_prototypes(user32, dxva2)
     monitors = None
     count = wintypes.DWORD()
+    ownership_transferred = False
 
     try:
         h_monitor = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)
@@ -251,6 +237,7 @@ def _try_adaptive_sync_toggle(
                 "Set ddci.controller_override in abso.yaml to your controller model "
                 f"(supported: {', '.join(ADAPTIVE_SYNC_VCP_PROFILES.keys())})"
             )
+            result["retryable"] = False
             return result
 
         logger.info(
@@ -261,7 +248,15 @@ def _try_adaptive_sync_toggle(
         # Execute the VCP sequence
         sequence = vcp_profile["enable_sequence" if enable else "disable_sequence"]
         for code, value in sequence:
-            if not _set_vcp(h_physical, code, value):
+            ok, timed_out = _set_vcp(
+                h_physical,
+                code,
+                value,
+                cleanup_on_timeout=(count.value, monitors),
+            )
+            if timed_out:
+                ownership_transferred = True
+            if not ok:
                 result["error"] = f"SetVCPFeature 0x{code:02X}={value} timed out or failed"
                 return result
 
@@ -272,7 +267,7 @@ def _try_adaptive_sync_toggle(
         result["error"] = str(e)
         return result
     finally:
-        if monitors is not None:
+        if monitors is not None and not ownership_transferred:
             _destroy_physical_monitors(count.value, monitors)
 
 
@@ -301,6 +296,8 @@ def set_monitor_adaptive_sync(
     for attempt in range(retries):
         last_result = _try_adaptive_sync_toggle(enable, controller_override)
         if last_result["success"]:
+            return last_result
+        if last_result.get("retryable") is False:
             return last_result
         if attempt < retries - 1:
             logger.info(

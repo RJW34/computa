@@ -1,13 +1,20 @@
 # install.ps1 - computa portable/power-user installer (console).
 #
-# Most users should use computa-setup.exe (the standard Windows installer);
-# this script is the no-installer path: it copies computa.exe into
-# %LOCALAPPDATA%\AdaptiveBattleStationOptimizer, optionally adds it to the
-# user PATH, and launches the first-run setup.
+# Most users should use computa-setup.exe (the standard elevated Windows
+# installer targeting %ProgramFiles%\computa with Admin-only write ACLs).
 #
-# Usage (from the folder containing computa.exe):
+# This script is the no-installer portable path: it copies computa-portable.exe
+# (or a complete one-dir computa.exe + _internal\ bundle) into
+# %LOCALAPPDATA%\AdaptiveBattleStationOptimizer, optionally adds it to the user
+# PATH, and launches the elevated first-run setup wizard.
+#
+# Note on elevation: because this portable path writes into a per-user folder,
+# do NOT register an elevated startup task pointing at a user-writable folder
+# on shared machines - use computa-setup.exe for machine-hardened installs.
+#
+# Usage (from the folder containing computa-portable.exe or computa.exe + _internal\):
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExePath C:\Downloads\computa.exe
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 -ExePath C:\Downloads\computa-portable.exe
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1 -NoSetup -NoPath
 
 param(
@@ -22,12 +29,33 @@ $installRoot = Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer"
 $installedExe = Join-Path $installRoot "computa.exe"
 
 if ([string]::IsNullOrWhiteSpace($ExePath)) {
-    $ExePath = Join-Path $PSScriptRoot "computa.exe"
+    $portableCandidate = Join-Path $PSScriptRoot "computa-portable.exe"
+    $onedirCandidate = Join-Path $PSScriptRoot "computa.exe"
+    if (Test-Path $portableCandidate) {
+        $ExePath = $portableCandidate
+    }
+    else {
+        $ExePath = $onedirCandidate
+    }
 }
+
 if (-not (Test-Path $ExePath)) {
-    Write-Host "computa.exe not found at: $ExePath" -ForegroundColor Red
-    Write-Host "Download computa.exe from the latest release and place it next to this script,"
-    Write-Host "or pass -ExePath <path-to-computa.exe>."
+    Write-Host "computa executable not found at: $ExePath" -ForegroundColor Red
+    Write-Host "Download computa-portable.exe (or computa-setup.exe) from the latest release"
+    Write-Host "and place it next to this script, or pass -ExePath <path-to-exe>."
+    exit 1
+}
+
+$sourceFile = Get-Item -LiteralPath $ExePath
+$sourceDir = $sourceFile.DirectoryName
+$sourceInternal = Join-Path $sourceDir "_internal"
+$isPortableName = $sourceFile.Name -ieq "computa-portable.exe"
+$needsInternal = (-not $isPortableName) -and ($sourceFile.Name -ieq "computa.exe")
+
+if ($needsInternal -and (-not (Test-Path -LiteralPath $sourceInternal -PathType Container))) {
+    Write-Host "Refusing partial one-dir install: '$ExePath' requires its sibling '_internal' directory." -ForegroundColor Red
+    Write-Host "Use computa-portable.exe for single-file portable installs, keep '_internal\' next to computa.exe,"
+    Write-Host "or run computa-setup.exe for the standard elevated installer."
     exit 1
 }
 
@@ -38,7 +66,16 @@ Write-Host "  Target:  $installedExe"
 Write-Host ""
 
 New-Item -ItemType Directory -Force -Path $installRoot | Out-Null
-Copy-Item -Path $ExePath -Destination $installedExe -Force
+
+if ($needsInternal) {
+    $targetInternal = Join-Path $installRoot "_internal"
+    if (Test-Path -LiteralPath $targetInternal) {
+        Remove-Item -LiteralPath $targetInternal -Recurse -Force
+    }
+    Copy-Item -LiteralPath $sourceInternal -Destination $targetInternal -Recurse -Force
+}
+
+Copy-Item -LiteralPath $ExePath -Destination $installedExe -Force
 Write-Host "Installed computa.exe." -ForegroundColor Green
 
 if (-not $NoPath) {

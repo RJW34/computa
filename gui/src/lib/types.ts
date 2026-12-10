@@ -198,6 +198,36 @@ export interface BackendState {
   verification?: BackendStateVerification;
 }
 
+export interface InstalledGame {
+  name: string;
+  platform: string;
+  install_path: string;
+  executable: string;
+  profile_match?: string | null;
+}
+
+export interface GuiConfigSummary {
+  config_path: string;
+  config_exists: boolean;
+  backup_dir?: string;
+  disabled_handlers?: string[];
+  protected_processes?: string[];
+  extra_kill_processes?: string[];
+  cpu_balancer_enabled?: boolean;
+  watchdog_rule_count?: number;
+  error?: string;
+}
+
+export interface GuiInitPayload {
+  version: string;
+  is_admin: boolean;
+  state: BackendState;
+  profiles: Profile[];
+  backups: Backup[];
+  hardware: HardwareInfo | null;
+  config: GuiConfigSummary;
+}
+
 export interface ApplyResult {
   success: boolean;
   profile: string;

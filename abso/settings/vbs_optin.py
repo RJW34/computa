@@ -33,6 +33,7 @@ from typing import Any
 
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -211,8 +212,8 @@ class VBSOptInHandler(SettingsHandler):
             return None
 
     def _write_hvci_enabled(self, enabled: bool) -> None:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, self.HVCI_KEY, 0, winreg.KEY_ALL_ACCESS
+        with winreg.CreateKeyEx(
+            winreg.HKEY_LOCAL_MACHINE, self.HVCI_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             winreg.SetValueEx(
                 key, "Enabled", 0, winreg.REG_DWORD, 1 if enabled else 0
@@ -248,6 +249,7 @@ class VBSOptInHandler(SettingsHandler):
                 text=True,
                 timeout=10,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError) as e:
             logger.debug("bcdedit read failed: %s", e)
@@ -271,6 +273,7 @@ class VBSOptInHandler(SettingsHandler):
             capture_output=True,
             text=True,
             timeout=15,
+            creationflags=no_window_creationflags(),
         )
 
     def _read_vmp_feature_enabled(self) -> bool | None:
@@ -279,6 +282,7 @@ class VBSOptInHandler(SettingsHandler):
                 [
                     "dism.exe",
                     "/online",
+                    "/English",
                     "/get-featureinfo",
                     "/featurename:VirtualMachinePlatform",
                 ],
@@ -286,6 +290,7 @@ class VBSOptInHandler(SettingsHandler):
                 text=True,
                 timeout=20,
                 check=False,
+                creationflags=no_window_creationflags(),
             )
         except (OSError, subprocess.SubprocessError) as e:
             logger.debug("dism VMP read failed: %s", e)
@@ -305,6 +310,7 @@ class VBSOptInHandler(SettingsHandler):
             [
                 "dism.exe",
                 "/online",
+                "/English",
                 "/disable-feature",
                 "/featurename:VirtualMachinePlatform",
                 "/norestart",
@@ -313,6 +319,7 @@ class VBSOptInHandler(SettingsHandler):
             capture_output=True,
             text=True,
             timeout=60,
+            creationflags=no_window_creationflags(),
         )
 
     def _enable_vmp_optional_feature(self) -> None:
@@ -320,6 +327,7 @@ class VBSOptInHandler(SettingsHandler):
             [
                 "dism.exe",
                 "/online",
+                "/English",
                 "/enable-feature",
                 "/featurename:VirtualMachinePlatform",
                 "/norestart",
@@ -328,4 +336,5 @@ class VBSOptInHandler(SettingsHandler):
             capture_output=True,
             text=True,
             timeout=60,
+            creationflags=no_window_creationflags(),
         )

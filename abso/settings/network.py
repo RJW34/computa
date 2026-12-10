@@ -11,6 +11,7 @@ from typing import Any
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -411,18 +412,18 @@ class NetworkSettingsHandler(SettingsHandler):
                     0,
                     winreg.KEY_READ
                 )
-
                 try:
-                    settings["tcp_ack_frequency"] = winreg.QueryValueEx(key, "TcpAckFrequency")[0]
-                except FileNotFoundError:
-                    settings["tcp_ack_frequency"] = None
+                    try:
+                        settings["tcp_ack_frequency"] = winreg.QueryValueEx(key, "TcpAckFrequency")[0]
+                    except FileNotFoundError:
+                        settings["tcp_ack_frequency"] = None
 
-                try:
-                    settings["tcp_no_delay"] = winreg.QueryValueEx(key, "TCPNoDelay")[0]
-                except FileNotFoundError:
-                    settings["tcp_no_delay"] = None
-
-                winreg.CloseKey(key)
+                    try:
+                        settings["tcp_no_delay"] = winreg.QueryValueEx(key, "TCPNoDelay")[0]
+                    except FileNotFoundError:
+                        settings["tcp_no_delay"] = None
+                finally:
+                    winreg.CloseKey(key)
 
             except OSError as e:
                 logger.debug(f"Failed to read interface {guid}: {e}")
@@ -444,12 +445,21 @@ class NetworkSettingsHandler(SettingsHandler):
                     winreg.KEY_READ
                 )
                 try:
-                    gateway = winreg.QueryValueEx(key, "DefaultGateway")[0]
-                    # DefaultGateway is REG_MULTI_SZ (list of strings)
-                    if gateway and any(g.strip() for g in gateway if g):
+                    has_gateway = False
+                    for gw_value_name in ("DefaultGateway", "DhcpDefaultGateway"):
+                        try:
+                            gateway = winreg.QueryValueEx(key, gw_value_name)[0]
+                        except FileNotFoundError:
+                            continue
+                        if isinstance(gateway, str):
+                            if gateway.strip():
+                                has_gateway = True
+                                break
+                        elif gateway and any(str(g).strip() for g in gateway if g):
+                            has_gateway = True
+                            break
+                    if has_gateway:
                         active_guids.append(guid)
-                except FileNotFoundError:
-                    pass
                 finally:
                     winreg.CloseKey(key)
             except OSError:
@@ -465,13 +475,18 @@ class NetworkSettingsHandler(SettingsHandler):
 
     def _apply_to_all_interfaces(self, settings: dict[str, int]) -> None:
         """Apply settings to active network interfaces only."""
-        for guid in self._get_active_interface_guids():
+        guids = self._get_active_interface_guids()
+        if not guids:
+            return
+        failures: list[Exception] = []
+        succeeded = 0
+        for guid in guids:
             try:
                 key = winreg.OpenKey(
                     winreg.HKEY_LOCAL_MACHINE,
                     f"{self.INTERFACES_KEY}\\{guid}",
                     0,
-                    winreg.KEY_ALL_ACCESS
+                    winreg.KEY_SET_VALUE
                 )
 
                 try:
@@ -480,12 +495,18 @@ class NetworkSettingsHandler(SettingsHandler):
                 finally:
                     winreg.CloseKey(key)
 
+                succeeded += 1
                 logger.debug(f"Applied network settings to {guid}")
 
-            except PermissionError:
+            except PermissionError as e:
                 logger.warning(f"Permission denied for interface {guid}")
+                failures.append(e)
             except OSError as e:
                 logger.error(f"Failed to apply to interface {guid}: {e}")
+                failures.append(e)
+
+        if failures and succeeded == 0:
+            raise failures[0]
 
     def _get_tcp_global_settings(self) -> dict[str, str]:
         """Get TCP global settings via netsh."""
@@ -498,6 +519,7 @@ class NetworkSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if output.returncode == 0:
@@ -544,6 +566,7 @@ class NetworkSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:

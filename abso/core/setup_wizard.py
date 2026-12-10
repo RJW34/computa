@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +21,7 @@ from abso.core.auditor import ConfigurationAuditor
 from abso.core.detector import HardwareDetector
 from abso.core.kb_checker import check_problematic_kbs, get_installed_kbs, uninstall_kb
 from abso.core.transaction import ProfileTransactionManager
+from abso.utils.atomic_io import atomic_write_json
 
 console = Console()
 
@@ -55,10 +55,18 @@ def write_setup_state(state_file: Path, state: dict) -> None:
     except Exception:
         pass
 
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_file.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
-    os.replace(tmp, state_file)
+    atomic_write_json(state_file, state, indent=2)
+
+
+def _read_existing_state(state_file: Path) -> dict:
+    """Read existing state dict defensively so setup re-runs preserve fields."""
+    if not state_file.exists():
+        return {}
+    try:
+        loaded = json.loads(state_file.read_text(encoding="utf-8-sig"))
+        return loaded if isinstance(loaded, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
 
 
 class SetupWizard:
@@ -112,16 +120,23 @@ class SetupWizard:
         self._step_tray_autostart()
 
         # Even without a profile apply, record that setup ran (and where the
-        # baseline lives) so first-run flows and uninstall can rely on it.
-        if not self.profile_applied and (self.baseline_backup_id or self.tray_autostart_installed):
+        # baseline lives) without clobbering an existing active profile or
+        # pending reboot reasons from earlier steps.
+        if not self.profile_applied and (
+            self.baseline_backup_id or self.tray_autostart_installed or self.needs_reboot
+        ):
             try:
+                existing = _read_existing_state(self.state_file)
+                merged_reasons = list(dict.fromkeys(
+                    list(existing.get("reboot_reasons") or []) + list(self.reboot_reasons)
+                ))
                 self._write_setup_state({
-                    "current_profile": None,
-                    "applied_at": None,
-                    "reboot_pending": False,
-                    "reboot_reasons": [],
+                    "current_profile": existing.get("current_profile"),
+                    "applied_at": existing.get("applied_at"),
+                    "reboot_pending": bool(existing.get("reboot_pending")) or self.needs_reboot,
+                    "reboot_reasons": merged_reasons,
                     "setup_completed": True,
-                    "baseline_backup_id": self.baseline_backup_id,
+                    "baseline_backup_id": self.baseline_backup_id or existing.get("baseline_backup_id"),
                 })
             except Exception as e:
                 logging.getLogger(__name__).error(f"Failed to save setup state: {e}")
@@ -214,7 +229,16 @@ class SetupWizard:
         ) as progress:
             task = progress.add_task("Checking for problematic updates...", total=None)
             installed_kbs = get_installed_kbs()
-            bad_kbs = check_problematic_kbs(installed_kbs)
+            build_revision = None
+            try:
+                from abso.utils.os_release import detect_os_release
+
+                release = detect_os_release()
+                if release.build:
+                    build_revision = release.build_revision
+            except Exception:
+                build_revision = None
+            bad_kbs = check_problematic_kbs(installed_kbs, build_revision=build_revision)
             progress.update(task, description="Check complete!")
             time.sleep(0.2)
 
@@ -224,7 +248,7 @@ class SetupWizard:
             return
 
         for kb in bad_kbs:
-            console.print(f"  [yellow]Found {kb.kb_id}[/yellow] — {kb.title} ({kb.affected})")
+            console.print(f"  [yellow]Found {kb.kb_id}[/yellow] - {kb.title} ({kb.affected})")
 
             if Confirm.ask(f"  Uninstall {kb.kb_id}?", default=True):
                 with Progress(
@@ -308,9 +332,10 @@ class SetupWizard:
         console.print()
 
         try:
-            from abso.core.config import ConfigManager
+            from abso.core.config import DEFAULT_CONFIG_NAME, ConfigManager
 
-            config_manager = ConfigManager()
+            config_path = self.data_dir / DEFAULT_CONFIG_NAME
+            config_manager = ConfigManager(config_path)
             if config_manager.config_path.exists():
                 console.print(
                     f"  [dim]Using existing configuration: {config_manager.config_path}[/dim]"
@@ -484,7 +509,7 @@ class SetupWizard:
 
         if hidden_hdr_lanes:
             console.print(
-                f"  [dim]{hidden_hdr_lanes} HDR profile variants hidden — no HDR-capable "
+                f"  [dim]{hidden_hdr_lanes} HDR profile variants hidden - no HDR-capable "
                 "display detected.[/dim]"
             )
             console.print()
@@ -499,7 +524,7 @@ class SetupWizard:
             console.print(f"  [{i}] {display}{rec}")
 
         skip_idx = len(choices) + 1
-        console.print(f"  [{skip_idx}] Skip — I'll apply later")
+        console.print(f"  [{skip_idx}] Skip - I'll apply later")
         console.print()
 
         valid = [str(i) for i in range(1, skip_idx + 1)]
@@ -539,14 +564,18 @@ class SetupWizard:
                     )
                     self.profile_applied = actual_profile_id
 
-                    # Save state
+                    # Save state, preserving earlier KB reboot reasons and prior baseline anchor
+                    existing = _read_existing_state(self.state_file)
+                    merged_reasons = list(dict.fromkeys(
+                        list(self.reboot_reasons) + list(result.reboot_reasons or [])
+                    ))
                     state = {
                         "current_profile": actual_profile_id,
                         "applied_at": datetime.now().isoformat(),
-                        "reboot_pending": result.requires_reboot,
-                        "reboot_reasons": result.reboot_reasons,
+                        "reboot_pending": bool(result.requires_reboot or self.needs_reboot),
+                        "reboot_reasons": merged_reasons,
                         "setup_completed": True,
-                        "baseline_backup_id": self.baseline_backup_id,
+                        "baseline_backup_id": self.baseline_backup_id or existing.get("baseline_backup_id"),
                     }
                     try:
                         self._write_setup_state(state)
@@ -609,8 +638,8 @@ class SetupWizard:
     def _print_summary(self) -> None:
         lines = []
 
-        if self.fixes_applied > 0:
-            lines.append(f"[green]{self.fixes_applied} system issues will be fixed by profile[/green]")
+        if self.fixes_applied > 0 and self.profile_applied:
+            lines.append(f"[green]{self.fixes_applied} system issues addressed by applied profile[/green]")
         if self.kbs_uninstalled > 0:
             lines.append(f"[green]{self.kbs_uninstalled} problematic KB(s) uninstalled[/green]")
         if self.config_created:

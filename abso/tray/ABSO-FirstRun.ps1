@@ -47,13 +47,52 @@ $previewMode = -not [string]::IsNullOrWhiteSpace($PreviewUi)
 # Resolve the backend exe: installed layout is {app}\abso\tray\ (this script)
 # with computa.exe at {app}\computa.exe; repo layout falls back to the
 # one-directory build under dist\computa\.
+$script:TrustedRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$script:TrustedRoots = @(
+    $script:TrustedRoot
+)
+if ($env:ProgramFiles) {
+    $script:TrustedRoots += (Join-Path $env:ProgramFiles "computa")
+}
+if ($env:LOCALAPPDATA) {
+    $script:TrustedRoots += (Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer")
+}
+
+function Test-TrustedBackendExe {
+    param([string]$CandidatePath)
+    if ([string]::IsNullOrWhiteSpace($CandidatePath)) { return $false }
+    try {
+        $full = [System.IO.Path]::GetFullPath($CandidatePath)
+        $fileName = [System.IO.Path]::GetFileName($full)
+        if ($fileName -ine "computa.exe" -and $fileName -ine "computa-portable.exe") {
+            return $false
+        }
+        foreach ($root in $script:TrustedRoots) {
+            if ([string]::IsNullOrWhiteSpace($root)) { continue }
+            $normRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+            if ($full.StartsWith($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+    } catch {}
+    return $false
+}
+
 if ([string]::IsNullOrWhiteSpace($BackendExe)) {
     $candidates = @(
-        (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "computa.exe"),
-        (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "dist\computa\computa.exe")
+        (Join-Path $script:TrustedRoot "computa.exe"),
+        (Join-Path $script:TrustedRoot "dist\computa\computa.exe")
     )
     $BackendExe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $BackendExe) { $BackendExe = $candidates[0] }
+}
+elseif (-not $previewMode -and -not (Test-TrustedBackendExe -CandidatePath $BackendExe)) {
+    [System.Windows.Forms.MessageBox]::Show(
+        "Refused untrusted BackendExe path.`n`ncomputa setup only runs computa.exe inside the trusted install folder.",
+        "computa setup",
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
+    exit 1
 }
 $script:InstallRoot = Split-Path $BackendExe -Parent
 
@@ -796,16 +835,18 @@ function Start-Setup {
         foreach ($kbId in $script:PlanKbIds) { $backendArgs += @("--remove-kb", $kbId) }
     }
 
-    # Survey answers: only filter when the catalog loaded and the user
-    # actually picked games; unchecked-everything means keep the full list.
+    # Survey answers: display flags always apply once the catalog/survey loaded,
+    # even when the user leaves all games unchecked to keep the full game list.
     $gameChecked = $surveyList.Tag.Checked
     $checkedIndices = @()
     for ($index = 0; $index -lt $gameChecked.Count; $index++) {
         if ($gameChecked[$index]) { $checkedIndices += $index }
     }
-    if ($script:CatalogLoaded -and $checkedIndices.Count -gt 0) {
-        foreach ($index in $checkedIndices) {
-            $backendArgs += @("--game", $script:GameKeys[$index])
+    if ($script:CatalogLoaded) {
+        if ($checkedIndices.Count -gt 0) {
+            foreach ($index in $checkedIndices) {
+                $backendArgs += @("--game", $script:GameKeys[$index])
+            }
         }
         if ($displayList.Tag.Checked[0]) { $backendArgs += "--hdr" } else { $backendArgs += "--no-hdr" }
         if ($displayList.Tag.Checked[1]) { $backendArgs += "--vrr" } else { $backendArgs += "--no-vrr" }
@@ -931,6 +972,29 @@ if ($previewMode) {
     [System.Windows.Forms.Application]::Run($form)
     exit 0
 }
+
+# --- cleanup on close ------------------------------------------------------
+$form.Add_FormClosed({
+    foreach ($timerVar in @($script:PlanTimer, $script:InstallTimer)) {
+        if ($timerVar) {
+            try { $timerVar.Stop() } catch {}
+            try { $timerVar.Dispose() } catch {}
+        }
+    }
+    foreach ($procVar in @($script:PlanProc, $script:InstallProc)) {
+        if ($procVar) {
+            try {
+                if (-not $procVar.HasExited) { $procVar.Kill() }
+            } catch {}
+            try { $procVar.Dispose() } catch {}
+        }
+    }
+    foreach ($tmpPath in @($script:PlanOut, $script:PlanErr, $script:InstallOut, $script:InstallErr)) {
+        if ($tmpPath -and (Test-Path -LiteralPath $tmpPath)) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+})
 
 # --- run -------------------------------------------------------------------
 Show-Page $pageOptions

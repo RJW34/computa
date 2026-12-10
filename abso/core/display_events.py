@@ -9,9 +9,16 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from abso.utils.proc import no_window_creationflags
+
 DISPLAY_EVENT_PROVIDERS = (
     "Display",
     "nvlddmkm",
+    "amdkmdag",
+    "amdkmdap",
+    "atikmdag",
+    "igfx",
+    "igdkmdn64",
     "Kernel-PnP",
     "Microsoft-Windows-UserModePowerService",
     "Microsoft-Windows-Kernel-Power",
@@ -227,14 +234,16 @@ def collect_recent_display_events(
         script,
     )
     start = time.perf_counter()
+    run_kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout_seconds,
+        "check": False,
+    }
+    if runner is subprocess.run:
+        run_kwargs["creationflags"] = no_window_creationflags()
     try:
-        result = runner(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
+        result = runner(command, **run_kwargs)
     except subprocess.TimeoutExpired:
         payload["elapsed_ms"] = int((time.perf_counter() - start) * 1000)
         payload["timed_out"] = True

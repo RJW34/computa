@@ -32,51 +32,53 @@ Note: `dist\computa\` is a one-dir build — `computa.exe` needs the
 `_internal\` folder beside it. `dist\computa-portable.exe` is the
 single-file portable build for users who want one exe.
 
-Note: the bundle includes every theme folder present under
-`abso/tray/themes/` at build time. Build releases from a **clean clone** so
-personal/local themes never ship. `build.py installer` refuses to package a
-backend that bundles any theme other than `default`.
+Note: `abso.spec` bundles only `themes/default` by default so personal/local
+theme packs never leak into release builds (set `ABSO_BUNDLE_LOCAL_THEMES=1`
+only for local developer deploys). `build.py installer` also verifies and
+refuses to package a backend that bundles any theme other than `default`.
 
 ## 3. Publish on GitHub
 
 ```powershell
-git tag v1.2.0
+git tag v1.3.0
 git push origin master --tags
-python build.py installer   # dist\computa-setup.exe (needs Inno Setup 6:
-                            #   winget install -e --id JRSoftware.InnoSetup --scope user)
-gh release create v1.2.0 dist\computa-setup.exe dist\computa-portable.exe `
-    scripts\install.ps1 `
-    --title "ABSO v1.2.0" --notes "Highlights..."
+.\.venv\Scripts\python.exe build.py installer   # dist\computa-setup.exe + dist\SHA256SUMS.txt
+gh release create v1.3.0 dist\computa-setup.exe dist\computa-portable.exe `
+    dist\SHA256SUMS.txt scripts\install.ps1 `
+    --title "computa v1.3.0" --notes "Highlights..."
 ```
 
 Release assets:
 
-- `computa-setup.exe` — **the** installer: standard Windows wizard
-  (per-user, Apps & Features entry, Start Menu shortcuts, optional PATH),
-  finish page launches the first-run setup window
+- `computa-setup.exe` — **the** installer: elevated Windows wizard
+  (`%ProgramFiles%\computa`, Apps & Features entry, Start Menu shortcuts using
+  `computa-tray.exe`, optional system PATH), finish page launches the first-run
+  setup window
 - `computa-portable.exe` — the same backend as one self-contained file
   (portable path)
+- `SHA256SUMS.txt` — SHA-256 digests verified by the boot-time auto-updater
+  before executing any silent upgrade
 - `install.ps1` — portable console installer for power users
 
 ## 4. What users do
 
 1. Download `computa-setup.exe` and double-click it.
-2. A familiar installer wizard runs (no console, no admin prompt for the
-   install itself), then offers "Run first-time setup now".
-3. The first-run window (one UAC prompt) shows what was found on their PC
-   and what setup may do (safety snapshot, tray autostart, optional bad-KB
-   removal), asks a games/display survey that tunes the tray's profile list
-   to what they actually play (via tray-config `hiddenProfiles`), then
-   streams progress. Nothing applies a profile — that happens later, from
-   the tray.
-4. Uninstalling from Apps & Features offers to restore the setup-time
-   baseline (`computa uninstall --yes` runs before file removal).
+2. Accept the single UAC prompt for the elevated install into
+   `%ProgramFiles%\computa`, then run the first-run setup window.
+3. The first-run window shows what was found on their PC and what setup may do
+   (safety snapshot, tray autostart, optional bad-KB removal), asks a
+   games/display survey that tunes the tray's profile list to what they actually
+   play (via tray-config `hiddenProfiles`), then streams progress. Nothing
+   applies a profile — that happens later, from the tray.
+4. Uninstalling from Apps & Features runs `computa uninstall --yes` before file
+   removal to restore the setup-time baseline cleanly.
 
-`computa update-check` tells them when a newer release exists (set
-`ABSO_UPDATE_REPO` for forks). Updating is manual: download the new
-`computa-setup.exe` and run it over the installed copy (same install folder,
-settings and backups kept), then use **Restart Tray**. Portable users re-run
-`install.ps1`.
+On subsequent PC boots, the tray checks GitHub Releases once in the background
+(`computa update --auto --stage --json`), verifies `computa-setup.exe` against
+`SHA256SUMS.txt`, and silently upgrades installed copies when no game is active
+(then relaunches the tray automatically). Users can also run `computa update`
+or `computa update-check` manually, or disable `autoUpdate` in
+`tray-config.json`. Portable users re-run `install.ps1`.
 
 ## Never do this
 

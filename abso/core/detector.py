@@ -218,7 +218,38 @@ class DEVMODEW(ctypes.Structure):
     ]
 
 
-def _get_refresh_rates_ccd() -> dict[int, float]:
+def _get_ccd_source_device_name(adapter_id: LUID, source_id: int) -> str | None:
+    """Resolve a CCD source ID to its GDI device name (e.g. '\\\\.\\DISPLAY1')."""
+    try:
+        user32 = ctypes.windll.user32
+
+        class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
+            _fields_ = [
+                ("type", wintypes.UINT),
+                ("size", wintypes.UINT),
+                ("adapterId", LUID),
+                ("id", wintypes.UINT),
+            ]
+
+        class _DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
+            _fields_ = [
+                ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+                ("viewGdiDeviceName", ctypes.c_wchar * 32),
+            ]
+
+        info = _DISPLAYCONFIG_SOURCE_DEVICE_NAME()
+        info.header.type = 1  # DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+        info.header.size = ctypes.sizeof(info)
+        info.header.adapterId = adapter_id
+        info.header.id = source_id
+        if user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) == 0 and info.viewGdiDeviceName:
+            return str(info.viewGdiDeviceName)
+    except Exception:
+        pass
+    return None
+
+
+def _get_refresh_rates_ccd() -> dict[int | str, float]:
     """Get refresh rates for all active displays using CCD API.
 
     The CCD (Connecting and Configuring Displays) API provides accurate
@@ -230,9 +261,10 @@ def _get_refresh_rates_ccd() -> dict[int, float]:
         pixelRate / (totalSize.cx * totalSize.cy)
 
     Returns:
-        Dictionary mapping source ID to refresh rate in Hz.
+        Dictionary mapping both GDI device name (e.g. '\\\\.\\DISPLAY1') and
+        source ID to refresh rate in Hz.
     """
-    refresh_rates: dict[int, float] = {}
+    refresh_rates: dict[int | str, float] = {}
 
     try:
         user32 = ctypes.windll.user32
@@ -284,6 +316,7 @@ def _get_refresh_rates_ccd() -> dict[int, float]:
             path = paths[i]
             target = path.targetInfo
             source = path.sourceInfo
+            device_name = _get_ccd_source_device_name(source.adapterId, source.id)
 
             # Try to get accurate refresh rate from pixel clock calculation
             # This works correctly even when VRR reports a base rate
@@ -291,20 +324,24 @@ def _get_refresh_rates_ccd() -> dict[int, float]:
             if vsig and vsig.totalSize.cx > 0 and vsig.totalSize.cy > 0:
                 total_pixels = vsig.totalSize.cx * vsig.totalSize.cy
                 if vsig.pixelRate > 0 and total_pixels > 0:
-                    hz = vsig.pixelRate / total_pixels
-                    refresh_rates[source.id] = round(hz, 2)
+                    hz = round(vsig.pixelRate / total_pixels, 2)
+                    refresh_rates[source.id] = hz
+                    if device_name:
+                        refresh_rates[device_name] = hz
                     logger.debug(
-                        f"CCD: Source {source.id} -> {hz:.2f} Hz "
+                        f"CCD: Source {source.id} ({device_name}) -> {hz:.2f} Hz "
                         f"(from pixel clock: {vsig.pixelRate} / {total_pixels})"
                     )
                     continue
 
             # Fallback to vSyncFreq if pixel calculation not available
             if target.refreshRate.Denominator > 0:
-                hz = target.refreshRate.Numerator / target.refreshRate.Denominator
-                refresh_rates[source.id] = round(hz, 2)
+                hz = round(target.refreshRate.Numerator / target.refreshRate.Denominator, 2)
+                refresh_rates[source.id] = hz
+                if device_name:
+                    refresh_rates[device_name] = hz
                 logger.debug(
-                    f"CCD: Source {source.id} -> {hz:.2f} Hz "
+                    f"CCD: Source {source.id} ({device_name}) -> {hz:.2f} Hz "
                     f"(from vSync: {target.refreshRate.Numerator}/{target.refreshRate.Denominator})"
                 )
 
@@ -458,6 +495,21 @@ def _parse_edid_for_vrr(edid: bytes) -> dict[str, Any]:
                     # Check OUI (IEEE Registration Authority)
                     oui = payload[:3]
 
+                    # HDMI Forum VSDB (HDMI 2.1 VRR): IEEE OUI C4-5D-D8
+                    # stored little-endian as [0xD8, 0x5D, 0xC4].
+                    # Byte 8 (payload[8]) bits [5:0] = VRRmin, bits [7:6] = VRRmax[9:8];
+                    # Byte 9 (payload[9]) = VRRmax[7:0].
+                    if list(oui) == [0xD8, 0x5D, 0xC4] and length >= 10:
+                        vrr_min = payload[8] & 0x3F
+                        vrr_max = payload[9] | ((payload[8] & 0xC0) << 2)
+                        if vrr_min > 0 or vrr_max > 0:
+                            result["vrr_supported"] = "hardware"
+                            result["vrr_type"] = "hdmi_vrr"
+                            if 0 < vrr_min < vrr_max:
+                                result["vrr_min_hz"] = vrr_min
+                                result["vrr_max_hz"] = vrr_max
+                            return result
+
                     # AMD FreeSync OUI: 00-1A-00 (stored little-endian: 00 1A 00)
                     # EDID reports hardware capability, NOT whether VRR is
                     # currently enabled in the monitor's OSD.  Mark as
@@ -501,11 +553,21 @@ def _parse_edid_for_vrr(edid: bytes) -> dict[str, Any]:
 
                 db_offset += length + 1
 
-        # DisplayID extension (0x70) - newer displays may use this
+        # DisplayID extension (0x70) - DisplayID 2.0 Adaptive-Sync data block (tag 0x22)
         elif ext_tag == 0x70:
-            # DisplayID 2.0+ can contain Adaptive-Sync data
-            # Simplified detection - presence suggests modern VRR support
-            pass
+            did_version = edid[offset + 1]
+            did_len = edid[offset + 2]
+            did_end = min(offset + 5 + did_len, offset + 127)
+            pos = offset + 5
+            if did_version >= 0x20:
+                while pos + 3 <= did_end:
+                    block_tag = edid[pos]
+                    block_len = edid[pos + 2]
+                    if block_tag == 0x22 and pos + 3 + block_len <= did_end:
+                        result["vrr_supported"] = "hardware"
+                        result["vrr_type"] = "adaptive_sync"
+                        return result
+                    pos += 3 + block_len
 
         offset += 128
 
@@ -929,7 +991,9 @@ class HardwareDetector:
         return self._detect_gpu_wmi()
 
     def _detect_gpu_nvidia_smi(self) -> dict[str, Any] | None:
-        """Detect GPU using nvidia-smi."""
+        """Detect GPU using nvidia-smi (supports multi-GPU systems)."""
+        from abso.utils.proc import no_window_creationflags
+
         try:
             result = subprocess.run(
                 [
@@ -940,16 +1004,28 @@ class HardwareDetector:
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0 and result.stdout.strip():
-                parts = result.stdout.strip().split(", ")
-                if len(parts) >= 3:
-                    return {
-                        "name": parts[0].strip(),
-                        "driver_version": parts[1].strip(),
-                        "vram_mb": int(float(parts[2].strip())),
-                    }
+                candidates: list[dict[str, Any]] = []
+                for line in result.stdout.strip().splitlines():
+                    parts = [p.strip() for p in line.split(",")]
+                    if len(parts) >= 3:
+                        try:
+                            vram_mb = int(float(parts[2]))
+                        except ValueError:
+                            vram_mb = 0
+                        candidates.append(
+                            {
+                                "name": parts[0],
+                                "driver_version": parts[1],
+                                "vram_mb": vram_mb,
+                            }
+                        )
+                if candidates:
+                    # Pick the discrete/highest-VRAM NVIDIA GPU when multiple exist.
+                    return max(candidates, key=lambda g: g["vram_mb"])
         except FileNotFoundError:
             logger.debug("nvidia-smi not found")
         except subprocess.TimeoutExpired:
@@ -961,23 +1037,79 @@ class HardwareDetector:
 
         return None
 
+    @staticmethod
+    def _read_gpu_vram_mb_from_registry(adapter_name: str) -> int | None:
+        """Read 64-bit HardwareInformation.qwMemorySize for >4 GB GPUs."""
+        class_key = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        target_lower = (adapter_name or "").strip().lower()
+        fallback_vram: int | None = None
+        for idx in range(0, 8):
+            subkey = f"{class_key}\\{idx:04d}"
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, subkey) as key:
+                    try:
+                        desc, _ = winreg.QueryValueEx(key, "DriverDesc")
+                    except OSError:
+                        desc = ""
+                    try:
+                        qw_mem, _ = winreg.QueryValueEx(
+                            key, "HardwareInformation.qwMemorySize"
+                        )
+                        vram_mb = int(qw_mem) // (1024 * 1024)
+                    except (OSError, ValueError, TypeError):
+                        continue
+                    if vram_mb <= 0:
+                        continue
+                    if target_lower and target_lower in str(desc).lower():
+                        return vram_mb
+                    if fallback_vram is None or vram_mb > fallback_vram:
+                        fallback_vram = vram_mb
+            except OSError:
+                continue
+        return fallback_vram
+
     def _detect_gpu_wmi(self) -> dict[str, Any] | None:
-        """Detect GPU using WMI."""
+        """Detect GPU using WMI (preferring discrete GPUs and 64-bit VRAM)."""
         wmi_conn = self._get_wmi()
         if not wmi_conn:
             return None
 
         try:
+            candidates: list[dict[str, Any]] = []
             for gpu in wmi_conn.Win32_VideoController():
+                name = gpu.Name or "Unknown"
                 # Skip Microsoft Basic Display Adapter
-                if "Microsoft" in (gpu.Name or ""):
+                if "Microsoft" in name:
                     continue
 
-                return {
-                    "name": gpu.Name or "Unknown",
-                    "driver_version": gpu.DriverVersion or "Unknown",
-                    "vram_mb": int(gpu.AdapterRAM or 0) // (1024 * 1024),
-                }
+                raw_ram = int(gpu.AdapterRAM or 0)
+                if raw_ram < 0:
+                    # Signed 32-bit overflow from WMI uint32
+                    raw_ram = raw_ram & 0xFFFFFFFF
+                vram_mb = raw_ram // (1024 * 1024)
+                if vram_mb >= 4095 or vram_mb == 0:
+                    reg_vram = self._read_gpu_vram_mb_from_registry(name)
+                    if reg_vram and reg_vram > vram_mb:
+                        vram_mb = reg_vram
+
+                candidates.append(
+                    {
+                        "name": name,
+                        "driver_version": gpu.DriverVersion or "Unknown",
+                        "vram_mb": vram_mb,
+                    }
+                )
+
+            if candidates:
+                def _gpu_rank(item: dict[str, Any]) -> tuple[int, int]:
+                    n = item["name"].lower()
+                    is_discrete = int(
+                        any(k in n for k in ("nvidia", "geforce", "rtx", "gtx", "radeon rx", "arc "))
+                        and not any(k in n for k in ("uhd graphics", "iris", "radeon(tm) graphics"))
+                    )
+                    return (is_discrete, item["vram_mb"])
+
+                return max(candidates, key=_gpu_rank)
         except AttributeError as e:
             logger.error(f"WMI GPU detection failed (attribute error): {e}")
         except RuntimeError as e:
@@ -1048,6 +1180,9 @@ class HardwareDetector:
         # Get accurate refresh rates from CCD API first
         # This properly reports custom resolutions and DSC modes
         ccd_refresh_rates = _get_refresh_rates_ccd()
+        # Hoist NVIDIA global G-SYNC check out of the per-monitor loop so we do
+        # not repeat registry/NVAPI DRS queries for every display.
+        gsync_registry_cache: dict[str, Any] | None = None
 
         try:
             import pywintypes
@@ -1094,18 +1229,22 @@ class HardwareDetector:
                     # CCD API can report incorrect vSyncFreq (base rate ~60Hz) for VRR monitors
                     refresh_rate = legacy_refresh_rate
 
-                    # Only use CCD if it reports a HIGHER value (catches DSC modes)
-                    if active_display_index in ccd_refresh_rates:
-                        ccd_rate = ccd_refresh_rates[active_display_index]
+                    # Only use CCD if it reports a HIGHER value (catches DSC modes).
+                    # Match by GDI device name first when available, falling back
+                    # to active source index for legacy dicts.
+                    ccd_rate = ccd_refresh_rates.get(str(adapter.DeviceName))
+                    if ccd_rate is None:
+                        ccd_rate = ccd_refresh_rates.get(active_display_index)
+                    if ccd_rate is not None:
                         if ccd_rate > legacy_refresh_rate:
                             refresh_rate = ccd_rate
                             logger.debug(
-                                f"Using CCD refresh rate {ccd_rate} Hz for display {active_display_index} "
+                                f"Using CCD refresh rate {ccd_rate} Hz for display {adapter.DeviceName} "
                                 f"(legacy reported lower: {legacy_refresh_rate} Hz)"
                             )
                         else:
                             logger.debug(
-                                f"Using legacy refresh rate {legacy_refresh_rate} Hz for display {active_display_index} "
+                                f"Using legacy refresh rate {legacy_refresh_rate} Hz for display {adapter.DeviceName} "
                                 f"(CCD reported {ccd_rate} Hz - likely VRR base rate)"
                             )
 
@@ -1152,8 +1291,9 @@ class HardwareDetector:
                     # Always run this (not just as fallback) to cross-reference
                     # EDID hardware capability with actual driver configuration.
                     if vrr_info.get("vrr_supported") is not True:
-                        gsync_registry = _detect_gsync_from_nvidia_registry()
-                        if gsync_registry.get("gsync_enabled_globally"):
+                        if gsync_registry_cache is None:
+                            gsync_registry_cache = _detect_gsync_from_nvidia_registry()
+                        if gsync_registry_cache.get("gsync_enabled_globally"):
                             if vrr_info.get("vrr_supported") == "hardware":
                                 # EDID confirmed hardware capability + NVIDIA
                                 # driver has G-SYNC enabled -> promote to confirmed
@@ -1174,12 +1314,11 @@ class HardwareDetector:
 
                     # Method 3: Fall back to heuristics
                     if vrr_info.get("vrr_supported") is None:
-                        # High refresh rate monitors are typically VRR-capable
+                        # High refresh rate monitors (>=120 Hz) are typically VRR-capable;
+                        # avoid false positives on 75 Hz fixed-refresh office monitors.
                         if max_refresh_rate >= 120:
                             vrr_info["vrr_supported"] = "likely"
                             vrr_info["vrr_type"] = "adaptive_sync"
-                        elif max_refresh_rate > 60:
-                            vrr_info["vrr_supported"] = "possible"
                         else:
                             vrr_info["vrr_supported"] = "unknown"
 

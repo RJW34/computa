@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -14,22 +16,43 @@ from abso.core.config_safety import (
 )
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.settings.ow2_config import _get_known_documents_dir
 from abso.settings.value_parsing import parse_bool_like
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
 
 def _get_diablo4_local_prefs_path() -> Path | None:
-    """Return the Diablo IV LocalPrefs.txt path when available."""
+    """Return the Diablo IV LocalPrefs.txt path when available.
+
+    Supports standard ``%USERPROFILE%\\Documents``, OneDrive Known Folder Move,
+    and redirected Windows Documents folders via ``SHGetKnownFolderPath``.
+    """
     import os
 
     userprofile = os.environ.get("USERPROFILE")
     if not userprofile:
         return None
 
-    prefs_path = Path(userprofile) / "Documents" / "Diablo IV" / "LocalPrefs.txt"
-    if prefs_path.is_file():
-        return prefs_path
+    rel = Path("Diablo IV") / "LocalPrefs.txt"
+    for candidate in (
+        Path(userprofile) / "Documents" / rel,
+        Path(userprofile) / "OneDrive" / "Documents" / rel,
+    ):
+        if candidate.is_file():
+            return candidate
+
+    try:
+        real_home = Path.home().resolve()
+        if Path(userprofile).resolve() == real_home:
+            known_docs = _get_known_documents_dir()
+            if known_docs is not None:
+                candidate = known_docs / rel
+                if candidate.is_file():
+                    return candidate
+    except OSError:
+        pass
     return None
 
 
@@ -228,7 +251,7 @@ class Diablo4ConfigHandler(SettingsHandler):
             patched_lines, changed_keys, appended_keys = self._apply_replacements(lines, replacements)
 
             if changed_keys or appended_keys:
-                prefs_path.write_text("\n".join(patched_lines) + "\n", encoding="utf-8")
+                atomic_write_text(prefs_path, "\n".join(patched_lines) + "\n")
                 logger.info(
                     "Updated Diablo IV LocalPrefs.txt: %s (%d changed, %d appended)",
                     prefs_path,
@@ -301,7 +324,26 @@ class Diablo4ConfigHandler(SettingsHandler):
 
         for key, target in requested.items():
             current_value = current.get(key)
-            is_active = bool(current.get("config_found")) and key in current and current_value == target
+            normalized_target = target
+            if key in self.BOOL_SETTINGS:
+                parsed_target = parse_bool_like(target)
+                if parsed_target is not None:
+                    normalized_target = bool(parsed_target)
+            elif key in self.FLOAT_SETTINGS and not isinstance(target, bool):
+                with contextlib.suppress(TypeError, ValueError):
+                    normalized_target = float(target)
+            elif not isinstance(target, bool):
+                with contextlib.suppress(TypeError, ValueError):
+                    normalized_target = int(float(target))
+            if (
+                key in self.FLOAT_SETTINGS
+                and isinstance(current_value, int | float)
+                and isinstance(normalized_target, int | float)
+            ):
+                matches = math.isclose(float(current_value), float(normalized_target), rel_tol=1e-4, abs_tol=1e-4)
+            else:
+                matches = current_value == normalized_target
+            is_active = bool(current.get("config_found")) and key in current and matches
             results["settings"][key] = {
                 "target": target,
                 "current": current_value,
@@ -426,18 +468,25 @@ class Diablo4ConfigHandler(SettingsHandler):
             return None if parsed is None else ("1" if parsed else "0")
 
         if profile_key in self.FLOAT_SETTINGS:
+            if isinstance(value, bool):
+                return None
             try:
                 numeric = float(value)
             except (TypeError, ValueError):
                 return None
-            if numeric < 0:
+            if not math.isfinite(numeric) or numeric < 0:
                 return None
             return f"{numeric:.6f}"
 
+        if isinstance(value, bool):
+            return None
         try:
-            numeric = int(float(value))
+            raw_float = float(value)
         except (TypeError, ValueError):
             return None
+        if not math.isfinite(raw_float):
+            return None
+        numeric = int(raw_float)
 
         if profile_key in {"refresh_rate", "foreground_fps_limit", "background_fps_limit"} and numeric < 0:
             return None

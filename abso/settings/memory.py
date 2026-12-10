@@ -142,25 +142,77 @@ class MemorySettingsHandler(SettingsHandler):
             Dict with 'all_active' bool and details for each setting.
         """
         current = self.detect()
-        results = {"all_active": True, "settings": {}}
+        results: dict[str, Any] = {"all_active": True, "settings": {}}
+        reboot_pending = bool(settings.get("_reboot_pending"))
+        reboot_reasons = [
+            str(r).lower() for r in (settings.get("_reboot_reasons") or []) if r
+        ]
+
+        def _is_reboot_gated(setting_name: str, keywords: tuple[str, ...]) -> bool:
+            if not reboot_pending:
+                return False
+            if not reboot_reasons:
+                return True
+            return any(
+                setting_name in r or any(kw in r for kw in keywords)
+                for r in reboot_reasons
+            )
 
         if "large_system_cache" in settings:
             target = settings["large_system_cache"]
-            is_active = current.get("large_system_cache") == target
-            results["settings"]["large_system_cache"] = {
-                "target": target,
-                "current": current.get("large_system_cache"),
-                "active": is_active,
-            }
-            if not is_active:
+            current_val = current.get("large_system_cache")
+            matches = current_val == target
+            if matches and _is_reboot_gated("large_system_cache", ("largesystemcache", "memory")):
+                results["settings"]["large_system_cache"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": False,
+                    "reboot_required": True,
+                }
                 results["all_active"] = False
+                results.setdefault("pending_reboot_gated_settings", []).append("large_system_cache")
+            else:
+                results["settings"]["large_system_cache"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": matches,
+                }
+                if not matches:
+                    results["all_active"] = False
 
         if "disable_paging_executive" in settings:
             target = settings["disable_paging_executive"]
-            is_active = current.get("disable_paging_executive") == target
-            results["settings"]["disable_paging_executive"] = {
+            current_val = current.get("disable_paging_executive")
+            matches = current_val == target
+            if matches and _is_reboot_gated(
+                "disable_paging_executive", ("disablepagingexecutive", "paging", "memory")
+            ):
+                results["settings"]["disable_paging_executive"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": False,
+                    "reboot_required": True,
+                }
+                results["all_active"] = False
+                results.setdefault("pending_reboot_gated_settings", []).append(
+                    "disable_paging_executive"
+                )
+            else:
+                results["settings"]["disable_paging_executive"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": matches,
+                }
+                if not matches:
+                    results["all_active"] = False
+
+        if "clear_page_file_at_shutdown" in settings:
+            target = settings["clear_page_file_at_shutdown"]
+            current_val = current.get("clear_page_file_at_shutdown")
+            is_active = current_val == target
+            results["settings"]["clear_page_file_at_shutdown"] = {
                 "target": target,
-                "current": current.get("disable_paging_executive"),
+                "current": current_val,
                 "active": is_active,
             }
             if not is_active:

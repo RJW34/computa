@@ -210,9 +210,9 @@ class TestCLILaunchKillset:
         assert "Overwatch.exe" in data["executables"]
         assert data["include_opt_in"] is False
         assert "Medal.exe" in data["resolved"]
-        # OneDrive moved to always-safe in the May 2026 aggressive-sweep
-        # expansion, so it now resolves even without --include-opt-in.
-        assert "OneDrive.exe" in data["resolved"]
+        # OneDrive moved to opt-in (preserving user sync daemons by default).
+        assert "OneDrive.exe" not in data["resolved"]
+        assert "OneDrive.exe" in data["killset"]["opt_in"]
         # Without --include-opt-in the resolved list must NOT contain
         # opt-in-tier images. SearchIndexer stays in opt-in (its absence
         # mid-match would surprise users who rely on instant Start-menu

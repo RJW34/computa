@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import json
 import logging
 import os
 import signal
@@ -22,6 +23,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from abso.utils.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +40,12 @@ REALTIME_PRIORITY_CLASS = 0x00000100
 
 # Process access rights
 PROCESS_QUERY_INFORMATION = 0x0400
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_SET_INFORMATION = 0x0200
+STILL_ACTIVE = 259
+ERROR_INVALID_PARAMETER = 87
+
+_UNSET: Any = object()
 
 # Snapshot flags
 TH32CS_SNAPPROCESS = 0x00000002
@@ -86,12 +94,13 @@ def load_kernel32() -> ctypes.WinDLL:
     ctypes defaults to a C int return/argument. Handles are pointer-sized on
     Win64, so every native boundary needs a prototype.
     """
-    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     signatures = {
         "OpenProcess": (wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]),
         "CloseHandle": (wintypes.BOOL, [wintypes.HANDLE]),
         "GetPriorityClass": (wintypes.DWORD, [wintypes.HANDLE]),
         "SetPriorityClass": (wintypes.BOOL, [wintypes.HANDLE, wintypes.DWORD]),
+        "GetExitCodeProcess": (wintypes.BOOL, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]),
         "GetSystemTimes": (wintypes.BOOL, [ctypes.POINTER(FILETIME)] * 3),
         "GetProcessTimes": (
             wintypes.BOOL, [wintypes.HANDLE] + [ctypes.POINTER(FILETIME)] * 4
@@ -275,6 +284,7 @@ class CpuBalancer:
         is_online: bool = False,
         watchdog_keep_cores: int = 4,
         enable_restraint: bool = True,
+        steer_game: bool = True,
         steer_background_images: Iterable[str] | None = None,
         enable_auto_steer: bool = False,
         auto_steer_process_threshold: int = 4,
@@ -312,6 +322,7 @@ class CpuBalancer:
         # ProBalance restraint can be disabled (steer-only sessions) while the
         # governor still hosts the partition steerer / eco herder / watchdog.
         self._enable_restraint = bool(enable_restraint)
+        self._steer_game = bool(steer_game)
         # Core-partition steering (game -> fast cores, background -> the rest).
         self._steer_background_images = list(steer_background_images or [])
         self._enable_auto_steer = bool(enable_auto_steer)
@@ -349,6 +360,17 @@ class CpuBalancer:
         # CPU time tracking
         self._last_system_times: tuple[int, int, int] | None = None  # idle, kernel, user
         self._last_process_times: dict[int, ProcessCpuSample] = {}
+        self._game_creation_time: int | None = None
+        self._restraint_journal_path: Path | None = (
+            Path(self._steer_journal_path).with_name("restraint_journal.json")
+            if self._steer_journal_path
+            else None
+        )
+        self._eco_journal_path: Path | None = (
+            Path(self._steer_journal_path).with_name("eco_journal.json")
+            if self._steer_journal_path
+            else None
+        )
 
         self._kernel32 = load_kernel32()
         # HWNDs are pointer-sized on Win64 too, so user32 gets prototypes as well.
@@ -415,6 +437,17 @@ class CpuBalancer:
     def _poll_once(self) -> None:
         """Single poll iteration."""
         now = time.monotonic()
+        foreground_pid = self._get_foreground_pid()
+
+        # One toolhelp snapshot per poll shared across restraint, steerer,
+        # auto-steer, EcoQoS herder, and watchdog.
+        need_processes = (
+            self._steerer is not None
+            or self._watchdog_engine is not None
+            or self._eco_herder is not None
+            or bool(self._restrained)
+        )
+        processes: list[tuple[int, str, int]] | None = None
 
         if self._enable_restraint:
             system_cpu = self._get_system_cpu()
@@ -424,19 +457,45 @@ class CpuBalancer:
                     if self._high_cpu_since is None:
                         self._high_cpu_since = now
                     elif (now - self._high_cpu_since) * 1000 >= self._config.trigger_delay_ms:
+                        if processes is None:
+                            processes = self._enumerate_processes()
                         # Sustained high CPU -- find offenders
-                        self._find_and_restrain_offenders()
+                        self._find_and_restrain_offenders(
+                            processes=processes,
+                            foreground_pid=foreground_pid,
+                        )
                 else:
                     self._high_cpu_since = None
 
+                if need_processes and processes is None:
+                    processes = self._enumerate_processes()
                 # Check if restrained processes can be released
-                self._check_releases(now)
+                live_pids = (
+                    {pid for pid, _name, _ppid in processes}
+                    if processes is not None
+                    else None
+                )
+                self._check_releases(now, live_pids=live_pids)
 
-        # One toolhelp snapshot per poll shared by the steerer, auto-steer,
-        # and watchdog (each keeps its own CPU-time store where relevant).
-        processes: list[tuple[int, str, int]] | None = None
-        if self._steerer is not None or self._watchdog_engine is not None:
+        if need_processes and processes is None:
             processes = self._enumerate_processes()
+
+        if processes is not None:
+            live_pids = {pid for pid, _name, _ppid in processes}
+            for store in (
+                self._last_process_times,
+                self._watchdog_cpu_times,
+                self._auto_steer_cpu_times,
+                self._auto_steer_high_since,
+            ):
+                for dead_pid in store.keys() - live_pids:
+                    store.pop(dead_pid, None)
+            # Drop exited PIDs from _restrained so they don't accumulate forever.
+            exited_restrained = [pid for pid in self._restrained if pid not in live_pids]
+            if exited_restrained:
+                for dead_pid in exited_restrained:
+                    self._restrained.pop(dead_pid, None)
+                self._write_restraint_journal()
 
         # Core-partition steering: re-sweep every poll -- CPU Sets are not
         # inherited, so late-spawned game children and background apps are
@@ -453,7 +512,9 @@ class CpuBalancer:
                 logger.debug("Partition sweep failed: %s", exc)
             if self._enable_auto_steer:
                 try:
-                    self._auto_steer_offenders(processes, now)
+                    self._auto_steer_offenders(
+                        processes, now, foreground_pid=foreground_pid
+                    )
                 except Exception as exc:
                     logger.debug("Auto-steer failed: %s", exc)
 
@@ -461,19 +522,34 @@ class CpuBalancer:
         # already-throttled, the game, foreground, and never-eco images).
         if self._eco_herder is not None:
             try:
-                self._eco_herder.herd()
+                if processes is not None:
+                    self._eco_herder.herd(
+                        processes=processes,
+                        foreground_pid=foreground_pid,
+                    )
+                else:
+                    self._eco_herder.herd()
             except Exception as exc:
                 logger.debug("EcoQoS herd failed: %s", exc)
 
         # Tier B: evaluate declarative watchdog rules against live processes.
         if self._watchdog_engine is not None and processes is not None:
             try:
-                self._watchdog_engine.tick(processes)
+                self._watchdog_engine.tick(
+                    processes,
+                    game_pid=self._game_pid,
+                    foreground_pid=foreground_pid,
+                    excluded_images=self._excluded_lower,
+                )
             except Exception as exc:
                 logger.debug("Watchdog tick failed: %s", exc)
 
     def _auto_steer_offenders(
-        self, processes: list[tuple[int, str, int]], now: float
+        self,
+        processes: list[tuple[int, str, int]],
+        now: float,
+        *,
+        foreground_pid: int | None = _UNSET,
     ) -> None:
         """Steer sustained-heavy background processes to the background side.
 
@@ -485,13 +561,14 @@ class CpuBalancer:
         """
         if self._steerer is None or not self._steerer.partition.has_background_side:
             return
+        fg_pid = self._get_foreground_pid() if foreground_pid is _UNSET else foreground_pid
         parent_map = {pid: ppid for pid, _name, ppid in processes}
         game_descendants = self._compute_game_descendants(parent_map)
         already = self._steerer.steered_background_pids
         for pid, name, _ppid in processes:
             if pid in already:
                 continue
-            if self._is_excluded(name, pid, game_descendants):
+            if self._is_excluded(name, pid, game_descendants, foreground_pid=fg_pid):
                 self._auto_steer_high_since.pop(pid, None)
                 continue
             cpu = self._get_process_cpu(pid, times_store=self._auto_steer_cpu_times)
@@ -628,7 +705,12 @@ class CpuBalancer:
         return frozenset(descendants)
 
     def _is_excluded(
-        self, name: str, pid: int, game_descendants: frozenset[int] | None = None
+        self,
+        name: str,
+        pid: int,
+        game_descendants: frozenset[int] | None = None,
+        *,
+        foreground_pid: int | None = _UNSET,
     ) -> bool:
         """Return ``True`` if the process must not be restrained."""
         if name.lower() in self._excluded_lower:
@@ -637,7 +719,8 @@ class CpuBalancer:
             return True
         if game_descendants is not None and pid in game_descendants:
             return True
-        if pid == self._get_foreground_pid():
+        fg_pid = self._get_foreground_pid() if foreground_pid is _UNSET else foreground_pid
+        if pid == fg_pid:
             return True
         return pid <= 4  # System / Idle
 
@@ -645,16 +728,23 @@ class CpuBalancer:
     # Restrain / release
     # ------------------------------------------------------------------
 
-    def _find_and_restrain_offenders(self) -> None:
+    def _find_and_restrain_offenders(
+        self,
+        *,
+        processes: list[tuple[int, str, int]] | None = None,
+        foreground_pid: int | None = _UNSET,
+    ) -> None:
         """Find background processes using too much CPU and lower their priority."""
-        processes = self._enumerate_processes()
+        if processes is None:
+            processes = self._enumerate_processes()
+        fg_pid = self._get_foreground_pid() if foreground_pid is _UNSET else foreground_pid
         live_pids = {pid for pid, _name, _ppid in processes}
         for pid in self._last_process_times.keys() - live_pids:
             del self._last_process_times[pid]
         parent_map = {pid: ppid for pid, _name, ppid in processes}
         game_descendants = self._compute_game_descendants(parent_map)
         for pid, name, _ppid in processes:
-            if self._is_excluded(name, pid, game_descendants):
+            if self._is_excluded(name, pid, game_descendants, foreground_pid=fg_pid):
                 continue
             if pid in self._restrained:
                 continue
@@ -662,6 +752,68 @@ class CpuBalancer:
             cpu = self._get_process_cpu(pid)
             if cpu is not None and cpu >= self._config.process_cpu_threshold:
                 self._restrain(pid, name, cpu)
+
+    def _write_restraint_journal(self) -> None:
+        """Persist currently restrained PIDs so a hard kill can still be recovered."""
+        if self._restraint_journal_path is None:
+            return
+        try:
+            if not self._restrained:
+                self._restraint_journal_path.unlink(missing_ok=True)
+                return
+            payload = {
+                "game_pid": self._game_pid,
+                "restrained": [
+                    {
+                        "pid": info.pid,
+                        "name": info.name,
+                        "original_priority": info.original_priority,
+                        "creation_time": info.creation_time,
+                    }
+                    for info in self._restrained.values()
+                ],
+            }
+            atomic_write_json(self._restraint_journal_path, payload, indent=2)
+        except OSError as exc:
+            logger.debug("Restraint journal write skipped: %s", exc)
+
+    def _recover_stale_restraint_journal(self) -> int:
+        """Restore any priorities stranded by a previous crashed governor."""
+        if self._restraint_journal_path is None or not self._restraint_journal_path.exists():
+            return 0
+        try:
+            data = json.loads(self._restraint_journal_path.read_text(encoding="utf-8-sig"))
+        except (json.JSONDecodeError, OSError):
+            self._restraint_journal_path.unlink(missing_ok=True)
+            return 0
+        entries = data.get("restrained") if isinstance(data, dict) else None
+        recovered = 0
+        if isinstance(entries, list):
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                pid = item.get("pid")
+                orig = item.get("original_priority")
+                saved_ctime = item.get("creation_time")
+                if not isinstance(pid, int) or not isinstance(orig, int):
+                    continue
+                handle = self._kernel32.OpenProcess(
+                    PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, False, pid
+                )
+                if not handle:
+                    continue
+                try:
+                    counters = self._read_process_times(handle)
+                    if counters is None or (saved_ctime is not None and counters[0] != saved_ctime):
+                        continue
+                    if self._kernel32.GetPriorityClass(handle) != BELOW_NORMAL_PRIORITY_CLASS:
+                        continue
+                    if self._kernel32.SetPriorityClass(handle, orig):
+                        recovered += 1
+                finally:
+                    self._kernel32.CloseHandle(handle)
+        self._restraint_journal_path.unlink(missing_ok=True)
+        return recovered
 
     def _restrain(self, pid: int, name: str, cpu: float) -> None:
         """Lower a process's priority to ``BELOW_NORMAL_PRIORITY_CLASS``."""
@@ -688,6 +840,7 @@ class CpuBalancer:
                     cpu_percent=cpu,
                     creation_time=counters[0],
                 )
+                self._write_restraint_journal()
                 self._events.append(BalancerEvent(
                     timestamp=time.time(),
                     action="restrain",
@@ -702,28 +855,44 @@ class CpuBalancer:
         finally:
             self._kernel32.CloseHandle(handle)
 
-    def _check_releases(self, now: float) -> None:
+    def _release_threshold(self) -> float:
+        """Return hysteresis CPU % below which a restrained process is released."""
+        threshold = float(self._config.process_cpu_threshold)
+        return max(1.0, min(threshold * 0.75, threshold - 2.0))
+
+    def _check_releases(self, now: float, *, live_pids: set[int] | None = None) -> None:
         """Release restrained processes whose duration has elapsed and CPU calmed."""
-        to_release: list[int] = []
-        for pid, info in self._restrained.items():
+        release_below = self._release_threshold()
+        to_release: list[tuple[int, bool]] = []
+        for pid, info in list(self._restrained.items()):
+            if live_pids is not None and pid not in live_pids:
+                to_release.append((pid, True))
+                continue
             elapsed_ms = (now - info.restrained_at) * 1000
             if elapsed_ms < self._config.restraint_duration_ms:
                 continue
             cpu = self._get_process_cpu(pid)
             if cpu is None:
-                # Process exited
-                to_release.append(pid)
-            elif cpu < 10.0:
-                to_release.append(pid)
+                # Process exited or first sample after elapsed wait
+                exited = live_pids is not None and pid not in live_pids
+                if exited:
+                    to_release.append((pid, True))
+            elif cpu < release_below:
+                to_release.append((pid, False))
 
-        for pid in to_release:
-            self._release(pid)
+        for pid, exited in to_release:
+            if exited:
+                self._restrained.pop(pid, None)
+                self._write_restraint_journal()
+            else:
+                self._release(pid)
 
     def _release(self, pid: int) -> None:
         """Restore a process's original priority class."""
         info = self._restrained.get(pid)
         if info is None:
             return
+        ctypes.set_last_error(0)
         handle = self._kernel32.OpenProcess(
             PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, False, pid
         )
@@ -736,6 +905,7 @@ class CpuBalancer:
                     # The original exited and its PID now belongs to another
                     # process. Never restore our stale priority onto that app.
                     self._restrained.pop(pid, None)
+                    self._write_restraint_journal()
                     return
                 current = self._kernel32.GetPriorityClass(handle)
                 if current == 0:
@@ -743,6 +913,7 @@ class CpuBalancer:
                 if current != BELOW_NORMAL_PRIORITY_CLASS:
                     # Respect a later change made by the user or application.
                     self._restrained.pop(pid, None)
+                    self._write_restraint_journal()
                     return
                 if not self._kernel32.SetPriorityClass(handle, info.original_priority):
                     logger.warning("Failed restoring priority for %s (PID %d)", info.name, pid)
@@ -754,9 +925,14 @@ class CpuBalancer:
             finally:
                 self._kernel32.CloseHandle(handle)
         else:
-            # Access failure is not proof of a successful restore or exit.
+            if ctypes.get_last_error() == ERROR_INVALID_PARAMETER:
+                # Process no longer exists; clean up tracking state.
+                self._restrained.pop(pid, None)
+                self._write_restraint_journal()
+            # Other access failures are not proof of a successful restore or exit.
             return
         self._restrained.pop(pid, None)
+        self._write_restraint_journal()
         self._events.append(BalancerEvent(
             timestamp=time.time(),
             action="release",
@@ -780,6 +956,11 @@ class CpuBalancer:
         A failure here must never break the core restraint loop, so every step
         is exception-isolated. No-ops entirely when the flags are off.
         """
+        try:
+            self._recover_stale_restraint_journal()
+        except Exception as exc:
+            logger.debug("Stale restraint-journal recovery failed: %s", exc)
+
         if self._enable_cpu_sets or self._steer_background_images:
             try:
                 from abso.core import cpu_sets, partition_steer
@@ -806,7 +987,11 @@ class CpuBalancer:
                         i for i in self._eco_images if i.lower() not in steered
                     ]
                 self._steerer = partition_steer.PartitionSteerer(
-                    self._game_pid, partition, images, journal_path=journal
+                    self._game_pid,
+                    partition,
+                    images,
+                    journal_path=journal,
+                    steer_game=self._steer_game,
                 )
                 self._steerer.sweep(self._enumerate_processes())
                 logger.info(
@@ -825,7 +1010,16 @@ class CpuBalancer:
             try:
                 from abso.core.efficiency_mode import EcoQosHerder
 
-                self._eco_herder = EcoQosHerder(self._game_pid, self._eco_images)
+                if self._eco_journal_path is not None:
+                    try:
+                        EcoQosHerder.recover_stale_journal(self._eco_journal_path)
+                    except Exception as exc:
+                        logger.debug("Stale EcoQoS-journal recovery failed: %s", exc)
+                self._eco_herder = EcoQosHerder(
+                    self._game_pid,
+                    self._eco_images,
+                    journal_path=self._eco_journal_path,
+                )
                 logger.info(
                     "EcoQoS herding enabled for %d background image(s)",
                     len(self._eco_images),
@@ -847,6 +1041,8 @@ class CpuBalancer:
                     ),
                     ram_sampler=proc_actions.get_working_set_mb,
                     priority_sampler=proc_actions.get_priority_class,
+                    protected_images=self._excluded_lower,
+                    game_pid=self._game_pid,
                 )
                 logger.info(
                     "Watchdog engine active with %d rule(s)%s",
@@ -892,14 +1088,33 @@ class CpuBalancer:
     # ------------------------------------------------------------------
 
     def _is_game_running(self) -> bool:
-        """Return ``True`` if the game process is still alive."""
+        """Return ``True`` if the game process is still alive (anti-cheat safe).
+
+        Uses ``PROCESS_QUERY_LIMITED_INFORMATION`` (0x1000) + ``GetExitCodeProcess``
+        and verifies ``creation_time`` so anti-cheat drivers stripping full
+        ``PROCESS_QUERY_INFORMATION`` (0x0400) do not terminate the governor on
+        poll #1, and PID reuse after game exit is detected promptly.
+        """
         handle = self._kernel32.OpenProcess(
-            PROCESS_QUERY_INFORMATION, False, self._game_pid
+            PROCESS_QUERY_LIMITED_INFORMATION, False, self._game_pid
         )
-        if handle:
-            self._kernel32.CloseHandle(handle)
+        if not handle:
+            return False
+        try:
+            exit_code = wintypes.DWORD(0)
+            if not self._kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            if int(exit_code.value) != STILL_ACTIVE:
+                return False
+            counters = self._read_process_times(handle)
+            if counters is not None:
+                if self._game_creation_time is None:
+                    self._game_creation_time = counters[0]
+                elif counters[0] != self._game_creation_time:
+                    return False
             return True
-        return False
+        finally:
+            self._kernel32.CloseHandle(handle)
 
 
 # ---------------------------------------------------------------------------
@@ -1011,7 +1226,7 @@ def _resolve_partition(*, steer_flag: bool, profile_id: str | None) -> dict[str,
         logger.debug("Could not resolve profile partition policy: %s", exc)
 
     enable_game_side = policy in ("game_only", "full")
-    background_allowed = policy == "full" or bool(steer_flag)
+    background_allowed = policy in ("full", "background_only") or bool(steer_flag)
 
     auto_steer_default = True
     threshold = 4
@@ -1051,7 +1266,8 @@ def _resolve_partition(*, steer_flag: bool, profile_id: str | None) -> dict[str,
             deduped.append(image)
 
     return {
-        "enable_cpu_sets": enable_game_side,
+        "enable_cpu_sets": enable_game_side or background_allowed,
+        "steer_game": enable_game_side,
         "steer_background_images": deduped if background_allowed else [],
         "enable_auto_steer": background_allowed and auto_steer_default,
         "auto_steer_process_threshold": threshold,

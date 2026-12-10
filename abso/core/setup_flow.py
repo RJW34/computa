@@ -156,10 +156,16 @@ def build_setup_plan() -> dict[str, Any]:
 
     try:
         from abso.core.kb_checker import check_problematic_kbs, get_installed_kbs
+        from abso.utils.os_release import detect_os_release
 
+        release = detect_os_release()
+        build_revision = release.build_revision if release.build else None
         plan["problematic_kbs"] = [
             {"kb_id": kb.kb_id, "title": kb.title, "affected": kb.affected}
-            for kb in check_problematic_kbs(get_installed_kbs())
+            for kb in check_problematic_kbs(
+                get_installed_kbs(),
+                build_revision=build_revision,
+            )
         ]
     except Exception as e:
         logger.warning(f"Setup plan KB check failed: {e}")
@@ -215,6 +221,15 @@ _STEP_LABELS = {
 }
 
 
+def _has_survey_preferences(options: UnattendedOptions) -> bool:
+    return bool(
+        options.games
+        or options.hdr is not None
+        or options.vrr is not None
+        or options.capture is not None
+    )
+
+
 def _planned_steps(options: UnattendedOptions) -> list[str]:
     steps = ["tray_assets"]
     if options.create_config:
@@ -223,7 +238,7 @@ def _planned_steps(options: UnattendedOptions) -> list[str]:
         steps.append("baseline")
     if options.remove_kbs:
         steps.append("windows_updates")
-    if options.games:
+    if _has_survey_preferences(options):
         steps.append("preferences")
     if options.tray_autostart:
         steps.append("tray_autostart")
@@ -251,7 +266,7 @@ def _compute_hidden_profiles(
         if not p.get("tray_visible", True):
             continue
         group = p.get("tray_group") or p["id"]
-        if group != "productivity" and group not in selected:
+        if selected and group != "productivity" and group not in selected:
             hidden.append(p["id"])
             continue
         if hdr is False and p.get("requires_hdr_display"):
@@ -413,9 +428,11 @@ def run_unattended_setup(
 
     # 5) Survey preferences: tune the tray to the games/display the user
     # actually has, via the tray's per-machine hiddenProfiles curation.
-    if options.games:
+    if _has_survey_preferences(options):
         step("preferences", "running")
         try:
+            from abso.utils.atomic_io import atomic_write_json
+
             hidden = _compute_hidden_profiles(
                 options.games, options.hdr, options.vrr, options.capture
             )
@@ -424,7 +441,7 @@ def run_unattended_setup(
             tray_config: dict[str, Any] = {}
             if config_path.exists():
                 try:
-                    loaded = json.loads(config_path.read_text(encoding="utf-8"))
+                    loaded = json.loads(config_path.read_text(encoding="utf-8-sig"))
                     if isinstance(loaded, dict):
                         tray_config = loaded
                 except Exception:
@@ -437,10 +454,11 @@ def run_unattended_setup(
                 "capture": options.capture,
                 "collectedAt": datetime.now().isoformat(),
             }
-            tmp = config_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(tray_config, indent=2), encoding="utf-8")
-            os.replace(tmp, config_path)
-            summary.append(f"Tray tuned to your games ({len(options.games)} selected)")
+            atomic_write_json(config_path, tray_config, indent=2)
+            if options.games:
+                summary.append(f"Tray tuned to your games ({len(options.games)} selected)")
+            else:
+                summary.append("Tray tuned to your display preferences")
             step("preferences", "ok", f"{len(hidden)} profile variants hidden")
         except Exception as e:
             success = False
@@ -473,17 +491,20 @@ def run_unattended_setup(
         existing: dict[str, Any] = {}
         if state_file.exists():
             try:
-                loaded = json.loads(state_file.read_text(encoding="utf-8"))
+                loaded = json.loads(state_file.read_text(encoding="utf-8-sig"))
                 if isinstance(loaded, dict):
                     existing = loaded
             except Exception:
                 existing = {}
 
+        merged_reasons = list(dict.fromkeys(
+            list(existing.get("reboot_reasons") or []) + list(reboot_reasons)
+        ))
         state = {
             "current_profile": existing.get("current_profile"),
             "applied_at": existing.get("applied_at"),
             "reboot_pending": bool(existing.get("reboot_pending")) or needs_reboot,
-            "reboot_reasons": list(existing.get("reboot_reasons") or []) + reboot_reasons,
+            "reboot_reasons": merged_reasons,
             "setup_completed": True,
             "baseline_backup_id": baseline_id or existing.get("baseline_backup_id"),
         }

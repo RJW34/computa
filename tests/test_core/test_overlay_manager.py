@@ -43,8 +43,9 @@ def test_overlay_manager_uses_shared_overlay_policy() -> None:
     assert OverlayManager.OVERLAY_PROCESS_MAP is OVERLAY_PROCESS_MAP
 
 
+@patch("abso.core.overlay_manager.proc_actions.snapshot_running_processes", return_value=None)
 @patch("abso.core.overlay_manager.subprocess.run")
-def test_process_running_uses_exact_tasklist_image_name(mock_subprocess_run) -> None:
+def test_process_running_uses_exact_tasklist_image_name(mock_subprocess_run, _mock_snap) -> None:
     mock_subprocess_run.return_value.returncode = 0
     mock_subprocess_run.return_value.stdout = (
         '"xdiscordhookhelper64.exe","1111","Console","1","10000 K"\n'

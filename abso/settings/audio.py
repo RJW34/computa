@@ -161,7 +161,10 @@ class AudioSettingsHandler(SettingsHandler):
             return None
 
         try:
-            # Find the default device by looking for DeviceState = 1 (active)
+            # Find active render devices (DeviceState = 1). When multiple
+            # endpoints are active, tie-break using Role:0 (default playback
+            # endpoint FILETIME) so monitor HDMI audio doesn't shadow a headset.
+            active_paths: list[str] = []
             i = 0
             while True:
                 try:
@@ -176,31 +179,9 @@ class AudioSettingsHandler(SettingsHandler):
                             winreg.KEY_READ
                         )
                         try:
-                            # Check if device is active (DeviceState = 1)
                             state = winreg.QueryValueEx(device_key, "DeviceState")[0]
                             if state == 1:  # Active device
-                                # Check FxProperties for DisableAllEnhancements
-                                try:
-                                    fx_key = winreg.OpenKey(
-                                        winreg.HKEY_LOCAL_MACHINE,
-                                        f"{device_path}\\FxProperties",
-                                        0,
-                                        winreg.KEY_READ
-                                    )
-                                    try:
-                                        disabled = winreg.QueryValueEx(
-                                            fx_key, "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
-                                        )[0]
-                                        # Value of 1 means enhancements are disabled
-                                        return disabled == 1
-                                    except FileNotFoundError:
-                                        # Key exists but value doesn't - enhancements are enabled
-                                        return False
-                                    finally:
-                                        winreg.CloseKey(fx_key)
-                                except FileNotFoundError:
-                                    # No FxProperties key - enhancements are enabled (default)
-                                    return False
+                                active_paths.append(device_path)
                         finally:
                             winreg.CloseKey(device_key)
                     except (FileNotFoundError, PermissionError, OSError):
@@ -208,13 +189,59 @@ class AudioSettingsHandler(SettingsHandler):
 
                     i += 1
                 except OSError:
-                    # No more subkeys
                     break
         finally:
             winreg.CloseKey(render_key)
 
-        # Could not find an active device
-        return None
+        if not active_paths:
+            return None
+
+        best_path = active_paths[0]
+        if len(active_paths) > 1:
+            best_role_ts = -1
+            for candidate_path in active_paths:
+                role_ts = 0
+                try:
+                    device_key = winreg.OpenKey(
+                        winreg.HKEY_LOCAL_MACHINE,
+                        candidate_path,
+                        0,
+                        winreg.KEY_READ,
+                    )
+                    try:
+                        role_raw = winreg.QueryValueEx(device_key, "Role:0")[0]
+                        if isinstance(role_raw, bytes) and len(role_raw) >= 8:
+                            role_ts = int.from_bytes(role_raw[:8], "little")
+                    except (FileNotFoundError, OSError, TypeError, ValueError):
+                        role_ts = 0
+                    finally:
+                        winreg.CloseKey(device_key)
+                except (FileNotFoundError, PermissionError, OSError):
+                    role_ts = 0
+                if role_ts > best_role_ts:
+                    best_role_ts = role_ts
+                    best_path = candidate_path
+
+        try:
+            fx_key = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                f"{best_path}\\FxProperties",
+                0,
+                winreg.KEY_READ,
+            )
+            try:
+                disabled = winreg.QueryValueEx(
+                    fx_key, "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+                )[0]
+                return disabled == 1
+            except FileNotFoundError:
+                return False
+            finally:
+                winreg.CloseKey(fx_key)
+        except FileNotFoundError:
+            return False
+        except (PermissionError, OSError):
+            return None
 
     def _get_audio_priority(self) -> str | None:
         """Get audio service scheduling priority."""
@@ -293,10 +320,10 @@ class AudioSettingsHandler(SettingsHandler):
                 winreg.KEY_READ,
             )
         except FileNotFoundError:
-            return {"key_exists": False, "values": values}
+            return {"key_exists": False, "readable": True, "values": values}
         except OSError as e:
             logger.debug(f"Cannot read audio task key: {e}")
-            return {"key_exists": False, "values": values}
+            return {"key_exists": False, "readable": False, "values": values}
 
         try:
             for name, _ in self._MANAGED_AUDIO_VALUES:
@@ -304,7 +331,7 @@ class AudioSettingsHandler(SettingsHandler):
                     values[name] = winreg.QueryValueEx(key, name)[0]
                 except FileNotFoundError:
                     values[name] = None
-            return {"key_exists": True, "values": values}
+            return {"key_exists": True, "readable": True, "values": values}
         finally:
             winreg.CloseKey(key)
 
@@ -313,9 +340,12 @@ class AudioSettingsHandler(SettingsHandler):
 
         Each managed value present at backup time is written back; any value
         that was absent is deleted so ABSO-injected values do not survive a
-        rollback. If the Audio task key does not exist there is nothing ABSO
-        could have changed, so the restore is a no-op.
+        rollback. If the Audio task key does not exist or the backup snapshot
+        was unreadable (``readable: False``), skip destructive deletion.
         """
+        if state.get("readable") is False:
+            logger.warning("Audio task backup snapshot was unreadable; skipping restore")
+            return True
         captured: dict[str, Any] = state.get("values") or {}
         try:
             key = winreg.OpenKey(

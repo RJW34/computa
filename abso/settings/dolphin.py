@@ -51,7 +51,9 @@ from abso.core.config_safety import (
     restore_managed_key_lines,
     write_config_text,
 )
+from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +86,8 @@ class DolphinConfigHandler(SettingsHandler):
     """
 
     def __init__(self) -> None:
-        self.slippi_base = Path(os.environ["APPDATA"]) / "Slippi Launcher" / "netplay"
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        self.slippi_base = Path(appdata) / "Slippi Launcher" / "netplay"
         self.config_dir = self.slippi_base / "User" / "Config"
         self.gfx_ini = self.config_dir / "GFX.ini"
         self.dolphin_ini = self.config_dir / "Dolphin.ini"
@@ -240,36 +243,45 @@ class DolphinConfigHandler(SettingsHandler):
             return "mainline"
         return "unknown"
 
-    def _extract_value(self, content: str, key: str) -> str | None:
-        """Extract a value from INI content."""
-        match = re.search(rf"^{key}\s*=\s*(.+)$", content, re.MULTILINE)
+    def _extract_value(self, content: str, key: str, section: str | None = None) -> str | None:
+        """Extract a value from INI content, optionally scoped to ``[section]``."""
+        if section is not None:
+            lines = content.splitlines(keepends=True)
+            bounds = find_ini_section_bounds(lines, section)
+            if bounds is None:
+                return None
+            scoped = "".join(lines[bounds[0]:bounds[1]])
+            match = re.search(rf"^{re.escape(key)}\s*=\s*(.+)$", scoped, re.MULTILINE)
+            return match.group(1).strip() if match else None
+        match = re.search(rf"^{re.escape(key)}\s*=\s*(.+)$", content, re.MULTILINE)
         return match.group(1).strip() if match else None
 
     def _replace_value(self, content: str, key: str, old_value: str, new_value: str) -> str:
-        """Replace a value in INI content."""
-        pattern = rf"^({key}\s*=\s*){re.escape(old_value)}$"
-        return re.sub(pattern, rf"\g<1>{new_value}", content, flags=re.MULTILINE)
+        """Replace a value in INI content safely without backreference injection."""
+        pattern = rf"^({re.escape(key)}\s*=\s*){re.escape(old_value)}$"
+        return re.sub(pattern, lambda m: f"{m.group(1)}{new_value}", content, flags=re.MULTILINE)
 
     def _upsert_value(self, content: str, section: str, key: str, value: str) -> tuple[str, str | None, bool]:
-        """Update key value if present, otherwise insert it into section."""
-        current = self._extract_value(content, key)
-        if current is not None:
-            if current == value:
-                return content, current, False
-            updated = self._replace_value(content, key, current, value)
-            return updated, current, True
-
-        section_pattern = rf"(?ms)^(\[{re.escape(section)}\]\s*\n)(.*?)(?=^\[|\Z)"
-        section_match = re.search(section_pattern, content)
-        if section_match:
-            body = section_match.group(2)
-            if body and not body.endswith("\n"):
-                body += "\n"
-            body += f"{key} = {value}\n"
-            updated = content[:section_match.start(2)] + body + content[section_match.end(2):]
+        """Update key value inside ``[section]`` if present, otherwise insert it into section."""
+        lines = content.splitlines(keepends=True)
+        bounds = find_ini_section_bounds(lines, section)
+        if bounds is not None:
+            start, end = bounds
+            section_body = "".join(lines[start:end])
+            current = self._extract_value(section_body, key)
+            if current is not None:
+                if current == value:
+                    return content, current, False
+                updated_body = self._replace_value(section_body, key, current, value)
+                updated = "".join(lines[:start]) + updated_body + "".join(lines[end:])
+                return updated, current, True
+            if section_body and not section_body.endswith("\n"):
+                section_body += "\n"
+            section_body += f"{key} = {value}\n"
+            updated = "".join(lines[:start]) + section_body + "".join(lines[end:])
             return updated, None, True
 
-        suffix = "" if content.endswith("\n") else "\n"
+        suffix = "" if not content or content.endswith("\n") else "\n"
         updated = f"{content}{suffix}\n[{section}]\n{key} = {value}\n"
         return updated, None, True
 
@@ -310,7 +322,7 @@ class DolphinConfigHandler(SettingsHandler):
                         modified = True
 
                 if modified:
-                    self.gfx_ini.write_text(content, encoding="utf-8")
+                    atomic_write_text(self.gfx_ini, content)
 
             except OSError as e:
                 errors.append(f"GFX.ini: {e}")
@@ -333,7 +345,7 @@ class DolphinConfigHandler(SettingsHandler):
                         modified = True
 
                 if modified:
-                    self.dolphin_ini.write_text(content, encoding="utf-8")
+                    atomic_write_text(self.dolphin_ini, content)
 
             except OSError as e:
                 errors.append(f"Dolphin.ini: {e}")
@@ -381,15 +393,14 @@ class DolphinConfigHandler(SettingsHandler):
             "changes": changes_made,
         }
 
-    def audit(self) -> list[dict[str, Any]]:
+    def audit(self) -> list[Issue]:
         """Audit Dolphin config for latency issues.
 
         Driven off ``AUDIT_RULES`` so every managed key is either checked or
-        explicitly waived in ``UNAUDITED_KEYS``. The previous hand-written form
-        silently skipped the smooth-presentation key, so a changed value went
-        unnoticed by the audit.
+        explicitly waived in ``UNAUDITED_KEYS``. Returns standard ``Issue``
+        instances matching the ``SettingsHandler.audit()`` contract.
         """
-        issues: list[dict[str, Any]] = []
+        issues: list[Issue] = []
         detection = self.detect()
 
         if not detection["slippi_installed"]:
@@ -405,13 +416,19 @@ class DolphinConfigHandler(SettingsHandler):
             # absent key is not evidence of a wrong setting.
             if value is None or value == rule.expected:
                 continue
-            issues.append({
-                "severity": rule.severity,
-                "setting": ini_key,
-                "current": value,
-                "recommended": rule.expected,
-                "reason": rule.reason,
-            })
+            severity: Literal["critical", "warning", "info"] = (
+                rule.severity if rule.severity in ("critical", "warning", "info") else "warning"  # type: ignore[assignment]
+            )
+            issues.append(
+                Issue(
+                    title=f"Dolphin {ini_key} is {value}",
+                    severity=severity,
+                    current_value=str(value),
+                    optimal_value=str(rule.expected),
+                    explanation=rule.reason,
+                    category="dolphin",
+                )
+            )
 
         return issues
 

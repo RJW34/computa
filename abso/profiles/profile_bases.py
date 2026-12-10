@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from abso.profiles.base import BaseProfile
 from abso.settings.registry import (
-    WIN32_PRIORITY_GAMING_OFFLINE,
     WIN32_PRIORITY_GAMING_ONLINE,
 )
 
@@ -16,10 +15,10 @@ if TYPE_CHECKING:
     from abso.settings.base import SettingsHandler
 
 
-# Optional aesthetic desaturation used by existing SDR lanes. A fixed DVC
-# value is not an sRGB gamut transform and cannot calibrate an unknown panel.
-# Retained for compatibility; HDR variants use the neutral value instead.
-SDR_WIDE_GAMUT_VIBRANCE = 45
+# Neutral vibrance (50 = driver default, no artificial desaturation).
+# Fixed DVC values cannot calibrate an unknown monitor panel; users who want
+# per-panel compensation can configure ``color.digital_vibrance`` in abso.yaml.
+SDR_WIDE_GAMUT_VIBRANCE = 50
 NEUTRAL_VIBRANCE = 50
 
 
@@ -455,7 +454,6 @@ class Rivals2BaseProfile(BaseProfile):
             "MouseSettingsHandler": {
                 "disable_acceleration": True,
                 "set_linear_curve": True,
-                "mouse_sensitivity": 10,
             },
             "GraphicsSettingsHandler": {
                 "disable_global_fso": True,
@@ -473,8 +471,7 @@ class Rivals2BaseProfile(BaseProfile):
                 "strategy": None,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": SDR_WIDE_GAMUT_VIBRANCE,
+                "digital_vibrance": NEUTRAL_VIBRANCE,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -494,6 +491,7 @@ class Rivals2BaseProfile(BaseProfile):
 
     def get_settings(self, handler_name: str) -> dict[str, Any]:
         return merged_handler_settings(self, handler_name)
+
 
     def _rivals2_overlay_guidance(self) -> list[dict[str, str]]:
         """NVIDIA App overlay warning shared by every Rivals 2 lane."""
@@ -641,7 +639,7 @@ class EmulatorLatencyBaseProfile(BaseProfile):
                 "disable_core_parking": True,
             },
             "RegistrySettingsHandler": {
-                "win32_priority_separation": WIN32_PRIORITY_GAMING_OFFLINE,
+                "win32_priority_separation": WIN32_PRIORITY_GAMING_ONLINE,
                 "game_priority": {
                     "priority": 6,
                     "scheduling_category": "High",
@@ -655,7 +653,6 @@ class EmulatorLatencyBaseProfile(BaseProfile):
             "MouseSettingsHandler": {
                 "disable_acceleration": True,
                 "set_linear_curve": True,
-                "mouse_sensitivity": 10,
             },
             "GraphicsSettingsHandler": {
                 "disable_global_fso": True,
@@ -674,8 +671,7 @@ class EmulatorLatencyBaseProfile(BaseProfile):
                 "strategy": None,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": SDR_WIDE_GAMUT_VIBRANCE,
+                "digital_vibrance": NEUTRAL_VIBRANCE,
                 "show_osd_guidance": True,
                 "game_type": "emulator",
             },
@@ -695,6 +691,7 @@ class EmulatorLatencyBaseProfile(BaseProfile):
 
     def get_settings(self, handler_name: str) -> dict[str, Any]:
         return merged_handler_settings(self, handler_name)
+
 
 
 class WebGLBaseProfile(BaseProfile):
@@ -751,8 +748,7 @@ class WebGLBaseProfile(BaseProfile):
                 "io_priority": 2,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": SDR_WIDE_GAMUT_VIBRANCE,
+                "digital_vibrance": NEUTRAL_VIBRANCE,
                 "show_osd_guidance": True,
                 "game_type": "casual",
             },
@@ -772,6 +768,7 @@ class WebGLBaseProfile(BaseProfile):
 
     def get_settings(self, handler_name: str) -> dict[str, Any]:
         return merged_handler_settings(self, handler_name)
+
 
 
 class ReflexShooterBaseProfile(BaseProfile):
@@ -868,7 +865,7 @@ class ReflexShooterBaseProfile(BaseProfile):
                 "disable_core_parking": True,
             },
             "RegistrySettingsHandler": {
-                "win32_priority_separation": WIN32_PRIORITY_GAMING_OFFLINE,
+                "win32_priority_separation": WIN32_PRIORITY_GAMING_ONLINE,
                 "game_priority": {
                     "priority": 6,
                     "scheduling_category": "High",
@@ -885,7 +882,6 @@ class ReflexShooterBaseProfile(BaseProfile):
             "MouseSettingsHandler": {
                 "disable_acceleration": True,
                 "set_linear_curve": True,
-                "mouse_sensitivity": 10,
             },
             "GraphicsSettingsHandler": {
                 "disable_global_fso": True,
@@ -901,8 +897,7 @@ class ReflexShooterBaseProfile(BaseProfile):
                 "strategy": None,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": SDR_WIDE_GAMUT_VIBRANCE,
+                "digital_vibrance": NEUTRAL_VIBRANCE,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -916,6 +911,89 @@ class ReflexShooterBaseProfile(BaseProfile):
             add_legacy_system_tweaks(settings)
 
         return settings
+
+    def _settings_overrides(self) -> dict[str, dict[str, Any]]:
+        return {}
+
+    def get_settings(self, handler_name: str) -> dict[str, Any]:
+        return merged_handler_settings(self, handler_name)
+
+
+class CompetitiveFpsBaseProfile(BaseProfile):
+    """Game-agnostic base for competitive FPS / action profiles.
+
+    Unlike ``Rivals2BaseProfile``, this base does not attach Rivals 2 config
+    handlers, Rivals 2 executable hints, or Rivals 2 DRS/FSO bindings. User
+    YAML profiles choosing ``base: competitive_fps`` inherit a clean,
+    hardware-calibrated gaming stack.
+    """
+
+    @property
+    def is_online_profile(self) -> bool:
+        return True
+
+    @property
+    def xbox_mode(self) -> Literal["off", "on", "leave"]:
+        return "off"
+
+    @property
+    def ai_agents(self) -> Literal["off", "on", "leave"]:
+        return "off"
+
+    def get_handlers(self) -> list[SettingsHandler]:
+        return build_standard_handlers(
+            self,
+            include_mouse=True,
+            include_cpu_affinity=True,
+        )
+
+    def _base_settings(self) -> dict[str, dict[str, Any]]:
+        settings: dict[str, dict[str, Any]] = {
+            "WindowsSettingsHandler": {
+                "game_mode": True,
+                "game_bar": False,
+                "game_dvr": False,
+                "hags": True,
+                "hdr": False,
+                "auto_hdr": False,
+                "windowed_optimizations": False,
+                "vrr_optimize": False,
+                "max_refresh_rate": True,
+            },
+            "PowerSettingsHandler": {},
+            "RegistrySettingsHandler": {},
+            "NetworkSettingsHandler": {
+                "disable_nagle": False,
+                "preset": "default",
+            },
+            "MouseSettingsHandler": {
+                "disable_acceleration": True,
+                "set_linear_curve": True,
+            },
+            "GraphicsSettingsHandler": {
+                "disable_global_fso": False,
+            },
+            "ProcessPriorityHandler": {
+                "cpu_priority": 2,
+                "io_priority": 2,
+            },
+            "CpuAffinityHandler": {
+                "strategy": None,
+            },
+            "ColorProfileSettingsHandler": {
+                "digital_vibrance": NEUTRAL_VIBRANCE,
+                "show_osd_guidance": True,
+                "game_type": "competitive_fps",
+            },
+            "DisplayColorRangeHandler": {
+                "dynamic_range": "full",
+            },
+        }
+
+        if self.include_legacy_tweaks:
+            add_legacy_system_tweaks(settings)
+
+        return preserve_baseline_system_policy(settings)
 
     def _settings_overrides(self) -> dict[str, dict[str, Any]]:
         return {}

@@ -17,9 +17,9 @@ export interface GameArt {
 
 const DEFAULT_ART: GameArt = {
   key: 'default',
-  name: 'ABSO',
-  shortName: 'ABSO',
-  mark: 'A',
+  name: 'computa',
+  shortName: 'computa',
+  mark: 'CP',
   eyebrow: 'PROFILE',
   accent: '#7dd3fc',
   accent2: '#f59e0b',
@@ -149,22 +149,70 @@ const GAME_ART: Record<string, GameArt> = {
     ink: '#faf5ff',
     surface: '#191124',
   },
+  'counter-strike-2': {
+    key: 'counter-strike-2',
+    name: 'Counter-Strike 2',
+    shortName: 'CS2',
+    mark: 'CS2',
+    eyebrow: 'TACTICAL FPS',
+    accent: '#f59e0b',
+    accent2: '#38bdf8',
+    ink: '#fffbeb',
+    surface: '#1e190c',
+  },
+  'rocket-league': {
+    key: 'rocket-league',
+    name: 'Rocket League',
+    shortName: 'Rocket League',
+    mark: 'RL',
+    eyebrow: 'ARENA',
+    accent: '#38bdf8',
+    accent2: '#fb923c',
+    ink: '#eff6ff',
+    surface: '#0e1b2c',
+  },
+  'melee-unlocked': {
+    key: 'melee-unlocked',
+    name: 'Melee Unlocked (Dolphin)',
+    shortName: 'Melee',
+    mark: 'MU',
+    eyebrow: 'FIGHTING',
+    accent: '#67e8f9',
+    accent2: '#a78bfa',
+    ink: '#ecfeff',
+    surface: '#13192b',
+  },
+  gaming: {
+    key: 'gaming',
+    name: 'Generic Gaming',
+    shortName: 'Gaming',
+    mark: 'GM',
+    eyebrow: 'GENERIC',
+    accent: '#00f5d4',
+    accent2: '#38bdf8',
+    ink: '#ecfeff',
+    surface: '#0a1f24',
+  },
 };
 
 export function getGameKeyFromProfile(profile?: Pick<Profile, 'id' | 'tray_group'> | null): string {
   const id = profile?.tray_group || profile?.id || '';
 
   if (id.startsWith('slippi-melee')) return 'slippi-melee';
+  if (id.startsWith('melee-unlocked')) return 'melee-unlocked';
   if (id.startsWith('rivals2')) return 'rivals2';
   if (id.startsWith('diablo4')) return 'diablo4';
   if (id.startsWith('fortnite')) return 'fortnite';
   if (id.startsWith('marvel-rivals')) return 'marvel-rivals';
   if (id.startsWith('deadlock')) return 'deadlock';
   if (id.startsWith('overwatch2')) return 'overwatch2';
+  if (id.startsWith('counter-strike-2') || id.startsWith('cs2')) return 'counter-strike-2';
+  if (id.startsWith('rocket-league')) return 'rocket-league';
   if (id.startsWith('pokemon-auto-chess')) return 'pokemon-auto-chess';
   if (id.startsWith('pacdeluxe')) return 'pacdeluxe';
   if (id.startsWith('productivity')) return 'productivity';
   if (id.startsWith('ryujinx-ssbu')) return 'ryujinx-ssbu';
+  if (id.startsWith('gaming-')) return 'gaming';
 
   return id || 'default';
 }

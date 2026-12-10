@@ -33,9 +33,9 @@ def build_user_profile_yaml_template(
     description = _yaml_quoted_scalar(f"Custom optimization profile for {game}")
     tray_subtitle = _yaml_quoted_scalar(f"Custom | {game}")
 
-    return f"""# ABSO User Profile: {game_comment}
-# Created by: abso profile-create
-# Documentation: https://github.com/your-repo/abso/docs/profiles.md
+    return f"""# computa User Profile: {game_comment}
+# Created by: computa profile-create
+# Documentation: docs/API.md (see also abso/profiles/yaml_loader.py)
 
 profile_id: {_yaml_quoted_scalar(profile_id)}
 display_name: {game_value}
@@ -44,21 +44,24 @@ optimization_target: "minimum_latency"
 executable_hints:
 {exe_list}
 
-# Base template - inherits sensible defaults
+# Base template - inherits sensible hardware-calibrated defaults
 # Options: competitive_fps, reflex_shooter, emulator, browser, balanced
 base: {_yaml_quoted_scalar(base)}
 
 # Profile metadata (optional)
 # metadata:
 #   is_online_profile: false
+#   is_capture_safe: false
 #   graphics_api: dx12
 #   is_sdr_only: true
+#   cpu_partition_policy: background_only
+#   keep_awake_while_gaming: false
 
 # Settings overrides - only include handlers you want to customize
-# Full list: WindowsSettingsHandler, NvidiaSettingsHandler, PowerSettingsHandler,
-#            RegistrySettingsHandler, NetworkSettingsHandler, MouseSettingsHandler,
-#            GraphicsSettingsHandler, ServicesSettingsHandler, ProcessPriorityHandler,
-#            ColorProfileSettingsHandler
+# Full list: WindowsSettingsHandler, NvidiaSettingsHandler, AmdSettingsHandler,
+#            PowerSettingsHandler, RegistrySettingsHandler, NetworkSettingsHandler,
+#            MouseSettingsHandler, GraphicsSettingsHandler, ProcessPriorityHandler,
+#            CpuAffinityHandler, ColorProfileSettingsHandler, DisplayColorRangeHandler
 settings:
   NvidiaSettingsHandler:
     preset: {_yaml_quoted_scalar(base_to_preset(base))}

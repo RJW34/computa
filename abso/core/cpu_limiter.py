@@ -29,25 +29,59 @@ PROCESS_SET_INFORMATION = 0x0200
 PROCESS_QUERY_INFORMATION = 0x0400
 
 
-def shrink_mask(system_mask: int, keep_cores: int) -> int:
-    """Return an affinity mask of the lowest ``keep_cores`` set bits of the system.
+def shrink_mask(
+    system_mask: int,
+    keep_cores: int,
+    *,
+    preferred_mask: int | None = None,
+) -> int:
+    """Return an affinity mask of ``keep_cores`` background-safe logical processors.
 
-    Returns 0 (a no-op signal) when the request is degenerate. Picking the
-    lowest-indexed logical processors keeps the throttled process off the higher
-    cores the game prefers without needing topology knowledge here.
+    Returns 0 (a no-op signal) when the request is degenerate. When
+    ``preferred_mask`` is supplied (for example E-cores on Intel Hybrid or
+    non-V-Cache CCD1 on Ryzen X3D), bits from ``system_mask & preferred_mask``
+    are chosen first. Otherwise the *highest-indexed* set bits of
+    ``system_mask`` are chosen so throttled background apps stay off Core 0 /
+    P-cores / V-Cache CCD0 where Windows DPCs and games run.
     """
     if keep_cores <= 0 or system_mask == 0:
         return 0
     result = 0
     taken = 0
-    bit = 0
-    while taken < keep_cores and bit < 64:
-        candidate = 1 << bit
-        if system_mask & candidate:
-            result |= candidate
-            taken += 1
-        bit += 1
+
+    def _take_highest(pool: int) -> None:
+        nonlocal result, taken
+        for bit in range(63, -1, -1):
+            if taken >= keep_cores:
+                break
+            candidate = 1 << bit
+            if (pool & candidate) and not (result & candidate):
+                result |= candidate
+                taken += 1
+
+    if preferred_mask:
+        _take_highest(system_mask & preferred_mask)
+    if taken < keep_cores:
+        _take_highest(system_mask)
     return result
+
+
+def _detect_background_core_mask() -> int | None:
+    """Best-effort topology mask for E-cores / non-V-Cache CCD1."""
+    try:
+        from abso.core.cpu_sets import compute_partition_masks, detect_topology
+
+        topo = detect_topology()
+        if topo is None:
+            return None
+        _game_ids, bg_ids = compute_partition_masks(topo)
+        mask = 0
+        for cpu_id in bg_ids:
+            if 0 <= cpu_id < 64:
+                mask |= 1 << cpu_id
+        return mask or None
+    except Exception:  # noqa: BLE001 - fall back to highest-indexed bits
+        return None
 
 
 _KERNEL32: ctypes.WinDLL | None = None
@@ -123,11 +157,28 @@ class CpuLimiter:
         *,
         getter: Callable[[int], tuple[int, int] | None] | None = None,
         setter: Callable[[int, int], bool] | None = None,
+        preferred_mask: int | None = None,
+        creation_time_getter: Callable[[int], int | None] | None = None,
     ) -> None:
         self._keep_cores = keep_cores
+        using_real_win32 = getter is None and setter is None
         self._getter = getter or get_process_affinity
         self._setter = setter or set_process_affinity
-        self._original: dict[int, int] = {}
+        if preferred_mask is not None:
+            self._preferred_mask: int | None = preferred_mask
+        elif using_real_win32:
+            self._preferred_mask = _detect_background_core_mask()
+        else:
+            self._preferred_mask = None
+        if creation_time_getter is not None:
+            self._get_creation_time: Callable[[int], int | None] | None = creation_time_getter
+        elif using_real_win32:
+            from abso.core.proc_actions import get_process_creation_time
+
+            self._get_creation_time = get_process_creation_time
+        else:
+            self._get_creation_time = None
+        self._original: dict[int, tuple[int, int | None]] = {}
 
     def limit(self, pid: int) -> bool:
         """Shrink ``pid`` to ``keep_cores``; snapshot its original mask first.
@@ -139,19 +190,35 @@ class CpuLimiter:
         if masks is None:
             return False
         proc_mask, sys_mask = masks
-        target = shrink_mask(sys_mask, self._keep_cores)
+        target = shrink_mask(
+            sys_mask, self._keep_cores, preferred_mask=self._preferred_mask
+        )
         if target == 0 or target == proc_mask:
             return False
+        ctime = self._get_creation_time(pid) if self._get_creation_time is not None else None
         if self._setter(pid, target):
-            self._original.setdefault(pid, proc_mask)
+            self._original.setdefault(pid, (proc_mask, ctime))
             return True
         return False
 
     def restore(self, pid: int) -> bool:
-        """Restore a previously-limited process's original affinity mask."""
-        original = self._original.pop(pid, None)
-        if original is None:
+        """Restore a previously-limited process's original affinity mask.
+
+        Verifies the process creation time when captured so PID reuse never
+        mutates an unrelated newly-spawned process.
+        """
+        saved = self._original.pop(pid, None)
+        if saved is None:
             return False
+        original, saved_ctime = saved
+        if saved_ctime is not None and self._get_creation_time is not None:
+            current_ctime = self._get_creation_time(pid)
+            if current_ctime != saved_ctime:
+                logger.debug(
+                    "CpuLimiter: skipping restore for pid %d (exited or PID reused)",
+                    pid,
+                )
+                return False
         return self._setter(pid, original)
 
     def restore_all(self) -> None:

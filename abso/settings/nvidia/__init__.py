@@ -23,6 +23,7 @@ from typing import Any
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 from .npi import NPI_IMPORTS_DISABLED, NPIManager
 from .nvapi_drs import DRSProfileManager as _DRSSettingSchema
@@ -1316,9 +1317,11 @@ class NvidiaSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
             if smi_result.returncode == 0 and smi_result.stdout.strip():
-                parts = [p.strip() for p in smi_result.stdout.strip().split(",")]
+                first_line = smi_result.stdout.strip().splitlines()[0]
+                parts = [p.strip() for p in first_line.split(",")]
                 result["gpu_name"] = parts[0] if len(parts) > 0 else None
                 result["driver_version"] = parts[1] if len(parts) > 1 else None
                 if len(parts) > 2:

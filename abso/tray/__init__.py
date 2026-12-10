@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from abso.core.app_paths import app_data_dir
+from abso.core.app_paths import app_data_dir, app_install_dir
 
 TRAY_MUTEX_NAME = "Global\\ABSO_Tray_SingleInstance_v2"
 
@@ -125,13 +125,24 @@ def _ensure_durable_tray_dir() -> Path:
 def start_tray() -> None:
     """Start the computa system tray application."""
     tray_dir = _ensure_durable_tray_dir()
+    native_launcher = tray_dir / "computa-tray.exe"
     vbs_path = tray_dir / "ABSO-Tray.vbs"
+
+    if native_launcher.exists():
+        # Prefer the native Win32 GUI-subsystem launcher (zero console flash, no VBScript)
+        subprocess.Popen(
+            [str(native_launcher)],
+            cwd=str(tray_dir),
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        print("computa tray started.")
+        return
 
     if not vbs_path.exists():
         print(f"Error: Tray launcher not found: {vbs_path}", file=sys.stderr)
         sys.exit(1)
 
-    # Launch via wscript for truly hidden startup
+    # Fallback: launch via wscript for hidden startup when native shim isn't built
     subprocess.Popen(
         ["wscript.exe", str(vbs_path)],
         cwd=str(tray_dir),
@@ -169,16 +180,28 @@ def _contains_literal(text: str, needle: Path) -> bool:
 
 def _annotate_installed_startup_status(status: dict[str, object]) -> dict[str, object]:
     """Mark startup status healthy when it points at installed tray assets."""
-    installed_tray_dir = app_data_dir() / "abso" / "tray"
+    primary_tray_dir = app_install_dir() / "abso" / "tray"
+    legacy_tray_dir = app_data_dir() / "abso" / "tray"
+    candidate_dirs = [primary_tray_dir]
+    if legacy_tray_dir != primary_tray_dir:
+        candidate_dirs.append(legacy_tray_dir)
+
+    installed_tray_dir = next(
+        (d for d in candidate_dirs if (d / "ABSO-StartupLaunch.ps1").exists() or (d / "ABSO-Tray.vbs").exists()),
+        primary_tray_dir,
+    )
     installed_launcher = installed_tray_dir / "ABSO-StartupLaunch.ps1"
     installed_vbs = installed_tray_dir / "ABSO-Tray.vbs"
     action_arguments = str(status.get("task_action_arguments") or "")
-    uses_installed_launcher = (
-        installed_launcher.exists() and _contains_literal(action_arguments, installed_launcher)
+    uses_installed_launcher = any(
+        (d / "ABSO-StartupLaunch.ps1").exists()
+        and _contains_literal(action_arguments, d / "ABSO-StartupLaunch.ps1")
+        for d in candidate_dirs
     )
-    uses_installed_vbs = installed_vbs.exists() and _contains_literal(
-        action_arguments,
-        installed_vbs,
+    uses_installed_vbs = any(
+        (d / "ABSO-Tray.vbs").exists()
+        and _contains_literal(action_arguments, d / "ABSO-Tray.vbs")
+        for d in candidate_dirs
     )
 
     enriched = dict(status)

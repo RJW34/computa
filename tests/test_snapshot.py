@@ -28,33 +28,52 @@ GOLDEN_FILE = Path(__file__).parent / "snapshot_golden.json"
 
 
 def _build_snapshot() -> dict[str, Any]:
-    """Build the current snapshot of all profile settings."""
+    """Build the current snapshot of all built-in profile settings hermetically."""
+    import os
+    import tempfile
+
     from abso.profiles.catalog import get_profile_classes
+    from abso.profiles.yaml_loader import YAMLProfileLoader
 
-    snapshot: dict[str, Any] = {}
-    for pid, cls in sorted(get_profile_classes().items()):
-        profile = cls()
-        handlers = [type(h).__name__ for h in profile.get_handlers()]
-        settings: dict[str, Any] = {}
-        for handler_name in handlers:
-            settings[handler_name] = _make_serializable(profile.get_settings(handler_name))
+    orig_dir = YAMLProfileLoader.USER_PROFILES_DIR
+    saved_env = {k: os.environ.get(k) for k in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME")}
+    with tempfile.TemporaryDirectory(prefix="abso_snapshot_") as tmp:
+        YAMLProfileLoader.USER_PROFILES_DIR = Path(tmp) / "__nonexistent_user_profiles__"
+        for k in saved_env:
+            os.environ[k] = tmp
+        try:
+            profile_classes = get_profile_classes()
+            snapshot: dict[str, Any] = {}
+            for pid, cls in sorted(profile_classes.items()):
+                profile = cls()
+                handlers = [type(h).__name__ for h in profile.get_handlers()]
+                settings: dict[str, Any] = {}
+                for handler_name in handlers:
+                    settings[handler_name] = _make_serializable(profile.get_settings(handler_name))
 
-        snapshot[pid] = {
-            "handlers": handlers,
-            "settings": settings,
-            "in_game_settings": _make_serializable(profile.get_in_game_settings()),
-            "display_name": profile.display_name,
-            "optimization_target": profile.optimization_target,
-            "application_scope": profile.application_scope,
-            "is_online_profile": profile.is_online_profile,
-            "is_emulator_profile": profile.is_emulator_profile,
-            "requires_reflex": profile.requires_reflex,
-            "is_sdr_only": profile.is_sdr_only,
-            "network_scope": profile.network_scope,
-            "graphics_api": profile.graphics_api,
-            "allows_aggressive_settings": profile.allows_aggressive_settings,
-            "include_legacy_tweaks": profile.include_legacy_tweaks,
-        }
+                snapshot[pid] = {
+                    "handlers": handlers,
+                    "settings": settings,
+                    "in_game_settings": _make_serializable(profile.get_in_game_settings()),
+                    "display_name": profile.display_name,
+                    "optimization_target": profile.optimization_target,
+                    "application_scope": profile.application_scope,
+                    "is_online_profile": profile.is_online_profile,
+                    "is_emulator_profile": profile.is_emulator_profile,
+                    "requires_reflex": profile.requires_reflex,
+                    "is_sdr_only": profile.is_sdr_only,
+                    "network_scope": profile.network_scope,
+                    "graphics_api": profile.graphics_api,
+                    "allows_aggressive_settings": profile.allows_aggressive_settings,
+                    "include_legacy_tweaks": profile.include_legacy_tweaks,
+                }
+        finally:
+            YAMLProfileLoader.USER_PROFILES_DIR = orig_dir
+            for k, val in saved_env.items():
+                if val is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = val
     return snapshot
 
 
@@ -74,11 +93,10 @@ def test_profile_settings_snapshot() -> None:
     current = _build_snapshot()
 
     if not GOLDEN_FILE.exists():
-        GOLDEN_FILE.write_text(
-            json.dumps(current, indent=2, sort_keys=True, default=str),
-            encoding="utf-8",
+        pytest.fail(
+            f"Golden snapshot file missing: {GOLDEN_FILE}. "
+            "Run 'python tests/test_snapshot.py --update' to generate it."
         )
-        pytest.skip(f"Golden file created at {GOLDEN_FILE} - run again to verify")
 
     golden = json.loads(GOLDEN_FILE.read_text(encoding="utf-8"))
 

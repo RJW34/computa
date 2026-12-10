@@ -83,7 +83,7 @@ def write_registry_value(
         if create_key:
             key = winreg.CreateKey(hive, key_path)
         else:
-            key = winreg.OpenKey(hive, key_path, 0, winreg.KEY_ALL_ACCESS)
+            key = winreg.OpenKey(hive, key_path, 0, winreg.KEY_SET_VALUE)
 
         try:
             winreg.SetValueEx(key, value_name, 0, value_type, value)
@@ -128,7 +128,7 @@ def delete_registry_value(
         RegistryWriteError: If deletion fails.
     """
     try:
-        key = winreg.OpenKey(hive, key_path, 0, winreg.KEY_ALL_ACCESS)
+        key = winreg.OpenKey(hive, key_path, 0, winreg.KEY_SET_VALUE)
         try:
             winreg.DeleteValue(key, value_name)
             return True

@@ -198,6 +198,10 @@ class LoadSampler:
         """Return ``True`` once the process behind ``handle`` has exited."""
         return self._kernel32.WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
 
+    def close_owner(self, handle: int) -> None:
+        """Release the wait handle opened by ``open_owner``."""
+        self._kernel32.CloseHandle(handle)
+
 
 def trusted_parents(processes: dict[int, ProcessReading]) -> dict[int, int]:
     """Map pid -> parent pid only where the parent link can be trusted.
@@ -245,7 +249,7 @@ def read_steer_journal(
     journal recorded. Returns ``(None, {})`` when there is nothing to trust.
     """
     try:
-        data = json.loads(journal_path.read_text(encoding="utf-8"))
+        data = json.loads(journal_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None, {}
     if not isinstance(data, dict):
@@ -255,15 +259,33 @@ def read_steer_journal(
         return None, {}
     if game_pid is not None and journal_game != game_pid:
         return None, {}
+    game_ct = data.get("game_creation_time")
+    game_proc = processes[journal_game]
+    if (
+        isinstance(game_ct, int)
+        and game_proc.creation_time is not None
+        and game_proc.creation_time != game_ct
+    ):
+        return None, {}
     background = data.get("background")
+    raw_bg_cts = data.get("background_creation_times")
+    bg_cts = raw_bg_cts if isinstance(raw_bg_cts, dict) else {}
     steered: dict[int, str] = {}
     if isinstance(background, dict):
         for key, name in background.items():
             if not str(key).isdigit() or not isinstance(name, str):
                 continue
             proc = processes.get(int(key))
-            if proc is not None and proc.image.lower() == name.lower():
-                steered[proc.pid] = proc.image
+            if proc is None or proc.image.lower() != name.lower():
+                continue
+            saved_ct = bg_cts.get(str(key))
+            if (
+                isinstance(saved_ct, int)
+                and proc.creation_time is not None
+                and proc.creation_time != saved_ct
+            ):
+                continue
+            steered[proc.pid] = proc.image
     return journal_game, steered
 
 

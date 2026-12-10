@@ -134,19 +134,27 @@ class ProfileLinter:
             rules.get("dx12_vulkan_indicators", fallback_rules["dx12_vulkan_indicators"])
         )
 
-    def lint(self, profile: BaseProfile) -> LintResult:
+    def lint(
+        self,
+        profile: BaseProfile,
+        settings_map: dict[str, dict[str, Any]] | None = None,
+    ) -> LintResult:
         """Run all lint checks on a profile.
 
         Args:
             profile: The profile to validate.
+            settings_map: Optional pre-merged settings map (e.g. after
+                runtime resolution and config overrides). When omitted,
+                settings are collected directly from *profile*.
 
         Returns:
             LintResult with all found issues.
         """
         result = LintResult(profile_id=profile.profile_id, passed=True)
 
-        # Collect all settings from the profile
-        settings_map = self._collect_settings(profile)
+        # Collect all settings from the profile unless caller supplied merged settings
+        if settings_map is None:
+            settings_map = self._collect_settings(profile)
 
         # Run all checks
         self._check_nvidia_conflicts(profile, settings_map, result)

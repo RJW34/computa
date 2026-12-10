@@ -195,6 +195,18 @@ class ComplianceEngine:
             )
 
         if verify_result:
+            verify_error = verify_result.get("error")
+            if verify_error:
+                report.issues.append(
+                    ComplianceIssue(
+                        code="VERIFY_ERROR",
+                        severity=ComplianceSeverity.CRITICAL,
+                        message="Profile verification failed with an error",
+                        details=str(verify_error),
+                        source="ProfileVerifier",
+                    )
+                )
+
             critical_names = self._resolve_critical_handler_names()
             handlers = verify_result.get("handlers", {})
             for handler_name, handler_data in handlers.items():

@@ -129,13 +129,16 @@ class StabilityGate:
     def __init__(
         self,
         fallback_controller: FallbackController | None = None,
+        system_ram_gb: int | None = None,
     ) -> None:
         """Initialize StabilityGate.
 
         Args:
             fallback_controller: Optional FallbackController for failure history.
+            system_ram_gb: Optional detected system RAM in GB for memory-gated settings.
         """
         self.fallback_controller = fallback_controller
+        self.system_ram_gb = system_ram_gb
         self._settings_index = self._build_settings_index()
 
     def _build_settings_index(self) -> dict[str, dict[str, GatedSetting]]:
@@ -146,6 +149,26 @@ class StabilityGate:
                 index[gs.handler] = {}
             index[gs.handler][gs.setting] = gs
         return index
+
+    @staticmethod
+    def _matches_aggressive_value(setting_value: Any, aggressive_value: Any) -> bool:
+        """Compare setting values case-insensitively for strings and strictly for bool/int."""
+        if isinstance(setting_value, str) and isinstance(aggressive_value, str):
+            return setting_value.strip().lower() == aggressive_value.strip().lower()
+        if isinstance(setting_value, bool) != isinstance(aggressive_value, bool):
+            return False
+        return bool(setting_value == aggressive_value)
+
+    @staticmethod
+    def _get_nvidia_preset_setting(preset: Any, setting_name: str) -> Any:
+        """Return an implicit setting value defined by an NVIDIA preset."""
+        if not isinstance(preset, str) or not preset.strip():
+            return None
+        from abso.settings.nvidia.presets import NVIDIA_PRESETS
+
+        preset_config = NVIDIA_PRESETS.get(preset.strip().lower(), {})
+        preset_settings = preset_config.get("settings", {})
+        return preset_settings.get(setting_name)
 
     def process(
         self,
@@ -173,15 +196,24 @@ class StabilityGate:
                 continue
 
             handler_gates = self._settings_index[handler_name]
+            effective_items = dict(settings)
+            if handler_name == "NvidiaSettingsHandler" and "preset" in settings:
+                for gated_name in handler_gates:
+                    if gated_name not in effective_items:
+                        preset_val = self._get_nvidia_preset_setting(
+                            settings.get("preset"), gated_name
+                        )
+                        if preset_val is not None:
+                            effective_items[gated_name] = preset_val
 
-            for setting_name, setting_value in settings.items():
+            for setting_name, setting_value in effective_items.items():
                 if setting_name not in handler_gates:
                     continue
 
                 gated = handler_gates[setting_name]
 
                 # Check if this is the aggressive value
-                if setting_value != gated.aggressive_value:
+                if not self._matches_aggressive_value(setting_value, gated.aggressive_value):
                     continue
 
                 # Check gate conditions
@@ -267,6 +299,20 @@ class StabilityGate:
                         reason=f"Prior runtime failure for {exe}: {failure.reason}",
                         applied_value=gated.safe_value,
                     )
+
+        # Check 4: Hardware RAM requirement for DisablePagingExecutive
+        if (
+            gated.handler == "MemorySettingsHandler"
+            and gated.setting == "disable_paging_executive"
+            and self.system_ram_gb is not None
+            and self.system_ram_gb < 32
+        ):
+            return GateDecision(
+                setting=gated,
+                allowed=False,
+                reason=f"System RAM ({self.system_ram_gb} GB) is below 32 GB minimum for DisablePagingExecutive",
+                applied_value=gated.safe_value,
+            )
 
         # All checks passed
         return GateDecision(

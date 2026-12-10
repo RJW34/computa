@@ -17,20 +17,23 @@ together — with automatic backups and one-command rollback.
   refresh rates, G-SYNC/FreeSync/VRR capability, HDR support
 - **Configuration audit** — scans 15+ system areas and explains differences from its configured targets and why
 - **Game profiles** — per-game optimization lanes (no-sync minimum latency,
-  G-SYNC/VRR, HDR, capture-safe variants) that tune Windows, power, input,
-  GPU driver, and display state together
+  G-SYNC/VRR, HDR, capture-safe variants) plus hardware-calibrated generic
+  gaming profiles (`gaming-gsync`, `gaming-nosync`, `gaming-streaming`) that
+  tune Windows, power, input, GPU driver, and display state together while
+  preserving your monitor color calibration and Windows pointer speed
 - **First-run calibration** — `computa setup` walks hardware detection, audit,
   and profile selection, and adapts what it offers to *your* machine
 - **Recovery support** — timestamped backups before profile transactions and
   a baseline captured at setup. Restore coverage depends on each handler;
   runtime process effects and partially restorable settings have limits
-- **Automatic CPU core partitioning** — while a game runs, CPU Sets select
-  the fast-core group for the game and its children, and the remaining group
-  for configured or sustained-heavy background apps. Placement, compatibility,
-  and performance depend on the CPU topology and workload; cleanup is attempted
-  on game exit. See [docs/PROCESS_LASSO_FEATURES.md](docs/PROCESS_LASSO_FEATURES.md)
-- **System tray app** — one-click profile switching, game detection, and
-  status, with selectable icon/sound themes
+- **Automatic CPU core partitioning** — while a game runs, defaults to safe
+  `background_only` partitioning (steering configured background apps off the
+  fast cores without opening write handles on anti-cheat game processes; full
+  game+background partitioning remains opt-in per profile/config). Cleanup is
+  attempted on game exit. See [docs/PROCESS_LASSO_FEATURES.md](docs/PROCESS_LASSO_FEATURES.md)
+- **System tray app & optional desktop GUI** — the PowerShell system tray is
+  the primary one-click profile switcher, game detector, and status surface;
+  an optional trayless desktop companion GUI (`abso-gui.exe`) is also available
 - **Live verification** — `state --json --verify` and `health --json` check
   supported setting readbacks. They do not measure FPS, input latency, or
   prove that every game/driver has consumed a saved setting
@@ -51,10 +54,9 @@ For the deepest NVIDIA driver control, computa can use NVIDIA Profile Inspector:
 
 1. Download the latest release from
    [Orbmu2k/nvidiaProfileInspector](https://github.com/Orbmu2k/nvidiaProfileInspector/releases)
-2. Extract to one of these auto-detected locations:
-   - `tools/npi/nvidiaProfileInspector.exe` (project directory)
-   - `%USERPROFILE%\nvidiaProfileInspector\nvidiaProfileInspector.exe`
-   - anywhere in your `PATH`
+2. Extract to a trusted admin-writable location:
+   - `%ProgramFiles%\computa\tools\npi\nvidiaProfileInspector.exe` (installed app)
+   - `tools/npi/nvidiaProfileInspector.exe` (source checkout)
 
 Without NPI, NVIDIA tuning still works through the driver's NVAPI interface.
 
@@ -63,9 +65,12 @@ Without NPI, NVIDIA tuning still works through the driver's NVAPI interface.
 ### From a release (recommended)
 
 Download **`computa-setup.exe`** from the latest GitHub release and
-double-click it — a standard Windows installer (per-user, no admin prompt
-for the install itself). It registers computa in Apps & Features, adds
-Start Menu shortcuts, and optionally puts `computa` on your PATH.
+double-click it — a standard elevated Windows installer (installs binaries and
+tray scripts under `%ProgramFiles%\computa` for security while keeping your
+mutable state, backups, and `abso.yaml` under
+`%LOCALAPPDATA%\AdaptiveBattleStationOptimizer`). It registers computa in Apps
+& Features, adds Start Menu shortcuts, and optionally puts `computa` on your
+system PATH.
 
 The finish page offers to run **first-time setup**: a small window that
 shows what was found on your PC, lets you toggle what setup may do (safety

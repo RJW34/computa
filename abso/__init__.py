@@ -1,3 +1,5 @@
 """ABSO - Windows Gaming Optimization Tool."""
 
-__version__ = "0.1.0"
+from abso.__version__ import __version__
+
+__all__ = ["__version__"]

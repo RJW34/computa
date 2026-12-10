@@ -129,14 +129,30 @@ def validate_executable_path(exe_path: str) -> str:
     except Exception as e:
         raise ValidationError(f"Invalid path format: {e}") from e
 
-    # Must be an absolute path or just a filename
-    # Relative paths with .. are suspicious
-    path_str = str(path)
-    if '..' in path_str:
+    # Reject parent-directory traversal segments without falsely blocking
+    # benign filenames such as "foo..bar.exe".
+    if ".." in path.parts:
         raise ValidationError(
             f"Path contains parent directory reference (..): {exe_path!r}. "
             "This could be a path traversal attempt."
         )
+
+    # Require either a bare filename or a rooted/absolute path (no relative dirs).
+    is_bare_filename = len(path.parts) == 1 and not path.drive and not path.root
+    if not is_bare_filename and not path.is_absolute():
+        raise ValidationError(
+            f"Executable path must be absolute or a bare filename: {exe_path!r}"
+        )
+
+    # Validate intermediate directory components against dangerous characters
+    # and NTFS Alternate Data Streams (':' outside the drive letter).
+    dir_parts = path.parts[1:-1] if path.drive or path.root else path.parts[:-1]
+    for part in dir_parts:
+        found_dangerous = DANGEROUS_CHARS.intersection(part)
+        if found_dangerous:
+            raise ValidationError(
+                f"Path component {part!r} contains invalid characters: {found_dangerous}"
+            )
 
     # Must end with .exe
     if not path.suffix.lower() == '.exe':
@@ -163,7 +179,7 @@ def validate_dword_value(value: int, name: str, min_val: int = 0, max_val: int =
     Raises:
         ValidationError: If the value is out of range.
     """
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise ValidationError(f"{name} must be an integer, got {type(value).__name__}")
 
     if value < min_val or value > max_val:
@@ -189,7 +205,7 @@ def validate_priority_value(value: int, name: str, valid_values: set[int] | None
     Raises:
         ValidationError: If the value is invalid.
     """
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         raise ValidationError(f"{name} must be an integer, got {type(value).__name__}")
 
     if valid_values is not None:

@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 # Type alias for severity levels
 SeverityType = Literal["critical", "warning", "info"]
@@ -165,12 +166,20 @@ class TasksSettingsHandler(SettingsHandler):
     def restore(self, data: dict[str, Any]) -> bool:
         """Restore scheduled task settings from backup."""
         try:
+            all_ok = True
             tasks = data.get("tasks", {})
             for task_path, task_info in tasks.items():
                 if task_info.get("exists"):
                     was_enabled = self._was_task_enabled(task_info)
-                    self._set_task_enabled(task_path, was_enabled)
-            return True
+                    res = self._set_task_enabled(task_path, was_enabled)
+                    if isinstance(res, dict) and not res.get("success", True):
+                        logger.error(
+                            "Failed to restore scheduled task %s: %s",
+                            task_path,
+                            res.get("error"),
+                        )
+                        all_ok = False
+            return all_ok
         except Exception as e:
             logger.error(f"Failed to restore scheduled task settings: {e}")
             return False
@@ -209,6 +218,7 @@ class TasksSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if query_result.returncode == 0:
@@ -223,6 +233,25 @@ class TasksSettingsHandler(SettingsHandler):
                         result["scheduled_task_state"] = line.split(":", 1)[1].strip()
                     elif line.startswith("Last Run Time:"):
                         result["last_run"] = line.split(":", 1)[1].strip()
+
+                # Locale-invariant fallback: if Windows UI language is non-English,
+                # /FO LIST labels are localized. Query /XML for <Enabled>true|false</Enabled>.
+                if result["scheduled_task_state"] is None and result["state"] is None:
+                    xml_result = subprocess.run(
+                        ["schtasks", "/Query", "/TN", task_path, "/XML"],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        creationflags=no_window_creationflags(),
+                    )
+                    if xml_result.returncode == 0 and xml_result.stdout:
+                        lower_xml = xml_result.stdout.lower()
+                        if "<enabled>false</enabled>" in lower_xml:
+                            result["scheduled_task_state"] = "Disabled"
+                            result["state"] = "Disabled"
+                        elif "<enabled>true</enabled>" in lower_xml or "<settings>" in lower_xml:
+                            result["scheduled_task_state"] = "Enabled"
+                            result["state"] = "Ready"
 
         except subprocess.TimeoutExpired:
             logger.warning(f"Timeout querying task {task_path}")
@@ -240,6 +269,7 @@ class TasksSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:

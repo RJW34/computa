@@ -157,18 +157,20 @@ def _send_inputs(inputs: list[_INPUT]) -> tuple[int, int | None]:
 
     input_array_type = _INPUT * len(inputs)
     input_array = input_array_type(*inputs)
-    sent = ctypes.windll.user32.SendInput(
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    send_input = user32.SendInput
+    send_input.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
+    send_input.restype = ctypes.c_uint
+    ctypes.set_last_error(0)
+    sent = send_input(
         len(input_array),
-        input_array,
+        ctypes.byref(input_array),
         ctypes.sizeof(_INPUT),
     )
     sent_int = int(sent)
     last_error = None
     if sent_int != len(inputs):
-        try:
-            last_error = int(ctypes.windll.kernel32.GetLastError())
-        except Exception:
-            last_error = None
+        last_error = int(ctypes.get_last_error())
     return sent_int, last_error
 
 
@@ -263,7 +265,11 @@ def _run_driver_hotkey(
 
     for index in range(repeat):
         inputs = _build_driver_reset_hotkey_inputs()
-        sent, last_error = _send_inputs(inputs)
+        try:
+            sent, last_error = _send_inputs(inputs)
+        except (OSError, AttributeError) as exc:
+            errors.append(f"combo {index + 1}: SendInput raised: {exc}")
+            break
         total_sent += sent
         if sent != len(inputs):
             detail = (

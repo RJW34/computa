@@ -676,10 +676,8 @@ class TestProfileIntegration:
 
         profile = Rivals2Profile()
         settings = profile.get_settings("ColorProfileSettingsHandler")
-        assert settings["icc_profile"] == "srgb"
-        # SDR profiles use the wide-gamut compensation (-5) per the
-        # documented policy in profile_bases.SDR_WIDE_GAMUT_VIBRANCE.
-        assert settings["digital_vibrance"] == 45
+        assert "icc_profile" not in settings
+        assert settings["digital_vibrance"] == 50
         assert settings["game_type"] == "competitive_fps"
 
     def test_diablo4_has_color_handler(self):

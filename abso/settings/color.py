@@ -350,6 +350,9 @@ class ColorProfileSettingsHandler(SettingsHandler):
         if not settings:
             return {"success": True, "error": None, "requires_reboot": False}
 
+        # Work on a shallow copy so user config overrides never mutate caller's dict.
+        settings = dict(settings)
+
         # Apply user color preferences from abso.yaml (override profile defaults)
         try:
             from abso.core.config import get_config
@@ -464,7 +467,14 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 # New backup shape: rewrite the full ICMProfile list verbatim so
                 # every association (and ordering) the apply touched comes back.
                 try:
-                    self._restore_icc_profile_list(data.get("icc_profile_list"))
+                    class_index = data.get("monitor_class_index")
+                    if class_index:
+                        self._restore_icc_profile_list(
+                            data.get("icc_profile_list"),
+                            class_index=class_index,
+                        )
+                    else:
+                        self._restore_icc_profile_list(data.get("icc_profile_list"))
                 except Exception as e:
                     logger.info(f"ICC list restore skipped (not available): {e}")
             else:
@@ -623,7 +633,11 @@ class ColorProfileSettingsHandler(SettingsHandler):
         finally:
             winreg.CloseKey(key)
 
-    def _restore_icc_profile_list(self, profiles: list[str] | None) -> None:
+    def _restore_icc_profile_list(
+        self,
+        profiles: list[str] | None,
+        class_index: str | None = None,
+    ) -> None:
         """Restore the ICMProfile multi-string list captured at backup.
 
         ``None`` (or an empty list) means the value was absent/empty and is
@@ -632,14 +646,15 @@ class ColorProfileSettingsHandler(SettingsHandler):
         """
         cleaned = [str(p) for p in (profiles or []) if p]
         if not cleaned:
-            self._remove_icc_profile()
+            self._remove_icc_profile(class_index=class_index)
             return
 
-        monitor_info = self._get_primary_monitor_info()
-        if not monitor_info:
-            raise RuntimeError("Cannot identify primary monitor for ICC restore")
+        if not class_index:
+            monitor_info = self._get_primary_monitor_info()
+            if not monitor_info:
+                raise RuntimeError("Cannot identify primary monitor for ICC restore")
+            class_index = monitor_info.get("class_index", "0000")
 
-        class_index = monitor_info.get("class_index", "0000")
         reg_path = f"{ICM_ASSOC_BASE}\\{DISPLAY_CLASS_GUID}\\{class_index}"
         try:
             key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_ALL_ACCESS)
@@ -723,13 +738,14 @@ class ColorProfileSettingsHandler(SettingsHandler):
 
             # WcsSetDefaultColorProfile(scope, deviceName, cptColorProfileType,
             #   cpstColorProfileSubType, dwProfileID, profileName)
-            # scope: WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER = 1
-            # cptColorProfileType: CPT_ICC = 1
-            # cpstColorProfileSubType: CPST_RGB_WORKING_SPACE = 4 or CPST_NONE = 1
+            # Per Windows SDK Icm.h:
+            #   WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER = 1
+            #   CPT_ICC = 0 (1 is CPT_DMP)
+            #   CPST_NONE = 4 (1 is CPST_RELATIVE_COLORIMETRIC)
             func = self._mscms.WcsSetDefaultColorProfile
             func.argtypes = [
                 wintypes.DWORD,  # scope
-                ctypes.c_wchar_p,  # pDeviceName (None = default device)
+                ctypes.c_wchar_p,  # pDeviceName
                 wintypes.DWORD,  # cptColorProfileType
                 wintypes.DWORD,  # cpstColorProfileSubType
                 wintypes.DWORD,  # dwProfileID
@@ -737,11 +753,14 @@ class ColorProfileSettingsHandler(SettingsHandler):
             ]
             func.restype = wintypes.BOOL
 
+            monitor_info = self._get_primary_monitor_info()
+            device_name = monitor_info.get("device_name") if monitor_info else None
+
             result = func(
                 1,  # WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER
-                None,  # default display device
-                1,  # CPT_ICC
-                1,  # CPST_NONE (default)
+                device_name,  # primary display device name (or None fallback)
+                0,  # CPT_ICC
+                4,  # CPST_NONE
                 0,  # dwProfileID
                 filename,  # profile filename
             )
@@ -790,14 +809,15 @@ class ColorProfileSettingsHandler(SettingsHandler):
         except Exception as e:
             raise RuntimeError(f"Failed to write ICC profile to registry: {e}") from e
 
-    def _remove_icc_profile(self) -> None:
+    def _remove_icc_profile(self, class_index: str | None = None) -> None:
         """Remove explicit ICC profile association (restore monitor native)."""
-        monitor_info = self._get_primary_monitor_info()
-        if not monitor_info:
-            logger.debug("Cannot identify primary monitor; skipping ICC removal")
-            return
+        if not class_index:
+            monitor_info = self._get_primary_monitor_info()
+            if not monitor_info:
+                logger.debug("Cannot identify primary monitor; skipping ICC removal")
+                return
+            class_index = monitor_info.get("class_index", "0000")
 
-        class_index = monitor_info.get("class_index", "0000")
         reg_path = f"{ICM_ASSOC_BASE}\\{DISPLAY_CLASS_GUID}\\{class_index}"
 
         try:
@@ -893,9 +913,9 @@ class ColorProfileSettingsHandler(SettingsHandler):
         normalized = normalized.replace(".\\", "")
         return normalized
 
-    def _enumerate_nvidia_display_handles(self) -> list[c_int]:
+    def _enumerate_nvidia_display_handles(self) -> list[c_void_p]:
         """Enumerate all available NVIDIA display handles."""
-        handles: list[c_int] = []
+        handles: list[c_void_p] = []
         if not self._init_nvapi():
             return handles
 
@@ -904,24 +924,24 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 "NvAPI_EnumNvidiaDisplayHandle",
                 NVAPI_ENUM_NVIDIA_DISPLAY_HANDLE,
                 c_int,
-                [c_uint, ctypes.POINTER(c_int)],
+                [c_uint, ctypes.POINTER(c_void_p)],
             )
             if not enum_func:
                 return handles
 
             for index in range(16):
-                handle = c_int(0)
+                handle = c_void_p(0)
                 status = enum_func(index, ctypes.byref(handle))
                 if status != 0:
                     break
-                if handle.value != 0:
+                if handle.value:
                     handles.append(handle)
         except Exception as e:
             logger.debug(f"Failed to enumerate NVIDIA display handles: {e}")
 
         return handles
 
-    def _get_associated_nvidia_display_handle(self, device_name: str) -> c_int | None:
+    def _get_associated_nvidia_display_handle(self, device_name: str) -> c_void_p | None:
         """Map a Windows display device name to the matching NVIDIA display handle."""
         if not self._init_nvapi() or not device_name:
             return None
@@ -934,12 +954,12 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 "NvAPI_GetAssociatedNvidiaDisplayHandle",
                 NVAPI_GET_ASSOCIATED_NVIDIA_DISPLAY_HANDLE,
                 c_int,
-                [ctypes.c_char_p, ctypes.POINTER(c_int)],
+                [ctypes.c_char_p, ctypes.POINTER(c_void_p)],
             )
             if assoc_func:
-                handle = c_int(0)
+                handle = c_void_p(0)
                 status = assoc_func(device_name.encode("ascii", "ignore"), ctypes.byref(handle))
-                if status == 0 and handle.value != 0:
+                if status == 0 and handle.value:
                     return handle
         except Exception as e:
             logger.debug(f"NvAPI_GetAssociatedNvidiaDisplayHandle failed: {e}")
@@ -950,7 +970,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 "NvAPI_GetAssociatedNvidiaDisplayName",
                 NVAPI_GET_ASSOCIATED_NVIDIA_DISPLAY_NAME,
                 c_int,
-                [c_int, ctypes.POINTER(ctypes.c_char)],
+                [c_void_p, ctypes.POINTER(ctypes.c_char)],
             )
             if not name_func:
                 return None
@@ -969,7 +989,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
 
         return None
 
-    def _get_nvidia_display_handle(self) -> c_int | None:
+    def _get_nvidia_display_handle(self) -> c_void_p | None:
         """Get NVIDIA display handle for the Windows primary display."""
         if not self._init_nvapi():
             return None
@@ -992,7 +1012,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
             logger.debug(f"Failed to get NVIDIA display handle: {e}")
             return None
 
-    def _get_dvc_range(self, handle: c_int) -> DVCRange | None:
+    def _get_dvc_range(self, handle: c_void_p) -> DVCRange | None:
         """Query the actual hardware DVC range from NVAPI.
 
         Returns the min/max/default/current levels reported by the driver,
@@ -1007,7 +1027,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 "NvAPI_GetDVCInfoEx",
                 NVAPI_GET_DVC_INFO_EX,
                 c_int,
-                [c_int, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO_EX)],
+                [c_void_p, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO_EX)],
             )
 
             if get_func:
@@ -1029,7 +1049,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 "NvAPI_GetDVCInfo",
                 NVAPI_GET_DVC_INFO,
                 c_int,
-                [c_int, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO)],
+                [c_void_p, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO)],
             )
 
             if get_func_legacy:
@@ -1098,7 +1118,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
             "NvAPI_SetDVCLevel",
             NVAPI_SET_DVC_LEVEL,
             c_int,
-            [c_int, c_uint, c_int],
+            [c_void_p, c_uint, c_int],
         )
 
         if set_func_legacy:
@@ -1112,7 +1132,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
             "NvAPI_SetDVCLevelEx",
             NVAPI_SET_DVC_LEVEL_EX,
             c_int,
-            [c_int, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO_EX)],
+            [c_void_p, c_uint, ctypes.POINTER(_NV_DISPLAY_DVC_INFO_EX)],
         )
 
         if set_func:

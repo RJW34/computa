@@ -48,7 +48,7 @@ SECURE_BOOT_CERT_EXPIRY_DATE = date(2026, 6, 1)
 # JEDEC base speeds (MHz) for DDR generations.
 # If the current speed matches one of these, XMP/EXPO is likely not active.
 _DDR4_JEDEC_SPEEDS: set[int] = {2133, 2400, 2666, 2933, 3200}
-_DDR5_JEDEC_SPEEDS: set[int] = {4800, 5600}
+_DDR5_JEDEC_SPEEDS: set[int] = {4800, 5200, 5600, 6400}
 
 
 @dataclass(frozen=True)
@@ -136,12 +136,19 @@ class BiosDetector:
     def __init__(self) -> None:
         self._wmi = None
         self._info: BiosFirmwareInfo | None = None
+        self._com_initialized = False
 
     def __del__(self) -> None:
         self.cleanup()
 
     def cleanup(self) -> None:
-        """Release WMI connection resources."""
+        """Release WMI connection resources.
+
+        Do NOT call ``CoUninitialize()`` from ``cleanup()`` / ``__del__``:
+        Python GC may release COM ``IUnknown`` proxies after this destructor
+        runs, which causes a fatal access violation if the thread's COM
+        apartment was already torn down.
+        """
         if self._wmi is not None:
             self._wmi = None
 
@@ -149,19 +156,40 @@ class BiosDetector:
     # WMI helpers
     # ------------------------------------------------------------------
 
+    def _ensure_com(self) -> None:
+        if not self._com_initialized:
+            with contextlib.suppress(Exception):
+                import pythoncom
+
+                pythoncom.CoInitialize()
+                self._com_initialized = True
+
     def _get_wmi(self):
         """Lazy-load default WMI connection (root\\cimv2)."""
         if self._wmi is None:
             try:
+                self._ensure_com()
                 import wmi
+
                 self._wmi = wmi.WMI()
             except ImportError:
                 logger.warning("WMI module not available")
-            except AttributeError as e:
+            except (AttributeError, RuntimeError) as e:
                 logger.error("WMI initialization error: %s", e)
-            except RuntimeError as e:
-                logger.error("WMI connection failed: %s", e)
+            except Exception as e:
+                logger.debug("WMI connection unavailable: %s", e)
         return self._wmi
+
+    def _get_wmi_device_guard(self):
+        """Return a WMI connection to root\\Microsoft\\Windows\\DeviceGuard."""
+        try:
+            self._ensure_com()
+            import wmi
+
+            return wmi.WMI(namespace=r"root\Microsoft\Windows\DeviceGuard")
+        except Exception as e:
+            logger.debug("DeviceGuard WMI namespace unavailable: %s", e)
+            return None
 
     def _get_wmi_tpm(self):
         """Return a WMI connection to the MicrosoftTpm namespace.
@@ -232,33 +260,23 @@ class BiosDetector:
         Returns:
             "enabled", "disabled", or "unknown".
         """
-        # Strategy 1: Registry — GPU adapter subkey 0000
-        subkey = f"{_GPU_CLASS_GUID}\\0000"
-
-        rebar_state = self._read_reg_dword(
-            winreg.HKEY_LOCAL_MACHINE, subkey, "ReBarState",
-        )
-        if rebar_state is not None:
-            return "enabled" if rebar_state != 0 else "disabled"
-
-        large_mem = self._read_reg_value(
-            winreg.HKEY_LOCAL_MACHINE, subkey, "LargeMemoryRange",
-        )
-        if large_mem is not None:
-            # LargeMemoryRange is typically a QWORD; non-zero means enabled
-            try:
-                return "enabled" if int(large_mem) > 0 else "disabled"
-            except (ValueError, TypeError):
-                pass
-
-        # Strategy 2: Check additional adapter subkeys (0001, 0002, etc.)
-        for idx in range(1, 4):
+        # Strategy 1 & 2: Check GPU adapter subkeys 0000..0007 for ReBarState / LargeMemoryRange
+        for idx in range(0, 8):
             idx_subkey = f"{_GPU_CLASS_GUID}\\{idx:04d}"
             rebar_val = self._read_reg_dword(
                 winreg.HKEY_LOCAL_MACHINE, idx_subkey, "ReBarState",
             )
             if rebar_val is not None:
                 return "enabled" if rebar_val != 0 else "disabled"
+
+            large_mem = self._read_reg_value(
+                winreg.HKEY_LOCAL_MACHINE, idx_subkey, "LargeMemoryRange",
+            )
+            if large_mem is not None:
+                try:
+                    return "enabled" if int(large_mem) > 0 else "disabled"
+                except (ValueError, TypeError):
+                    pass
 
         # Strategy 3: WMI — look for GPU PnP entities with large BAR
         wmi_conn = self._get_wmi()
@@ -361,9 +379,34 @@ class BiosDetector:
     def detect_vbs(self) -> tuple[Literal["enabled", "disabled"], Literal["enabled", "disabled"]]:
         """Detect Virtualization-Based Security and Memory Integrity (HVCI).
 
+        Prefers live ``Win32_DeviceGuard`` WMI state (which reflects whether VBS
+        and HVCI are actually running on Windows 11 even when registry policy
+        keys are absent), falling back to registry keys when WMI is unavailable.
+
         Returns:
             Tuple of (vbs_status, memory_integrity_status).
         """
+        dg_conn = self._get_wmi_device_guard()
+        if dg_conn is not None:
+            try:
+                instances = dg_conn.Win32_DeviceGuard()
+                if instances:
+                    inst = instances[0]
+                    status_code = getattr(inst, "VirtualizationBasedSecurityStatus", None)
+                    running_services = getattr(inst, "SecurityServicesRunning", None) or ()
+                    if status_code is not None:
+                        # 0 = Not enabled, 1 = Enabled not running, 2 = Enabled and running
+                        vbs_live: Literal["enabled", "disabled"] = (
+                            "enabled" if int(status_code) == 2 else "disabled"
+                        )
+                        # SecurityServicesRunning: 2 = Hypervisor enforced Code Integrity (HVCI)
+                        hvci_live: Literal["enabled", "disabled"] = (
+                            "enabled" if 2 in running_services else "disabled"
+                        )
+                        return (vbs_live, hvci_live)
+            except Exception as e:
+                logger.debug("Win32_DeviceGuard query failed, falling back to registry: %s", e)
+
         vbs_val = self._read_reg_dword(
             winreg.HKEY_LOCAL_MACHINE,
             _DEVICE_GUARD_KEY,

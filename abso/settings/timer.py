@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import json
 import logging
 import os
 import subprocess
@@ -16,9 +15,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from abso.core import proc_actions
+from abso.core.app_paths import app_data_dir
 from abso.core.models import Issue
 from abso.core.process_list import parse_tasklist_csv_images
 from abso.settings.base import SettingsHandler
+from abso.utils.atomic_io import atomic_write_json
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +431,14 @@ class TimerSettingsHandler(SettingsHandler):
 # TimerResolutionGuard — holds resolution for the lifetime of a game process
 # ---------------------------------------------------------------------------
 
-_STATUS_FILE = Path(os.environ.get("TEMP", "/tmp")) / "abso_timer_guard.json"
+_STATUS_FILE: Path | None = None
+
+
+def _status_file_path() -> Path:
+    """Return the timer guard status file path inside app_data_dir()."""
+    if _STATUS_FILE is not None:
+        return _STATUS_FILE
+    return app_data_dir(create=True) / "timer_guard_status.json"
 
 
 class TimerResolutionGuard:
@@ -522,7 +532,7 @@ class TimerResolutionGuard:
     # -- status file --------------------------------------------------------
 
     def _write_status(self, status: str, process_name: str = "") -> None:
-        """Write a JSON status file so the tray app can read state."""
+        """Write a JSON status file atomically so the tray app can read state."""
         payload = {
             "pid": os.getpid(),
             "process_name": process_name,
@@ -532,14 +542,14 @@ class TimerResolutionGuard:
             "status": status,
         }
         try:
-            _STATUS_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            atomic_write_json(_status_file_path(), payload)
         except Exception as e:
             logger.warning("Could not write status file: %s", e)
 
     def _remove_status(self) -> None:
         """Clean up the status file."""
         with contextlib.suppress(Exception):
-            _STATUS_FILE.unlink(missing_ok=True)
+            _status_file_path().unlink(missing_ok=True)
 
     # -- context manager ----------------------------------------------------
 
@@ -585,24 +595,34 @@ class TimerResolutionGuard:
     def _is_process_running(process_name: str) -> bool:
         """Check if a process with the given name is running.
 
-        Uses ``tasklist`` so no extra dependencies are needed.
-
-        Args:
-            process_name: Executable name, e.g. ``"game.exe"``.
-
-        Returns:
-            True if at least one instance is found.
+        Uses ``CreateToolhelp32Snapshot`` first to avoid spawning ``tasklist``
+        subprocesses, falling back to ``tasklist`` if the snapshot fails.
         """
+        target = process_name.lower()
+        snapshot = proc_actions.snapshot_running_processes()
+        if snapshot is not None:
+            return any(name.lower() == target for _pid, _ppid, name in snapshot)
+
         try:
             result = subprocess.run(
                 ["tasklist", "/FI", f"IMAGENAME eq {process_name}", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
-            return process_name.lower() in parse_tasklist_csv_images(result.stdout or "")
+            return target in parse_tasklist_csv_images(result.stdout or "")
         except Exception as e:
             logger.warning("tasklist check failed: %s", e)
+            return False
+
+    @staticmethod
+    def _stop_requested(stop_file: Path | None) -> bool:
+        if stop_file is None:
+            return False
+        try:
+            return stop_file.exists()
+        except OSError:
             return False
 
     def hold_for_process(
@@ -611,8 +631,9 @@ class TimerResolutionGuard:
         resolution_100ns: int | None = None,
         poll_interval: float = DEFAULT_POLL_INTERVAL,
         timeout: float = DEFAULT_TIMEOUT,
+        stop_file: Path | None = None,
     ) -> None:
-        """Hold the timer resolution until *process_name* exits.
+        """Hold the timer resolution until *process_name* exits or *stop_file* appears.
 
         If the guard was not already entered as a context manager, this method
         will set the resolution itself.
@@ -623,6 +644,8 @@ class TimerResolutionGuard:
                 If ``None``, uses the value from ``__init__``.
             poll_interval: Seconds between process-alive checks.
             timeout: Maximum seconds to hold before giving up.
+            stop_file: Optional sentinel file; if it exists, exit cleanly and
+                release the timer resolution.
         """
         if resolution_100ns is not None:
             self._resolution_100ns = resolution_100ns
@@ -634,25 +657,36 @@ class TimerResolutionGuard:
         self._write_status("waiting", process_name)
         logger.info("Waiting for %s to start...", process_name)
 
-        # Wait for the game to appear (up to 5 minutes)
-        startup_deadline = time.time() + 300
-        while time.time() < startup_deadline:
-            if self._is_process_running(process_name):
-                break
-            time.sleep(poll_interval)
-        else:
-            logger.warning(
-                "%s did not start within 5 minutes; holding anyway until timeout",
-                process_name,
-            )
-
-        self._write_status("active", process_name)
-        logger.info("Holding timer resolution for %s", process_name)
-
-        deadline = time.time() + timeout
         try:
+            # Wait for the game to appear (up to 5 minutes)
+            process_seen = False
+            startup_deadline = time.time() + 300
+            while time.time() < startup_deadline:
+                if self._stop_requested(stop_file):
+                    logger.info("Stop sentinel detected while waiting for %s", process_name)
+                    return
+                if self._is_process_running(process_name):
+                    process_seen = True
+                    break
+                time.sleep(poll_interval)
+            else:
+                logger.warning(
+                    "%s did not start within 5 minutes; holding anyway until timeout",
+                    process_name,
+                )
+
+            self._write_status("active", process_name)
+            logger.info("Holding timer resolution for %s", process_name)
+
+            deadline = time.time() + timeout
             while time.time() < deadline:
-                if not self._is_process_running(process_name):
+                if self._stop_requested(stop_file):
+                    logger.info("Stop sentinel detected; releasing timer resolution")
+                    return
+                running = self._is_process_running(process_name)
+                if running:
+                    process_seen = True
+                elif process_seen:
                     logger.info("%s exited; releasing timer resolution", process_name)
                     break
                 time.sleep(poll_interval)

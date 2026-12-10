@@ -1,7 +1,14 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $outputPath = Join-Path $repoRoot 'state\citadel_status.json'
-$absoStatePath = Join-Path $repoRoot '.abso_state.json'
+$localStatePath = if ($env:LOCALAPPDATA) {
+    Join-Path $env:LOCALAPPDATA 'AdaptiveBattleStationOptimizer\.abso_state.json'
+} else { '' }
+$absoStatePath = if ($localStatePath -and (Test-Path $localStatePath)) {
+    $localStatePath
+} else {
+    Join-Path $repoRoot '.abso_state.json'
+}
 $powerStatePath = Join-Path $repoRoot '.power_switcher_state.json'
 
 function Read-Json([string] $Path) {

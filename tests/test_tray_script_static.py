@@ -9,6 +9,24 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TRAY_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Tray.ps1"
+TRAY_CATALOG_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Catalog.ps1"
+TRAY_APPLY_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Apply.ps1"
+TRAY_MENU_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Menu.ps1"
+TRAY_DIALOGS_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Dialogs.ps1"
+TRAY_SESSION_WATCH_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-SessionWatch.ps1"
+TRAY_SPLIT_MODULES = (
+    TRAY_CATALOG_SCRIPT,
+    TRAY_APPLY_SCRIPT,
+    TRAY_MENU_SCRIPT,
+    TRAY_DIALOGS_SCRIPT,
+    TRAY_SESSION_WATCH_SCRIPT,
+)
+TRAY_CORE_MODULES = (*TRAY_SPLIT_MODULES, TRAY_SCRIPT)
+
+
+def _read_tray_core_bundle() -> str:
+    """Read ABSO-Tray.ps1 and its five split core runtime modules as one text."""
+    return "\n\n".join(path.read_text(encoding="utf-8") for path in TRAY_CORE_MODULES)
 THEME_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Theme.ps1"
 ICONS_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Icons.ps1"
 NOTIFICATIONS_SCRIPT = REPO_ROOT / "abso" / "tray" / "ABSO-Notifications.ps1"
@@ -23,7 +41,7 @@ INTEGRATION_TEST_MATRIX = REPO_ROOT / "abso" / "core" / "manifests" / "integrati
 
 def test_profiles_ordered_dictionary_uses_contains_not_contains_key() -> None:
     """PowerShell OrderedDictionary has Contains(), not ContainsKey()."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$script:Profiles.ContainsKey(" not in script
 
 
@@ -37,7 +55,7 @@ def test_tray_color_table_references_are_all_defined() -> None:
     not found", which took down tray startup whenever a single-rate display
     made that icon branch render.
     """
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     match = re.search(r"\$script:Colors\s*=\s*@\{(.*?)\n\}", tray, re.DOTALL)
     assert match, "Could not locate the $script:Colors hashtable definition"
     defined = set(re.findall(r"^\s*([A-Za-z][A-Za-z0-9]*)\s*=", match.group(1), re.MULTILINE))
@@ -53,7 +71,7 @@ def test_tray_color_table_references_are_all_defined() -> None:
     # references everywhere it is used, not just ABSO-Tray.ps1.
     referenced: set[str] = set()
     for path in (
-        TRAY_SCRIPT, ICONS_SCRIPT, NOTIFICATIONS_SCRIPT, SETTINGS_SCRIPT, QUICK_PANEL_SCRIPT,
+        TRAY_SCRIPT, *TRAY_SPLIT_MODULES, ICONS_SCRIPT, NOTIFICATIONS_SCRIPT, SETTINGS_SCRIPT, QUICK_PANEL_SCRIPT,
     ):
         if path.exists():
             referenced |= set(
@@ -66,7 +84,7 @@ def test_tray_color_table_references_are_all_defined() -> None:
 
 def test_same_active_profile_selection_is_verify_gated() -> None:
     """Tray clicking the selected active profile must avoid redundant apply."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$sameActiveProfile" in script
     assert "Complete-SameActiveProfileSelectionIfHandled" in script
     assert "using apply-pending instead of full apply" in script
@@ -77,7 +95,7 @@ def test_same_active_profile_selection_is_verify_gated() -> None:
 
 def test_same_active_profile_notices_keep_profile_visuals() -> None:
     """Already-active no-op notices should be profile-branded, not generic toasts."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     same_active_section = script.split("function Complete-SameActiveProfileSelectionIfHandled", 1)[1].split(
         "function Refresh-ActiveProfileVerificationState",
         1,
@@ -110,7 +128,7 @@ def test_same_active_profile_notices_keep_profile_visuals() -> None:
 
 def test_startup_restore_refreshes_last_profile_state() -> None:
     """Startup state-file adoption must not leave stale tray profile metadata."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Set-LastProfileState `" in script
     assert "Get-StartupRestoreStateSource -Source $stateSource" in script
     assert "-Source $restoreSource" in script
@@ -123,7 +141,7 @@ def test_startup_restore_refreshes_last_profile_state() -> None:
 
 def test_tray_runs_read_only_state_verification_on_explicit_refresh() -> None:
     """Tray explicit/apply status paths must verify state without applying profiles."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'Get-AbsoBackendArgs -CommandArgs @("state", "--json", "--verify")' in script
     assert "Refreshes the tray's read-only view" in script
     assert "Test-ActiveProfileVerificationInFlight" in script
@@ -135,7 +153,7 @@ def test_tray_runs_read_only_state_verification_on_explicit_refresh() -> None:
 
 
 def test_manual_setup_is_separate_from_pending_fixes_and_refreshes_on_demand() -> None:
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     opened = script.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
     assert "Request-ActiveProfileVerificationIfStale" in opened
     completion = script.split("function Complete-ActiveProfileVerificationIfReady", 1)[1].split(
@@ -151,7 +169,7 @@ def test_manual_setup_is_separate_from_pending_fixes_and_refreshes_on_demand() -
 
 def test_tray_defers_startup_profile_verification() -> None:
     """Tray startup must not spawn display/NVIDIA verifier readback automatically."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     startup_section = script.split("# Only play restart sound once the new tray instance has fully initialized.", 1)[1].split(
         "# Narrow one-shot command file used by local automation",
         1,
@@ -163,7 +181,7 @@ def test_tray_defers_startup_profile_verification() -> None:
 
 def test_launch_sanitizer_sweep_does_not_block_ui_thread() -> None:
     """Runtime launch-sweep should be single-flight and poll-based."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Start-LaunchSweepCliProcess" in script
     assert "Complete-LaunchSweepIfReady" in script
     assert "Test-LaunchSweepInFlight" in script
@@ -183,7 +201,7 @@ def test_launch_sanitizer_gates_backend_spawn_on_a_cheap_precheck() -> None:
     tick put multi-second process churn on the machine for the whole gaming
     session, so the spawn is now gated behind Get-LaunchSweepReason.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     tick_section = script.split("function Invoke-LaunchSanitizerTick", 1)[1].split(
         "function Start-LaunchSanitizerTimer", 1
     )[0]
@@ -200,7 +218,7 @@ def test_launch_sanitizer_gates_backend_spawn_on_a_cheap_precheck() -> None:
 
 def test_launch_killset_precheck_is_a_single_get_process_call() -> None:
     """The per-tick pre-check must stay one process-table read."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     precheck = script.split("function Test-LaunchKillsetTargetsAlive", 1)[1].split(
         "function Get-LaunchSweepReason", 1
     )[0]
@@ -217,7 +235,7 @@ def test_launch_killset_precheck_fails_open_when_resolved_set_is_unknown() -> No
     process_overrides.protect images, so the pre-check only trusts the
     ``resolved`` list the backend reported for the *active* profile.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     precheck = script.split("function Test-LaunchKillsetTargetsAlive", 1)[1].split(
         "function Get-LaunchSweepReason", 1
     )[0]
@@ -231,7 +249,7 @@ def test_launch_killset_precheck_fails_open_when_resolved_set_is_unknown() -> No
 
 def test_launch_sweep_maintenance_interval_still_reasserts_priority() -> None:
     """A clean killset must not stop live priority re-assertion forever."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
 
     assert "$script:LaunchSanitizerMaintenanceIntervalMs = 300000" in script
     reason = script.split("function Get-LaunchSweepReason", 1)[1].split(
@@ -250,7 +268,7 @@ def test_launch_sweep_skips_periodic_backend_launch_while_governor_runs() -> Non
     respawned killset target must still trigger a sweep, and sessions without
     a governor must keep the periodic one.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     reason = script.split("function Get-LaunchSweepReason", 1)[1].split(
         "function Test-LaunchSweepInFlight", 1
     )[0]
@@ -263,7 +281,7 @@ def test_launch_sweep_skips_periodic_backend_launch_while_governor_runs() -> Non
 
 def test_launch_sweep_process_runs_below_normal_priority() -> None:
     """Sweep housekeeping must not compete with the running game for CPU."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     launch_section = script.split("function Start-LaunchSweepCliProcess", 1)[1].split(
         "function Invoke-LaunchSanitizerTick", 1
     )[0]
@@ -283,7 +301,7 @@ def test_launch_sweep_payload_unwraps_the_json_success_envelope() -> None:
     before logging a single stopped image, surfacing a payload warning, or
     showing the sanitizer toast. Guard the unwrap so it cannot regress.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     sanitizer_section = script.split("function Apply-LaunchSweepPayload", 1)[1].split(
         "function Complete-LaunchSweepIfReady",
         1,
@@ -298,7 +316,7 @@ def test_launch_sweep_payload_unwraps_the_json_success_envelope() -> None:
 
 def test_launch_sweep_payload_caches_resolved_killset() -> None:
     """The tray must record the backend's protect-filtered image set."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     sanitizer_section = script.split("function Apply-LaunchSweepPayload", 1)[1].split(
         "function Complete-LaunchSweepIfReady",
         1,
@@ -311,7 +329,7 @@ def test_launch_sweep_payload_caches_resolved_killset() -> None:
 
 def test_launch_sanitizer_toast_uses_triggering_profile_visuals() -> None:
     """Launch sanitizer success toast should identify the protected game profile."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     sanitizer_section = script.split("function Apply-LaunchSweepPayload", 1)[1].split(
         "function Complete-LaunchSweepIfReady",
         1,
@@ -339,7 +357,7 @@ def test_launch_sanitizer_toast_uses_triggering_profile_visuals() -> None:
 
 def test_tray_audit_action_does_not_block_ui_thread() -> None:
     """Read-only tray audit should not freeze the menu while the CLI runs."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Test-AuditInFlight" in script
     assert "Complete-AuditIfReady" in script
     assert "Audit is already running." in script
@@ -353,7 +371,7 @@ def test_tray_audit_action_does_not_block_ui_thread() -> None:
 
 def test_tray_prefers_installed_backend_before_source_python() -> None:
     """Deployed tray runtime should use installed computa.exe when present."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'AdaptiveBattleStationOptimizer\\computa.exe' in script
     # Pre-rebrand installs shipped abso.exe; the tray keeps resolving it until
     # the next deploy migrates the install.
@@ -366,7 +384,7 @@ def test_tray_prefers_installed_backend_before_source_python() -> None:
 
 def test_tray_surfaces_pending_apply_state() -> None:
     """Pending apply settings should be visible in tray status text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "ActiveProfilePendingApplySettings" in script
     assert "Get-ActiveProfilePendingApplyText" in script
     assert '$pendingStatusLabel = if ($statusIsVerificationMismatch) { "Profile mismatch" } else { "Pending profile fix" }' in script
@@ -375,7 +393,7 @@ def test_tray_surfaces_pending_apply_state() -> None:
 
 def test_tray_surfaces_verification_mismatch_state() -> None:
     """Generic verifier mismatches should be visible after silent startup checks."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     pending_section = script.split("function Get-ActiveProfilePendingApplyText", 1)[1].split(
         "function Get-ActiveProfileRebootPendingText",
         1,
@@ -409,7 +427,7 @@ def test_tray_surfaces_verification_mismatch_state() -> None:
 
 def test_tray_exposes_targeted_apply_pending_action() -> None:
     """Elevated tray should expose the narrow pending-fix CLI path."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Apply-PendingProfileFixes" in script
     assert '"apply-pending", $script:activeProfile, "--json"' in script
     assert "Apply Pending Fixes: $pendingApplyTextForAction" in script
@@ -418,7 +436,7 @@ def test_tray_exposes_targeted_apply_pending_action() -> None:
 
 def test_apply_pending_menu_tooltip_reports_current_fix_scope() -> None:
     """Pending-fix menu tooltip should not stay generic after a verifier mismatch appears."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     update_section = script.split("if ($script:applyPendingItem) {", 1)[1].split(
         "Restore-TrayTooltipFromState",
         1,
@@ -454,14 +472,14 @@ def test_apply_pending_menu_tooltip_reports_current_fix_scope() -> None:
 
 def test_tray_manual_profile_apply_disables_backend_fallback() -> None:
     """A manual tray click must not silently commit a different fallback profile."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'Get-AbsoBackendArgs -CommandArgs @("apply", $ProfileId, "--json", "--no-fallback")' in script
     assert "Profile fallback applied: requested=$requestedProfileId actual=$appliedProfileId" in script
 
 
 def test_missing_backend_exit_code_is_reported_plainly() -> None:
     """Failure messages should say the exit code was not reported, not unavailable."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     descriptor_section = script.split("function Get-ExitCodeDescriptor", 1)[1].split(
         "function Format-TrayUserFacingText",
         1,
@@ -475,7 +493,7 @@ def test_missing_backend_exit_code_is_reported_plainly() -> None:
 
 def test_tray_profile_copy_normalizes_gsync_typography() -> None:
     """Tray profile names should not leak stale GSYNC typography from cache/fallback data."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Format-TrayDisplayCopy" in script
     assert "'(?i)\\bG[\\s_-]?SYNC\\b'" in script
     assert "'G-SYNC'" in script
@@ -491,7 +509,7 @@ def test_tray_profile_copy_normalizes_gsync_typography() -> None:
 
 def test_mutating_tray_operations_are_serialized_and_wait_for_backend_exit() -> None:
     """Mutations should reject re-entry and never kill a backend transaction for being slow."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     guard_section = script.split("function Test-TrayMutationInProgress", 1)[1].split(
         "function Complete-TrayMutatingChildProcess",
         1,
@@ -508,10 +526,10 @@ def test_mutating_tray_operations_are_serialized_and_wait_for_backend_exit() -> 
         "function Get-TrayCommandFilePath",
         1,
     )[0]
-    restore_section = script.split("function Restore-Settings", 1)[1].split(
-        "# ============================================================================\n# MENU STATE",
+    restore_section = TRAY_APPLY_SCRIPT.read_text(encoding="utf-8").split(
+        "function Restore-Settings",
         1,
-    )[0]
+    )[1]
     backup_section = script.split("$bItem.Add_Click({", 1)[1].split(
         "}.GetNewClosure())",
         1,
@@ -654,7 +672,7 @@ def test_mutating_tray_operations_are_serialized_and_wait_for_backend_exit() -> 
 
 def test_profile_apply_failure_names_failed_action() -> None:
     """Profile apply failures should use the plain-English not-applied body."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     apply_section = script.split("function Apply-Profile", 1)[1].split(
         "function Apply-PendingProfileFixes",
         1,
@@ -678,7 +696,7 @@ def test_profile_apply_failure_names_failed_action() -> None:
 
 def test_tray_surfaces_reboot_pending_after_targeted_fix() -> None:
     """After a boot-gated pending fix, tray should show a Windows restart warning."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "ActiveProfileStateRebootPending" in script
     assert "function Set-ActiveProfileVerificationSeedFromApplyData" in script
     assert "Get-ActiveProfileRebootPendingText" in script
@@ -702,7 +720,7 @@ def test_tray_surfaces_reboot_pending_after_targeted_fix() -> None:
 
 def test_apply_success_seeds_verifier_state_before_menu_surfaces_refresh() -> None:
     """Apply success should not show previous-profile restart/apply state while verifier catches up."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     apply_success_section = script.split("if ($applySucceeded) {", 1)[1].split(
         "else {\n            $err = Get-ApplyFailureMessage",
         1,
@@ -726,7 +744,7 @@ def test_apply_success_seeds_verifier_state_before_menu_surfaces_refresh() -> No
 
 def test_apply_success_surfaces_post_apply_manual_notes() -> None:
     """Apply success toast should surface profile-specific manual game steps."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     apply_success_section = script.split("if ($applySucceeded) {", 1)[1].split(
         "else {\n            $err = Get-ApplyFailureMessage",
         1,
@@ -745,7 +763,7 @@ def test_apply_success_surfaces_post_apply_manual_notes() -> None:
 
 def test_apply_notifications_support_allowlisted_manual_action_buttons() -> None:
     """Manual post-apply steps should expose safe toast buttons when possible."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     notifications = NOTIFICATIONS_SCRIPT.read_text(encoding="utf-8")
     apply_success_section = tray.split("if ($applySucceeded) {", 1)[1].split(
         "else {\n            $err = Get-ApplyFailureMessage",
@@ -777,7 +795,7 @@ def test_apply_notifications_support_allowlisted_manual_action_buttons() -> None
 
 def test_apply_success_warnings_are_plain_english() -> None:
     """Apply warning toasts should show actionable user steps, not raw backend proof text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     warning_section = script.split("function Get-ApplyWarningMessages", 1)[1].split(
         "function Get-ApplyNoticeMessages",
         1,
@@ -797,7 +815,7 @@ def test_apply_success_warnings_are_plain_english() -> None:
 
 def test_apply_pending_success_seeds_verifier_state_before_menu_refresh() -> None:
     """Apply-pending success should clear stale pending-fix UI immediately."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     pending_success_section = script.split("function Apply-PendingProfileFixes", 1)[1].split(
         "catch {\n        Close-ProgressOverlay",
         1,
@@ -821,7 +839,7 @@ def test_apply_pending_success_seeds_verifier_state_before_menu_refresh() -> Non
 
 def test_tray_verification_clears_stale_pending_last_action() -> None:
     """A clean verifier result should replace stale pending-fix/restart action text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert '$script:ActiveProfileVerificationStatus -eq "active"' in script
     assert "function Normalize-TrayLastActionMessage" in script
     assert 'return "Windows restart required: $($Matches[1].Trim())"' in script
@@ -836,7 +854,7 @@ def test_tray_verification_clears_stale_pending_last_action() -> None:
 
 def test_tray_verification_failure_replaces_stale_verifying_action_only() -> None:
     """Verifier failures should not leave a user-triggered Verifying status stuck forever."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Set-ActiveProfileVerificationFailureAction" in script
     failure_section = script.split("function Set-ActiveProfileVerificationFailureAction", 1)[1].split(
         "function Set-ActiveProfileVerificationUnavailableAction",
@@ -855,7 +873,7 @@ def test_tray_verification_failure_replaces_stale_verifying_action_only() -> Non
 
 def test_tray_ignored_verification_clears_stale_restart_state() -> None:
     """Ignored verifier results must not leave stale restart/apply warnings in tray UI."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Set-ActiveProfileVerificationUnavailableAction" in script
     unavailable_section = script.split(
         "function Set-ActiveProfileVerificationUnavailableAction", 1
@@ -888,7 +906,7 @@ def test_tray_ignored_verification_clears_stale_restart_state() -> None:
 
 def test_tray_user_status_replaces_raw_handler_identifiers() -> None:
     """Frequent tray surfaces should not leak backend handler class names."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$normalized = Format-TrayUserFacingText -Text $Message" in script
     assert 'return (Format-TrayUserFacingText -Text "$($reasons[0])")' in script
     assert 'return (Format-TrayUserFacingText -Text "$($pending[0])")' in script
@@ -907,7 +925,7 @@ def test_settings_default_profile_label_does_not_claim_auto_apply() -> None:
 
 def test_tray_about_hotkeys_report_actual_registration_status() -> None:
     """About/settings copy should not imply configured hotkeys are definitely active."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     settings = SETTINGS_SCRIPT.read_text(encoding="utf-8")
     assert '-Text "HOTKEYS" `' in settings
     assert "CONFIGURED HOTKEYS" not in settings
@@ -951,9 +969,12 @@ def test_tray_about_hotkeys_report_actual_registration_status() -> None:
 
 def test_tray_about_uses_branded_panel_not_messagebox() -> None:
     """About should use the tray visual system and accurate no-auto-apply copy."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
-    about_section = script.split("function Show-AboutPanel", 1)[1].split(
-        "# ============================================================================\n# MAIN",
+    script = _read_tray_core_bundle()
+    about_section = TRAY_DIALOGS_SCRIPT.read_text(encoding="utf-8").split(
+        "function Show-AboutPanel",
+        1,
+    )[1].split(
+        "function Set-BackgroundLoadPanelSnapshot",
         1,
     )[0]
     about_menu_section = script.split("# About", 1)[1].split(
@@ -1151,7 +1172,7 @@ def test_settings_panel_has_branded_animated_header() -> None:
     assert "$form.MinimumSize = New-Object System.Drawing.Size(420, 780)" in settings_panel_section
     assert "$requiredClientHeight = [Math]::Max(" in settings_panel_section
     assert "[Math]::Max($saveBtn.Bottom, $closeBtn.Bottom)" in settings_panel_section
-    assert "$form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, $requiredClientHeight)" in (
+    assert "$form.ClientSize = New-Object System.Drawing.Size($form.ClientSize.Width, $targetClientHeight)" in (
         settings_panel_section
     )
     assert "$form.Size = New-Object System.Drawing.Size(420, 725)" not in settings_panel_section
@@ -1163,9 +1184,9 @@ def test_settings_panel_has_branded_animated_header() -> None:
     assert "$settingsPreviewPulseTimer.Interval = 110" in settings_panel_section
     assert "$settingsPreviewPulseTimer.Tag = $profilePreview" in settings_panel_section
     assert '$target.Tag["Frame"] = ([int]$target.Tag["Frame"] + 1) % 120' in settings_panel_section
-    assert 'if ($settingsPreviewPulseTimer) {' in settings_panel_section
-    assert 'try { $settingsPreviewPulseTimer.Stop() } catch {}' in settings_panel_section
-    assert 'try { $settingsPreviewPulseTimer.Dispose() } catch {}' in settings_panel_section
+    assert "if ($st.PreviewPulseTimer) {" in settings_panel_section
+    assert "try { $st.PreviewPulseTimer.Stop() } catch {}" in settings_panel_section
+    assert "try { $st.PreviewPulseTimer.Dispose() } catch {}" in settings_panel_section
     assert '$profilePreview.Tag = @{' in settings_panel_section
     assert '$previewState = if ($s.Tag -is [hashtable]) { $s.Tag } else { @{} }' in settings_panel_section
     assert '$stateName = if ($previewState.ContainsKey("State")) { "$($previewState["State"])" } else { "reminder" }' in settings_panel_section
@@ -1173,7 +1194,7 @@ def test_settings_panel_has_branded_animated_header() -> None:
     assert '$railAlpha = if ($stateName -in @("reminder", "favorite", "capture", "hdr")) {' in settings_panel_section
     assert '$scanY = $railTop + (($frame * 3) % [Math]::Max(1, $railHeight))' in settings_panel_section
     assert '$g.DrawLine($scanPen, ($railX - 4), $scanY, ($railX + 5), $scanY)' in settings_panel_section
-    assert "Clear-SettingsGeneratedImages -Root $form" in settings_panel_section
+    assert "Clear-SettingsGeneratedImages -Root $st.Form" in settings_panel_section
 
 
 def test_settings_panel_section_headers_are_icon_backed_and_precise() -> None:
@@ -1213,13 +1234,13 @@ def test_settings_panel_section_headers_are_icon_backed_and_precise() -> None:
 def test_settings_panel_exposes_tray_surface_preferences() -> None:
     """Settings should expose durable tray-surface prefs with scope-accurate copy."""
     settings = SETTINGS_SCRIPT.read_text(encoding="utf-8")
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     settings_panel_section = settings.split("function Show-SettingsPanel", 1)[1].split(
         "# ============================================================================\n# GLOBAL HOTKEYS",
         1,
     )[0]
     settings_save_section = settings_panel_section.split("$saveBtn.Add_Click({", 1)[1].split(
-        "Save-TrayConfig $Config",
+        "Save-TrayConfig $cfg",
         1,
     )[0]
     settings_callback_section = tray.split("Show-SettingsPanel -Config $script:TrayConfig -OnSave {", 1)[1].split(
@@ -1235,8 +1256,8 @@ def test_settings_panel_exposes_tray_surface_preferences() -> None:
     assert '$quickPanelNote.Text = "Shows an empty/profile-missing card instead of silently hiding."' in (
         settings_panel_section
     )
-    assert "$Config.notificationsEnabled = $toastCheck.Checked" in settings_save_section
-    assert "$Config.showQuickPanel = $quickPanelCheck.Checked" in settings_save_section
+    assert "$cfg.notificationsEnabled = [bool]$st.ToastCheck.Checked" in settings_save_section
+    assert "$cfg.showQuickPanel = [bool]$st.QuickPanelCheck.Checked" in settings_save_section
     assert "$script:EnableBalloonNotifications = [bool]$script:TrayConfig.notificationsEnabled" in (
         settings_callback_section
     )
@@ -1280,7 +1301,7 @@ def test_settings_panel_command_buttons_use_action_icons() -> None:
 
 def test_tray_status_bar_deduplicates_repeated_status_fragments() -> None:
     """Status bar should not repeat restart/apply text already stored as LastAction."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$statusParts = [System.Collections.Generic.List[string]]::new()" in script
     assert (
         'Add-UniqueTrayMessage -Target $statusParts -Message "Windows restart required: $rebootPendingText"'
@@ -1295,7 +1316,7 @@ def test_tray_status_bar_deduplicates_repeated_status_fragments() -> None:
 
 def test_tray_status_bar_renders_state_chips_from_existing_status_truth() -> None:
     """Footer status should visualize real status parts instead of inventing a second warning source."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     chip_section = script.split("function Get-TrayStatusBarChipText", 1)[1].split(
         "function New-TrayLastActionStatusBitmap",
         1,
@@ -1357,7 +1378,7 @@ def test_tray_status_bar_renders_state_chips_from_existing_status_truth() -> Non
 
 def test_tray_menu_renderer_uses_bounded_chip_layout() -> None:
     """Right-edge chips should not chase an over-wide or clipped popup width."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     renderer_section = script.split("public class DarkThemeRenderer", 1)[1].split(
         '"@ -ReferencedAssemblies System.Windows.Forms,System.Drawing',
         1,
@@ -1388,7 +1409,7 @@ def test_tray_menu_renderer_uses_bounded_chip_layout() -> None:
 
 def test_profile_launcher_uses_readable_spacing_and_plain_choice_labels() -> None:
     """Profile launcher rows should use the menu width for readable choices."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
 
     # Type pyramid contract: content rows render LARGER than the section /
     # category eyebrows that label them (hero 13 > rows 10.2 > category
@@ -1436,7 +1457,7 @@ def test_profile_launcher_uses_readable_spacing_and_plain_choice_labels() -> Non
 
 def test_tray_surfaces_verification_in_progress_truthfully() -> None:
     """Tray hover/menu text should not claim active is verified while verifier is running."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-ActiveProfileVerificationInProgressText" in script
     assert "if (-not (Test-ActiveProfileVerificationInFlight)) { return $null }" in script
     assert "if (Get-ActiveProfilePendingApplyText) { return $null }" in script
@@ -1452,7 +1473,7 @@ def test_tray_surfaces_verification_in_progress_truthfully() -> None:
 
 def test_tray_notification_tooltip_restores_current_state() -> None:
     """Transient notifications should not become stale persistent tray hover text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Set-NotifyIconTooltipText" in script
     assert "function Get-TrayStateTooltipText" in script
     assert "function Restore-TrayTooltipFromState" in script
@@ -1490,7 +1511,7 @@ def test_tray_notification_tooltip_restores_current_state() -> None:
 
 def test_active_profile_status_handles_catalog_mismatch_truthfully() -> None:
     """Active state should not be displayed as Ready when catalog metadata is missing."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-ActiveTrayProfileRecord" in script
     assert "function Set-TrayActiveStatusItemFromState" in script
     assert 'return "computa - Profile missing from current list: $($activeRecord.DisplayName)"' in script
@@ -1515,7 +1536,7 @@ def test_active_profile_status_handles_catalog_mismatch_truthfully() -> None:
 
 def test_tray_menu_section_headers_are_colored_bands_not_profile_rows() -> None:
     """Section/category headers should use color as structure, not profile-row text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     renderer_section = script.split("// --- Section headers: disabled + bold items (section/category) ---", 1)[1].split(
         "var profileMenuItem = e.Item as ToolStripMenuItem;",
         1,
@@ -1548,7 +1569,7 @@ def test_tray_menu_section_headers_are_colored_bands_not_profile_rows() -> None:
 
 def test_favorites_section_header_stays_quiet_without_game_marks() -> None:
     """Favorites section header should stay lighter than selectable profile rows."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     favorites_section = script.split("# ─── FAVORITES ───", 1)[1].split(
         "# ─── RECENT ───",
         1,
@@ -1588,7 +1609,7 @@ def _recent_menu_section(script: str) -> str:
 
 def test_recent_section_header_stays_quiet_without_game_marks() -> None:
     """Recent section header should not add another icon row above recent profiles."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     recent_section = _recent_menu_section(script)
 
     assert "if ($favorites -contains $id) { continue }" in recent_section
@@ -1608,7 +1629,7 @@ def test_recent_section_header_stays_quiet_without_game_marks() -> None:
 
 def test_profiles_section_header_stays_quiet_without_game_marks() -> None:
     """Profiles section header should be a divider, not another game-mark row."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     profiles_section = script.split("# ─── PROFILES (game submenus with sync badges) ───", 1)[1].split(
         "# Helper to create a profile menu item",
         1,
@@ -1639,7 +1660,7 @@ def test_profiles_section_header_stays_quiet_without_game_marks() -> None:
 
 def test_tray_top_level_rows_use_icons_without_fake_padding() -> None:
     """Top-level tray rows with real icons should not rely on leading spaces."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert '$header.Text = "computa|v$($script:AppVersion)"' in script
     assert '$header.Image = New-ActionBitmap -Action "Brand" -Color $script:Colors.AccentGold' in script
     assert '$actionsMenu.Text = "Actions"' in script
@@ -1658,7 +1679,7 @@ def test_tray_top_level_rows_use_icons_without_fake_padding() -> None:
 
 def test_tray_top_level_flyouts_render_as_command_pills() -> None:
     """Primary flyouts should read as visual command launchers, not plain text rows."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     text_section = script.split('if (e.Item.AccessibleName == "__flyout_command__")', 1)[1].split(
         'if (e.Item.AccessibleName == "__category_header__" || e.Item.AccessibleName == "__section_header__")',
         1,
@@ -1680,7 +1701,7 @@ def test_tray_top_level_flyouts_render_as_command_pills() -> None:
 
 def test_tray_action_rows_render_as_command_pills() -> None:
     """Action flyout commands should use the animated command-row treatment with truthful chips."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     helper_section = script.split("function Set-TrayCommandItemVisualState", 1)[1].split(
         "function Invoke-TrayMenuPulseInvalidation",
         1,
@@ -1714,7 +1735,7 @@ def test_tray_action_rows_render_as_command_pills() -> None:
 
 def test_tray_settings_rows_render_as_command_pills() -> None:
     """Settings flyout commands should share the same animated command-row treatment."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     startup_state_section = script.split("function Set-StartupMenuState", 1)[1].split(
         "function Toggle-Startup",
         1,
@@ -1759,7 +1780,7 @@ def test_apply_action_icon_is_defined() -> None:
 def test_refresh_profiles_action_icon_is_distinct_from_audit() -> None:
     """Refreshing profiles should not reuse the audit/search glyph."""
     icon_script = ICONS_SCRIPT.read_text(encoding="utf-8")
-    tray_script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray_script = _read_tray_core_bundle()
     refresh_icon_section = icon_script.split('"Refresh" {', 1)[1].split('"Apply" {', 1)[0]
     assert "Two circular arrows for profile catalog reload." in refresh_icon_section
     assert "$g.DrawArc($arcPen, 3, 3, 10, 10, 25, 180)" in refresh_icon_section
@@ -2151,7 +2172,7 @@ def test_compound_hdr_capture_suffix_is_supported_across_tray_fallback_resolvers
     icons = ICONS_SCRIPT.read_text(encoding="utf-8")
     settings = SETTINGS_SCRIPT.read_text(encoding="utf-8")
     quick_panel = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
 
     resolver_sections = [
         icons.split("function Resolve-GameVisualIdentityGroup", 1)[1].split(
@@ -2279,7 +2300,7 @@ def test_category_arpg_icon_uses_typed_polygon_points() -> None:
 
 def test_profile_surfaces_use_game_identity_accent_colors() -> None:
     """Game marks should drive visible accents, not only broad category color."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     quick_panel = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
 
     assert "function Get-TrayProfileAccentColor" in tray
@@ -2303,7 +2324,7 @@ def test_profile_surfaces_use_game_identity_accent_colors() -> None:
 
 def test_profile_menu_hover_handlers_are_layout_stable() -> None:
     """Hovering profile rows should not rewrite menu content or force width recalculation."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     hover_section = script.split("function Set-TrayProfileHoverPreview", 1)[1].split(
         "function Get-RecentProfileTooltipText",
         1,
@@ -2335,7 +2356,7 @@ def test_profile_menu_hover_handlers_are_layout_stable() -> None:
 
 def test_tray_search_reports_match_count_without_filtering_placeholder() -> None:
     """Search should show accurate match feedback and ignore placeholder text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Set-TraySearchStatus" in script
     assert "function Get-TraySearchResultGameGroups" in script
     assert "$script:searchStatusItem.Visible = $false" in script
@@ -2367,7 +2388,7 @@ def test_tray_search_reports_match_count_without_filtering_placeholder() -> None
 
 def test_tray_search_result_icon_uses_matched_game_mosaic() -> None:
     """Positive search results should preview matched game identities."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     helper_section = script.split("function Get-TraySearchResultGameGroups", 1)[1].split(
         "function Set-TraySearchStatus",
         1,
@@ -2389,7 +2410,7 @@ def test_tray_search_result_icon_uses_matched_game_mosaic() -> None:
 
 def test_status_dashboard_uses_active_game_medallion() -> None:
     """Hero status banner should show the active/hovered game mark, not only a dot."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     renderer_section = script.split("// --- Hero Banner: active profile status item ---", 1)[1].split(
         "// --- Section headers",
         1,
@@ -2450,7 +2471,7 @@ def test_status_dashboard_uses_active_game_medallion() -> None:
 def test_active_profile_menu_keeps_game_mark_with_status_badge() -> None:
     """Active rows should keep their game mark instead of degrading to a generic check."""
     icon_script = ICONS_SCRIPT.read_text(encoding="utf-8")
-    tray_script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray_script = _read_tray_core_bundle()
     assert "function New-ActiveGameBitmap" in icon_script
     assert "New-GameBitmap -GameGroup $GameGroup" in icon_script
     active_section = icon_script.split("function New-ActiveGameBitmap", 1)[1].split(
@@ -2583,7 +2604,7 @@ def test_game_sync_badge_can_add_hdr_or_capture_mode_marker() -> None:
 
 def test_profile_menu_refresh_preserves_submenu_variant_labels_and_sync_badges() -> None:
     """State refresh should not replace flyout variant rows with repeated full game names."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     icon_script = ICONS_SCRIPT.read_text(encoding="utf-8")
     assert "function Get-ProfileMenuDisplayText" in script
     assert "if ($InSubmenu) { return (Get-ProfileVariantLabel -ProfileId $ProfileId) }" in script
@@ -2627,7 +2648,7 @@ def test_profile_menu_refresh_preserves_submenu_variant_labels_and_sync_badges()
 
 def test_favorite_recent_and_direct_rows_keep_game_marks_with_sync_badges() -> None:
     """High-frequency shortcut rows should show game identity plus sync state."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     favorites_section = script.split("# \u2500\u2500\u2500 FAVORITES \u2500\u2500\u2500", 1)[1].split(
         "# \u2500\u2500\u2500 RECENT \u2500\u2500\u2500",
         1,
@@ -2654,7 +2675,7 @@ def test_favorite_recent_and_direct_rows_keep_game_marks_with_sync_badges() -> N
 
 def test_profile_menu_rows_render_compact_status_chips() -> None:
     """Profile rows should expose mode/capture/HDR state without replacing game marks."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert (
         'if (e.Item.AccessibleName == "__profile_menu_item__" || '
         'e.Item.AccessibleName == "__backup_menu_item__")'
@@ -2713,7 +2734,7 @@ def test_profile_menu_rows_render_compact_status_chips() -> None:
 
 def test_recent_profile_rows_keep_recency_chip_after_menu_state_refresh() -> None:
     """Recent profile rows should keep RECENT context alongside sync/mode chips."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     metadata_section = script.split("function Set-TrayProfileMenuItemMetadata", 1)[1].split(
         "function Get-GameFlyoutHeaderSummaryChips",
         1,
@@ -2735,7 +2756,7 @@ def test_recent_profile_rows_keep_recency_chip_after_menu_state_refresh() -> Non
 
 def test_active_profile_menu_row_has_renderer_driven_pulse() -> None:
     """Active profile rows should animate through the renderer without backend work."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "public static int PulseFrame = 0;" in script
     assert 'bool isActiveProfileRow = e.Item.AccessibleName == "__profile_menu_item__" &&' in script
     assert "profileMenuItem != null && profileMenuItem.Checked" in script
@@ -2777,7 +2798,7 @@ def test_active_profile_menu_row_has_renderer_driven_pulse() -> None:
 def test_tray_menu_pulse_runs_only_while_menu_is_open() -> None:
     """The 90 ms menu pulse must be gated to menu visibility, avoiding repeated
     hidden repaints. CPU savings require measurement of the deployed runtime."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
 
     # The root context menu starts the pulse on open and stops it on close.
     opened = script.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
@@ -2798,7 +2819,7 @@ def test_tray_menu_pulse_runs_only_while_menu_is_open() -> None:
 
 def test_tray_row_highlights_are_bounded_to_content() -> None:
     """Hover and active treatments should not paint empty full-width slabs."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     hover_section = script.split("if (e.Item.Selected && e.Item.Enabled)", 1)[1].split(
         "else if (e.Item.Pressed)",
         1,
@@ -2812,7 +2833,7 @@ def test_tray_row_highlights_are_bounded_to_content() -> None:
 
 def test_game_flyouts_have_identity_headers_without_breaking_search() -> None:
     """Game variant flyouts should have a visual header that search ignores."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'if (e.Item.AccessibleName == "__game_flyout_header__")' in script
     assert 'string chipRaw = e.Item.AccessibleDescription ?? "";' in script
     assert "DrawInstrumentChip(e.Graphics, chipFont, chipRect, chip, tint," in script
@@ -2844,7 +2865,7 @@ def test_game_flyouts_have_identity_headers_without_breaking_search() -> None:
 
 def test_game_group_menu_rows_use_compact_medallions() -> None:
     """Game group rows should get the newer ringed mark without changing profile variant badges."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     game_row_text = script.split('if (e.Item.AccessibleName == "__game_group_row__")', 1)[1].split(
         'if (e.Item.AccessibleName == "__category_header__" || e.Item.AccessibleName == "__section_header__")',
         1,
@@ -2885,7 +2906,7 @@ def test_game_group_menu_rows_use_compact_medallions() -> None:
 def test_category_headers_avoid_game_mark_icons() -> None:
     """Category bands should not look like selectable game/profile rows."""
     icon_script = ICONS_SCRIPT.read_text(encoding="utf-8")
-    tray_script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray_script = _read_tray_core_bundle()
     mosaic_section = icon_script.split("function New-GameMosaicBitmap", 1)[1].split(
         "function New-ActionBitmap",
         1,
@@ -2908,7 +2929,7 @@ def test_category_headers_avoid_game_mark_icons() -> None:
 
 def test_category_headers_keep_counts_in_tooltips_without_breaking_filtering() -> None:
     """Top-level category bands should not draw visible count badges."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'if (e.Item.AccessibleName == "__category_header__" || e.Item.AccessibleName == "__section_header__")' in script
     assert 'string chipRaw = e.Item.AccessibleDescription ?? "";' in script
     assert "DrawInstrumentChip(e.Graphics, chipFont, chipRect, chip, tint," in script
@@ -2928,7 +2949,7 @@ def test_category_headers_keep_counts_in_tooltips_without_breaking_filtering() -
 def test_profile_toasts_use_game_marks_without_breaking_generic_toasts() -> None:
     """Profile apply/fix toasts should carry game marks, while generic toasts remain optional."""
     notifications = NOTIFICATIONS_SCRIPT.read_text(encoding="utf-8")
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     assert '[string]$ProfileGameGroup = ""' in notifications
     assert "[System.Drawing.Color]$ProfileColor = [System.Drawing.Color]::Empty" in notifications
     assert "New-GameBitmap -GameGroup $ProfileGameGroup" in notifications
@@ -3017,7 +3038,7 @@ def test_generic_toast_titles_are_type_accurate_not_vague_soft_warnings() -> Non
 
 def test_profile_toast_visual_args_fallback_to_profile_id_art() -> None:
     """Profile-id-only notices should still get deterministic game/profile art."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     visual_args_section = script.split("function Get-TrayProfileToastVisualArgs", 1)[1].split(
         "function Get-SyncTransitionDirection",
         1,
@@ -3077,7 +3098,7 @@ def test_legacy_notification_helper_uses_current_tray_policy_when_available() ->
 def test_progress_overlay_uses_profile_or_action_medallions() -> None:
     """Profile and action progress overlays should carry specific medallion art."""
     notifications = NOTIFICATIONS_SCRIPT.read_text(encoding="utf-8")
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     progress_section = notifications.split("function Show-ProgressOverlay", 1)[1].split(
         "function Update-ProgressOverlay",
         1,
@@ -3249,7 +3270,7 @@ def test_tray_process_leaves_the_priority_task_scheduler_started_it_with() -> No
     and before any UI is built, and puts disk and memory priority back to
     normal as soon as the interop type exists.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     priority_line = (
         "[System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = "
         "[System.Diagnostics.ProcessPriorityClass]::AboveNormal"
@@ -3278,7 +3299,7 @@ def test_startup_task_is_registered_at_normal_priority() -> None:
 
 def test_restart_sound_does_not_hold_startup() -> None:
     """`play ... wait` blocked the tray's startup for the length of the clip."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     sound_section = script.split("function Play-RestartSound", 1)[1].split(
         "function Set-RestartSuccessSoundMarker", 1
     )[0]
@@ -3297,7 +3318,7 @@ def test_menu_rows_set_their_own_text_mode() -> None:
     A chip label that inherits the text mode of the row above it changes face
     when its row is repainted alone, which the pulse now does every frame.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     row_start = script.split("protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)", 1)[1].split(
         "// --- Hero Banner", 1
     )[0]
@@ -3511,7 +3532,7 @@ def test_quick_panel_empty_rebuild_renders_disabled_empty_state() -> None:
 
 def test_tray_quick_panel_toggle_tracks_actual_visibility() -> None:
     """Tray setting/checkmark should reflect a real quick panel form, not just user intent."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$script:TrayConfig.showQuickPanel = [bool]$script:QuickPanelVisible" in script
     assert "function Get-QuickPanelEmptyStatus" in script
     assert "Active profile and favorites are not in the current profile list." in script
@@ -3567,19 +3588,20 @@ def test_tray_quick_panel_toggle_tracks_actual_visibility() -> None:
 
 
 def test_tray_command_file_is_limited_to_vetted_actions() -> None:
-    """Tray automation should not become a generic elevated command runner."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    """Tray automation should be restricted to benign UI-only actions."""
+    script = _read_tray_core_bundle()
     assert "Get-TrayCommandFilePath" in script
     assert "Invoke-TrayCommandFile" in script
     assert 'tray-command.json' in script
-    assert '$command -notin @("apply_pending", "repair_startup")' in script
-    assert "Apply-PendingProfileFixes -Force" in script
-    assert "Repair-StartupRegistration -Force" in script
+    assert '$command -notin @("refresh_menu", "open_settings")' in script
+    cmd_fn = script.split("function Invoke-TrayCommandFile", 1)[1].split("function Restore-Settings", 1)[0]
+    assert "Apply-PendingProfileFixes -Force" not in cmd_fn
+    assert "Repair-StartupRegistration -Force" not in cmd_fn
 
 
 def test_tray_can_repair_startup_task_to_installed_assets() -> None:
     """Elevated tray should have a narrow self-repair for stale startup actions."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Get-InstalledAppRoot" in script
     assert "Get-InstalledTrayDir" in script
     assert "Get-InstalledStartupStatus" in script
@@ -3591,7 +3613,7 @@ def test_tray_can_repair_startup_task_to_installed_assets() -> None:
 
 def test_profile_catalog_cache_write_skips_semantically_unchanged_content() -> None:
     """Tray should not dirty the tracked catalog cache for timestamp-only rewrites."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "Profile catalog cache unchanged; skipping write" in script
     assert "Read-ProfileCatalogCacheEntries" in script
     assert "Read-ProfileAliasMapFromCache" in script
@@ -3602,7 +3624,7 @@ def test_profile_catalog_cache_write_skips_semantically_unchanged_content() -> N
 
 def test_tray_wires_keep_awake_for_gaming_sessions() -> None:
     """Keep-Awake must be wired via SetThreadExecutionState on the session lifecycle."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     # P/Invoke + assert/clear helpers
     assert "SetThreadExecutionState" in script
     assert "function Set-AbsoKeepAwake" in script
@@ -3617,7 +3639,7 @@ def test_tray_wires_keep_awake_for_gaming_sessions() -> None:
 
 def test_tray_wires_cpu_balancer_governor() -> None:
     """ProBalance governor must be wired via the cpu-balance CLI + stop-file sentinel."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Start-CpuBalancerForGame" in script
     assert "function Stop-CpuBalancerForGame" in script
     assert "function Get-ActiveProfileGamePid" in script
@@ -3648,7 +3670,7 @@ def test_tray_wires_profile_driven_core_partitioning() -> None:
     cpuBalancer opt-in, in steer-only mode (--no-restraint), and the daemon
     resolves the policy itself from --profile.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     # Cache field parsed and mapped onto the tray profile entry.
     assert "cpu_partition_policy" in script
     assert "CpuPartitionPolicy" in script
@@ -3671,7 +3693,7 @@ def test_tray_wires_profile_driven_core_partitioning() -> None:
 
 def test_tray_backup_menu_uses_logical_backup_timestamp() -> None:
     """Copied backup folders should be sorted by manifest/ID time, not copy time."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-BackupTimestamp" in script
     assert "Prefer manifest `created_at`, then the timestamp-style directory name." in script
     assert '$mj.created_at' in script
@@ -3682,7 +3704,7 @@ def test_tray_backup_menu_uses_logical_backup_timestamp() -> None:
 
 def test_tray_backup_menu_prefers_installed_runtime_backups() -> None:
     """Tray backup status should not read the stale workspace mirror first."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-BackupRoots" in script
     assert "function Get-BackupDirectoryEntries" in script
     assert '[PSCustomObject]@{ Role = "installed"; Path = (Join-Path (Get-InstalledAppRoot) "backups") }' in script
@@ -3708,7 +3730,7 @@ def test_tray_backup_menu_prefers_installed_runtime_backups() -> None:
 
 def test_tray_backup_age_never_reports_negative_relative_time() -> None:
     """Clock skew or UTC parsing should not produce impossible backup ages."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     backup_time_section = script.split("function Get-LastBackupTime", 1)[1].split(
         "function Get-RecentBackups",
         1,
@@ -3721,7 +3743,7 @@ def test_tray_backup_age_never_reports_negative_relative_time() -> None:
 
 def test_tray_settings_menu_distinguishes_tray_and_runtime_folders() -> None:
     """Settings flyout should not call the tray config directory the app config folder."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-TrayConfigDir" in script
     assert "function Open-RuntimeFolder" in script
     assert "$configDir = Get-TrayConfigDir" in script
@@ -3737,10 +3759,10 @@ def test_tray_settings_menu_distinguishes_tray_and_runtime_folders() -> None:
 
 def test_tray_log_action_is_explicit_and_not_silent() -> None:
     """View log should open the tray log or tell the user why it could not."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Open-LogFile" in script
     assert "Tray log file created for manual view request" in script
-    assert 'Start-Process "notepad.exe" -ArgumentList $script:LogFile -ErrorAction Stop' in script
+    assert 'Start-Process "notepad.exe" -ArgumentList "`"$($script:LogFile)`"" -ErrorAction Stop' in script
     assert 'Write-TrayLog "Failed to open tray log file: $($_.Exception.Message)" -Level "ERROR"' in script
     assert (
         'Show-Notification -Title "computa" -Message "Failed to open tray log: $($_.Exception.Message)" '
@@ -3753,7 +3775,7 @@ def test_tray_log_action_is_explicit_and_not_silent() -> None:
 
 def test_tray_recent_and_backup_menus_use_friendly_time_and_profile_labels() -> None:
     """Recent/backup menu surfaces should not expose raw timestamps or profile ids."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Format-TrayTimestamp" in script
     assert "function Get-TrayProfileDisplayName" in script
     display_name_section = script.split("function Get-TrayProfileDisplayName", 1)[1].split(
@@ -3788,7 +3810,7 @@ def test_tray_recent_and_backup_menus_use_friendly_time_and_profile_labels() -> 
 
 def test_tray_backup_rows_use_profile_marks_when_manifest_profile_is_known() -> None:
     """Backup rows should carry recognizable profile artwork when the manifest identifies a known profile."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     recent_section = script.split("function Get-RecentBackups", 1)[1].split(
         "# ============================================================================\n# SEARCH / FILTER",
         1,
@@ -3826,7 +3848,7 @@ def test_tray_backup_rows_use_profile_marks_when_manifest_profile_is_known() -> 
 
 def test_tray_backup_restore_toasts_use_manifest_profile_visuals() -> None:
     """Backup restore outcome toasts should carry the manifest profile identity when known."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     restore_backup_section = script.split("$bItem.Add_Click({", 1)[1].split(
         "}.GetNewClosure())",
         1,
@@ -3878,7 +3900,7 @@ def test_tray_backup_restore_toasts_use_manifest_profile_visuals() -> None:
 
 def test_tray_backups_header_previews_restorable_game_marks() -> None:
     """Backups submenu header should summarize games represented by recent backups."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     backups_section = script.split("# Backups submenu (nested inside Actions)", 1)[1].split(
         "$actionsMenu.DropDownItems.Add($backupsItem)",
         1,
@@ -3922,7 +3944,7 @@ def test_tray_backups_header_previews_restorable_game_marks() -> None:
 
 def test_tray_backups_submenu_has_empty_state_row() -> None:
     """The backups flyout should explain an empty backup list instead of looking broken."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     backups_section = script.split("# Backups submenu (nested inside Actions)", 1)[1].split(
         "$actionsMenu.DropDownItems.Add($backupsItem)",
         1,
@@ -3947,7 +3969,7 @@ def test_tray_backups_submenu_has_empty_state_row() -> None:
 
 def test_tray_backup_restore_waits_safely_and_restores_ui_state() -> None:
     """Backup restore should stay responsive and let the backend finish its transaction."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     restore_backup_section = script.split("$bItem.Add_Click({", 1)[1].split(
         "}.GetNewClosure())",
         1,
@@ -3985,7 +4007,7 @@ def test_tray_backup_restore_waits_safely_and_restores_ui_state() -> None:
 
 def test_tray_system_info_uses_multidisplay_refresh_summary() -> None:
     """The tray should not imply one WMI refresh rate describes every display."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Ensure-TrayDisplaySettingsReader" in script
     assert "EnumDisplaySettings" in script
     assert "[System.Windows.Forms.Screen]::AllScreens" in script
@@ -4015,7 +4037,7 @@ def test_tray_system_info_uses_multidisplay_refresh_summary() -> None:
 
 def test_tray_last_action_status_uses_timestamped_failure_state() -> None:
     """Durable tray status should not keep a stale action after restore failures."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Set-TrayLastAction" in script
     assert "function Normalize-TrayLastActionMessage" in script
     assert "$script:LastAction = Normalize-TrayLastActionMessage -Message $Message" in script
@@ -4052,7 +4074,7 @@ def test_tray_last_action_status_uses_timestamped_failure_state() -> None:
 
 def test_tray_status_bar_maps_last_action_to_specific_glyphs() -> None:
     """Non-profile LastAction messages should not all collapse to the Info glyph."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     action_section = script.split("function New-TrayLastActionStatusBitmap", 1)[1].split(
         "function New-TrayStatusBarImage",
         1,
@@ -4099,7 +4121,7 @@ def test_tray_status_bar_maps_last_action_to_specific_glyphs() -> None:
 def test_tray_has_dedicated_windows_restart_status_glyph() -> None:
     """Windows-restart warnings should not look like generic warnings or tray restarts."""
     icons = ICONS_SCRIPT.read_text(encoding="utf-8")
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     status_image_section = script.split("function New-TrayStatusBarImage", 1)[1].split(
         "function Get-TrayProfileDisplayName",
         1,
@@ -4166,7 +4188,7 @@ def test_tray_has_dedicated_windows_restart_status_glyph() -> None:
 
 def test_tray_action_toasts_update_durable_status() -> None:
     """Tray actions that show result toasts should not leave an older status bar action."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'Set-TrayLastAction -Message "Startup enabled: $modeLabel"' in script
     assert 'Set-TrayLastAction -Message "Startup enabled with warning: $modeLabel"' in script
     assert 'Set-TrayLastAction -Message "Startup disabled"' in script
@@ -4214,7 +4236,7 @@ def test_tray_action_toasts_update_durable_status() -> None:
 
 def test_tray_settings_and_folder_actions_update_durable_status() -> None:
     """Menu settings/folder actions should not leave older action text in the status bar."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert '$auditActionMessage = "Audit clean: no issues in scope"' in script
     assert '$auditIssueLabel = if ($issueCount -eq 1) { "issue" } else { "issues" }' in script
     assert '$auditStatusLabel = if ($issueCount -eq 1) { "Issue Found" } else { "Issues Found" }' in script
@@ -4322,7 +4344,7 @@ def test_tray_settings_and_folder_actions_update_durable_status() -> None:
 
 def test_tray_toast_toggle_copy_and_state_are_accurate() -> None:
     """The tray popup toggle should not claim to disable all notifications or reset on restart."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     settings = SETTINGS_SCRIPT.read_text(encoding="utf-8")
     assert "notificationsEnabled = $true" in settings
     assert "$script:EnableBalloonNotifications = [bool]$script:TrayConfig.notificationsEnabled" in tray
@@ -4337,7 +4359,7 @@ def test_tray_toast_toggle_copy_and_state_are_accurate() -> None:
 
 def test_tray_sound_toggle_copy_is_scope_accurate() -> None:
     """Sound toggle should describe tray audio cues without implying visual status is disabled."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     settings = SETTINGS_SCRIPT.read_text(encoding="utf-8")
     assert '$soundToggle.Text = "Tray Audio Cues"' in tray
     assert '$soundToggle.ToolTipText = "Toggle tray audio cues; toasts and status text still update"' in tray
@@ -4353,7 +4375,7 @@ def test_tray_sound_toggle_copy_is_scope_accurate() -> None:
 
 def test_tray_profile_refresh_reports_actual_catalog_source() -> None:
     """Manual refresh waits for fresh backend metadata instead of praising stale cache."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     assert "$script:ProfileCatalogLastSource = $null" in tray
     assert "$script:ProfileCatalogLastCount = 0" in tray
     assert "$script:ProfileCatalogUsedFallback = $false" in tray
@@ -4376,7 +4398,7 @@ def test_tray_profile_refresh_reports_actual_catalog_source() -> None:
 
 
 def test_ow2_gsync_fallback_guidance_matches_native_vsync_contract() -> None:
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     for profile_id in (
         "overwatch2-gsync", "overwatch2-gsync-hdr",
         "overwatch2-gsync-capture", "overwatch2-gsync-hdr-capture",
@@ -4388,7 +4410,7 @@ def test_ow2_gsync_fallback_guidance_matches_native_vsync_contract() -> None:
 
 def test_builtin_tray_fallback_keeps_requested_streaming_matrix_available() -> None:
     """Cache/backend failure must not hide supported Streaming families."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     fallback = tray.split("$script:FallbackProfiles = [ordered]@{", 1)[1].split(
         "foreach ($fallbackProfile",
         1,
@@ -4413,7 +4435,7 @@ def test_builtin_tray_fallback_keeps_requested_streaming_matrix_available() -> N
 
 
 def test_rocket_league_tray_fallback_keeps_canonical_identity_and_manual_guidance() -> None:
-    fallback = TRAY_SCRIPT.read_text(encoding="utf-8").split(
+    fallback = _read_tray_core_bundle().split(
         "$script:FallbackProfiles = [ordered]@{", 1
     )[1].split("foreach ($fallbackProfile", 1)[0]
     for suffix in ("", "-hdr", "-gsync", "-gsync-hdr", "-gsync-capture", "-gsync-hdr-capture"):
@@ -4438,7 +4460,7 @@ def test_rocket_league_tray_fallback_keeps_canonical_identity_and_manual_guidanc
 
 def test_tray_noop_notifications_update_durable_status() -> None:
     """No-op/error notifications should also replace stale status-bar action text."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'Set-TrayLastAction -Message "Profile missing from current list: $missingProfileTitle"' in script
     assert 'Set-TrayLastAction -Message "Apply timed out after 120s"' not in script
     assert (
@@ -4478,7 +4500,7 @@ def test_tray_noop_notifications_update_durable_status() -> None:
 
 def test_default_profile_startup_reminder_keeps_profile_visuals() -> None:
     """Default startup reminder should show the configured profile identity without applying it."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     reminder_section = script.split("# ─── DEFAULT PROFILE (notify only, do not auto-apply) ───", 1)[1].split(
         "# Only play restart sound once the new tray instance has fully initialized.",
         1,
@@ -4507,7 +4529,7 @@ def test_default_profile_startup_reminder_keeps_profile_visuals() -> None:
 
 def test_apply_pending_noop_notices_keep_active_profile_visuals() -> None:
     """Pending-fix no-op toasts should keep active profile game context."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     pending_section = script.split("function Apply-PendingProfileFixes", 1)[1].split(
         "function Get-TrayCommandFilePath",
         1,
@@ -4544,7 +4566,7 @@ def test_apply_pending_noop_notices_keep_active_profile_visuals() -> None:
 
 def test_apply_success_status_uses_backend_applied_profile_display_name() -> None:
     """Apply success copy should not reuse requested profile metadata after catalog drift."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     apply_success_section = script.split("if ($applySucceeded) {", 1)[1].split(
         "else {\n            $err = Get-ApplyFailureMessage",
         1,
@@ -4562,7 +4584,7 @@ def test_apply_success_status_uses_backend_applied_profile_display_name() -> Non
 
 def test_tray_restart_sound_marker_is_token_scoped() -> None:
     """A stale restart marker from an abandoned restart must not play on unrelated tray starts."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert '[string]$RestartToken = ""' in script
     assert "$script:RestartToken = if ([string]::IsNullOrWhiteSpace($RestartToken))" in script
     assert "function Clear-RestartSuccessSoundMarker" in script
@@ -4588,7 +4610,7 @@ def test_tray_restart_sound_marker_is_token_scoped() -> None:
 
 def test_tray_writes_runtime_marker_for_health_staleness_checks() -> None:
     """Health should be able to prove whether live tray code matches disk."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Write-TrayRuntimeMarker" in script
     assert '"tray-runtime.json"' in script
     assert "script_hash_sha256" in script
@@ -4608,7 +4630,7 @@ def test_tray_writes_runtime_marker_for_health_staleness_checks() -> None:
 
 def test_tray_uses_shared_theme_tokens_across_surfaces() -> None:
     """Menu, toasts, and quick panel should share one visual token source."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     theme = THEME_SCRIPT.read_text(encoding="utf-8")
     notifications = NOTIFICATIONS_SCRIPT.read_text(encoding="utf-8")
     quick_panel = QUICK_PANEL_SCRIPT.read_text(encoding="utf-8")
@@ -4623,7 +4645,7 @@ def test_tray_uses_shared_theme_tokens_across_surfaces() -> None:
 
 def test_tray_display_pipeline_reset_requires_warning_confirmation() -> None:
     """Manual driver-reset recovery must not be one click from the tray."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert '$resetDisplayItem.Text = "Reset Display Pipeline..."' in script
     assert "[System.Windows.Forms.MessageBox]::Show" in script
     assert "can blank or disconnect monitors for a few seconds" in script
@@ -4653,7 +4675,7 @@ def test_tray_display_pipeline_reset_requires_warning_confirmation() -> None:
 
 def test_tray_startup_fallback_reports_scheduled_task_state() -> None:
     """Startup menu fallback should not ignore the Task Scheduler registration."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Get-StartupStatusFallback" in script
     assert '$taskName = "ABSO-Tray-Startup"' in script
     assert "Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue" in script
@@ -4667,7 +4689,7 @@ def test_tray_startup_fallback_reports_scheduled_task_state() -> None:
 
 def test_tray_startup_menu_tooltip_reports_stale_task_action() -> None:
     """Auto-start menu text should not call a stale scheduled task cleanly configured."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     startup_menu_section = script.split("function Set-StartupMenuState", 1)[1].split(
         "function Toggle-Startup",
         1,
@@ -4687,7 +4709,7 @@ def test_tray_startup_menu_tooltip_reports_stale_task_action() -> None:
 
 def test_tray_startup_installer_calls_are_timeout_status_aware() -> None:
     """Startup helper calls should not block the tray without an accurate status."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "function Invoke-StartupInstallerJson" in script
     assert 'Start-Process -FilePath "powershell.exe" -ArgumentList $psArgs `' in script
     assert "$completed = $proc.WaitForExit($timeoutMs)" in script
@@ -4731,7 +4753,7 @@ def test_start_process_exitcode_consumers_cache_process_handle() -> None:
     Toggle-Startup throw on success. Every backend shell-out that consumes
     ExitCode must cache the handle right after spawn, and installer result
     checks must tolerate a null exit code when the payload parsed."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
 
     # Sync shell-outs ($proc) plus the named async procs.
     assert script.count("if ($proc) { $null = $proc.Handle }") >= 8
@@ -4762,7 +4784,7 @@ def test_background_catalog_refresh_logs_honest_write_state() -> None:
     file; the background refresh log line distinguishes "wrote cache" from
     "verified cache current" so the tray log cannot contradict the
     "cache unchanged; skipping write" line emitted moments earlier."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert "$wroteCache = [bool](Write-ProfileCatalogCache" in script
     assert "Background catalog refresh wrote cache" in script
     assert "Background catalog refresh verified cache current" in script
@@ -4783,7 +4805,7 @@ def test_clean_verification_surfaces_verified_status_on_fresh_session() -> None:
     user-triggered verification comes back clean it should affirmatively show
     "Verified active: <profile>" so the user knows the pre-reboot
     "Windows restart required" notice no longer applies."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert 'elseif ([string]::IsNullOrWhiteSpace($lastActionText)) {' in script
     assert "Active profile verifies clean on fresh session; surfacing verified status" in script
     # Both the stale-replacement and fresh-session branches write the same
@@ -4802,7 +4824,7 @@ def test_submenu_drop_direction_is_decided_against_root_menu_screen() -> None:
     area of the screen hosting the root menu, restoring single-monitor flip
     behavior.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
 
     # The decision helper exists and anchors to the root menu's screen.
     helper = re.search(
@@ -4841,7 +4863,7 @@ def test_keepawake_constants_live_in_csharp_not_ps_hex_casts() -> None:
     correctly, and the assert must consume the precomposed ES_AWAKE flag.
     """
     for path in (
-        TRAY_SCRIPT, ICONS_SCRIPT, NOTIFICATIONS_SCRIPT, SETTINGS_SCRIPT, QUICK_PANEL_SCRIPT,
+        TRAY_SCRIPT, *TRAY_SPLIT_MODULES, ICONS_SCRIPT, NOTIFICATIONS_SCRIPT, SETTINGS_SCRIPT, QUICK_PANEL_SCRIPT,
     ):
         if not path.exists():
             continue
@@ -4851,7 +4873,7 @@ def test_keepawake_constants_live_in_csharp_not_ps_hex_casts() -> None:
             "negative-Int32 pitfall; define the constant in C# instead"
         )
 
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
     assert "public const uint ES_CONTINUOUS" in tray
     assert "public const uint ES_AWAKE" in tray
     assert "[ABSO.PowerState]::SetThreadExecutionState([ABSO.PowerState]::ES_AWAKE)" in tray
@@ -4864,7 +4886,7 @@ def test_launch_sanitizer_stderr_is_deduped_per_session() -> None:
     """Expected janitor stderr (protected-image refusals) repeats every 10 s
     sweep tick while a game is alive; each distinct blob must be logged once
     per game session, and the dedupe table must reset when the game exits."""
-    tray = TRAY_SCRIPT.read_text(encoding="utf-8")
+    tray = _read_tray_core_bundle()
 
     guard = re.search(
         r"if \(-not \$script:LaunchSanitizerLoggedStderr\.ContainsKey\(\$stderrKey\)\)"
@@ -4936,13 +4958,13 @@ def test_background_load_panel_is_read_only_and_cleans_up() -> None:
     its own helper), draws with the shared font stacks, ends its helper when it
     closes and when the tray exits, and leaves grouping and tags to the backend.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     helpers = script.split("# --- Background load (read-only) ---", 1)[1].split(
         "function Get-ActiveProfileKillsetSummary", 1
     )[0]
-    panel = script.split("function Set-BackgroundLoadPanelSnapshot", 1)[1].split(
-        "# MAIN", 1
-    )[0]
+    panel = TRAY_DIALOGS_SCRIPT.read_text(encoding="utf-8").split(
+        "function Set-BackgroundLoadPanelSnapshot", 1
+    )[1]
     exit_block = script.rsplit("\nfinally {", 1)[1]
 
     assert '"load", "--stream-to"' in helpers
@@ -4974,7 +4996,7 @@ def test_background_load_cues_are_wired_without_touching_the_governor() -> None:
     every path that ends a game session, and the renderer adds the cue only in
     space the strip leaves free.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     tick = script.split("function Invoke-LaunchSanitizerTick {", 1)[1].split(
         "function Start-LaunchSanitizerTimer {", 1
     )[0]
@@ -5008,7 +5030,7 @@ def test_root_menu_squares_keep_every_item_an_ordinary_menu_item() -> None:
     all act on menu items, so the root menu stays a ContextMenuStrip whose
     items are placed by `TileMenuStrip`; nothing replaces the items.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     strip = script.split("public class TileMenuStrip : ContextMenuStrip", 1)[1].split(
         "public static class GameLogo", 1
     )[0]
@@ -5035,7 +5057,7 @@ def test_root_menu_squares_keep_every_item_an_ordinary_menu_item() -> None:
 
 
 def test_root_menu_ends_with_one_band_of_commands_then_the_status_strip() -> None:
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     tail = script.split("$menu.Items.Add($actionsMenu) | Out-Null", 1)[1].split(
         "$script:notifyIcon.ContextMenuStrip = $menu", 1
     )[0]
@@ -5060,7 +5082,7 @@ def test_game_logos_come_from_this_pc_only() -> None:
     the tray carries no logo files and fetches none: it reads each installed
     game's icon out of its executable into the user's own settings folder.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     logo_class = script.split("public static class GameLogo", 1)[1].split("public class DarkColorTable", 1)[0]
     logo_functions = script.split("# GAME LOGOS ON THE MENU'S SQUARES", 1)[1].split(
         "function Update-TrayRecentMenuSection", 1
@@ -5092,7 +5114,7 @@ def test_game_logos_come_from_this_pc_only() -> None:
 
 def test_tray_shows_the_release_version() -> None:
     """The tray's version is the package's, so testers see one number."""
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     version_ns: dict = {}
     exec((REPO_ROOT / "abso" / "__version__.py").read_text(encoding="utf-8"), version_ns)
     assert f'$script:AppVersion = "{version_ns["__version__"]}"' in script

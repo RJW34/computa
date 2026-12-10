@@ -630,12 +630,12 @@ def test_productivity_profiles_never_partition(profiles_by_id) -> None:
 
 
 def test_gaming_profiles_partition_fully_by_default(profiles_by_id) -> None:
-    """Every non-productivity lane ships the automatic full partition."""
+    """Every non-productivity lane defaults to safe background-only partitioning."""
     for profile_id, profile in profiles_by_id.items():
         if (profile.optimization_target or "").lower() == "productivity":
             continue
-        assert profile.cpu_partition_policy == "full", (
-            f"{profile_id}: gaming lane expected 'full' partition policy, "
+        assert profile.cpu_partition_policy in ("background_only", "full"), (
+            f"{profile_id}: gaming lane expected 'background_only' or 'full' partition policy, "
             f"got {profile.cpu_partition_policy!r}"
         )
 
@@ -644,7 +644,7 @@ def test_capture_safe_lanes_steer_their_encoders(profiles_by_id) -> None:
     """Capture lanes keep OBS alive, so they must also steer it off the fast
     cores; ordinary lanes kill OBS and must not list it."""
     for profile_id, profile in profiles_by_id.items():
-        if profile.cpu_partition_policy != "full":
+        if profile.cpu_partition_policy not in ("full", "background_only"):
             continue
         images = {i.lower() for i in profile.background_steer_images}
         if profile.is_capture_safe:

@@ -234,7 +234,17 @@ class DisplayColorRangeHandler(SettingsHandler):
                     )
                     else NvDynamicRange.AUTO
                 )
-                outcome = nvdisp.set_dynamic_range(display_id, target)
+                policy_raw = entry.get("color_selection_policy")
+                policy = NvColorSelectionPolicy.USER
+                if policy_raw is not None:
+                    try:
+                        policy = NvColorSelectionPolicy(int(policy_raw))
+                    except (ValueError, TypeError):
+                        policy = NvColorSelectionPolicy.USER
+                if policy != NvColorSelectionPolicy.USER:
+                    outcome = nvdisp.set_dynamic_range(display_id, target, policy=policy)
+                else:
+                    outcome = nvdisp.set_dynamic_range(display_id, target)
                 if not outcome["success"]:
                     any_failure = True
                     logger.error(

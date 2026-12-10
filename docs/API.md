@@ -561,3 +561,32 @@ the panel streams every 2 s while open, the menu footer cue takes one sample
 streams every 5 s until the one toast (`cue.notable` with `sustained_s` of at
 least 20) has been shown. Every tray helper passes `--owner-pid` with the
 tray's PID.
+
+---
+
+## Companion GUI Bootstrap (`gui-init`) & Generic Gaming Profiles
+
+### `computa gui-init --json [--verify]`
+
+Single-process startup payload for the optional trayless desktop companion UI
+(`abso-gui.exe`). Replaces multiple cold PyInstaller subprocess spawns with
+one JSON envelope containing:
+
+- `state`: active profile state snapshot (plus live verification summary when `--verify` is passed)
+- `profiles`: full profile manifest list (same schema as `profiles --json`)
+- `backups`: available backups list
+- `hardware`: hardware detection summary (GPU, CPU, RAM, monitors)
+- `config`: active `abso.yaml` path and summary
+
+### Built-In Generic Gaming Profiles
+
+For games without a dedicated profile, `computa` ships three hardware-calibrated
+generic gaming profiles in `abso/profiles/generic_gaming.py`:
+
+- `gaming-gsync`: VRR / G-SYNC with automatic `refresh - 3` driver ceiling, Game Mode, and linear mouse input
+- `gaming-nosync`: Minimum-latency no-sync gaming lane (VSync and VRR off)
+- `gaming-streaming`: Capture-safe borderless VRR lane keeping OBS, Medal, RTSS, and overlays running
+
+All built-in gaming profiles default `cpu_partition_policy` to `"background_only"`,
+preserve monitor color calibration and Windows pointer speed unless overridden in
+`abso.yaml`, and keep comms/VPN/cloud-sync/LLM apps in the opt-in launch killset tier.

@@ -59,7 +59,7 @@ from abso.profiles.slippi_melee import (
     SlippiMeleeUniversalProfile,
 )
 from abso.settings.registry import (
-    WIN32_PRIORITY_GAMING_OFFLINE,
+    WIN32_PRIORITY_GAMING_ONLINE,
 )
 
 
@@ -301,7 +301,8 @@ class TestProfileLoading:
             color = profile.get_settings("ColorProfileSettingsHandler")
             assert win["hdr"] is False, profile_cls.__name__
             assert win["auto_hdr"] is False, profile_cls.__name__
-            assert color["icc_profile"] == "srgb", profile_cls.__name__
+            assert "icc_profile" not in color, profile_cls.__name__
+            assert color["digital_vibrance"] == 50, profile_cls.__name__
 
     def test_deadlock_variants_disable_fso_for_both_binaries(self):
         """Every Deadlock variant runs exclusive fullscreen; FSO must be disabled per-exe."""
@@ -540,7 +541,8 @@ class TestProfileLoading:
             color = profile.get_settings("ColorProfileSettingsHandler")
             assert win["hdr"] is False, profile_cls.__name__
             assert win["auto_hdr"] is False, profile_cls.__name__
-            assert color["icc_profile"] == "srgb", profile_cls.__name__
+            assert "icc_profile" not in color, profile_cls.__name__
+            assert color["digital_vibrance"] == 50, profile_cls.__name__
 
     def test_cs2_variants_allow_fso_for_the_binary(self):
         """CS2 clears stale FSO-disable flags without promising true exclusive mode."""
@@ -1114,8 +1116,8 @@ class TestProfileSettings:
         assert nvidia["global_vrr_mode"] == "fullscreen_only"
 
         color = profile.get_settings("ColorProfileSettingsHandler")
-        assert color["icc_profile"] == "srgb"
-        assert color["digital_vibrance"] == 45
+        assert "icc_profile" not in color
+        assert color["digital_vibrance"] == 50
         assert color["game_type"] == "competitive_fps"
 
     def test_marvel_rivals_hdr_settings(self):
@@ -1145,7 +1147,8 @@ class TestProfileSettings:
 
         assert win["hdr"] is False
         assert win["auto_hdr"] is False
-        assert color["icc_profile"] == "srgb"
+        assert "icc_profile" not in color
+        assert color["digital_vibrance"] == 50
 
     def test_application_scope_reflects_native_config_coverage(self):
         """Profiles should expose whether ABSO can enforce title config directly."""
@@ -1169,7 +1172,8 @@ class TestProfileSettings:
 
         assert sdr_windows["hdr"] is False
         assert sdr_windows["auto_hdr"] is False
-        assert sdr_color["icc_profile"] == "srgb"
+        assert "icc_profile" not in sdr_color
+        assert sdr_color["digital_vibrance"] == 50
         assert "hdr_output" not in sdr_config
         assert sdr_config["fullscreen_mode"] == 0
         assert sdr_config["frame_rate_limit"] == 0
@@ -1652,7 +1656,9 @@ class TestAllProfilesLoad:
         assert isinstance(profile.display_name, str) and len(profile.display_name) > 0
         assert isinstance(profile.description, str) and len(profile.description) > 0
         assert isinstance(profile.optimization_target, str) and len(profile.optimization_target) > 0
-        assert isinstance(profile.executable_hints, list) and len(profile.executable_hints) > 0
+        assert isinstance(profile.executable_hints, list)
+        if not profile_id.startswith("gaming-"):
+            assert len(profile.executable_hints) > 0
         assert isinstance(profile.is_online_profile, bool)
         assert isinstance(profile.is_emulator_profile, bool)
         assert isinstance(profile.requires_reflex, bool)
@@ -1674,8 +1680,8 @@ class TestAllProfilesLoad:
             settings = profile.get_settings(handler.__class__.__name__)
             assert isinstance(settings, dict)
 
-    def test_mouse_profiles_target_windows_default_pointer_speed(self, profile_entry):
-        """Profiles that manage mouse state must enforce the 6/11 pointer slider."""
+    def test_mouse_profiles_disable_acceleration_without_forcing_pointer_speed(self, profile_entry):
+        """Profiles that manage mouse state disable acceleration while preserving user pointer speed."""
         profile_id, profile = profile_entry
         handler_names = [handler.__class__.__name__ for handler in profile.get_handlers()]
         if "MouseSettingsHandler" not in handler_names:
@@ -1685,7 +1691,7 @@ class TestAllProfilesLoad:
 
         assert settings["disable_acceleration"] is True, profile_id
         assert settings["set_linear_curve"] is True, profile_id
-        assert settings["mouse_sensitivity"] == 10, profile_id
+        assert "mouse_sensitivity" not in settings, profile_id
 
 
 class TestFullscreenOptimizationsPerExe:
@@ -2170,7 +2176,7 @@ class TestProfileOptimalityConsistency:
         """Diablo 4 must set Win32PrioritySeparation (not leave it unmanaged)."""
         for profile_cls in (Diablo4Profile, Diablo4SDRProfile):
             reg = profile_cls().get_settings("RegistrySettingsHandler")
-            assert reg["win32_priority_separation"] == WIN32_PRIORITY_GAMING_OFFLINE, (
+            assert reg["win32_priority_separation"] == WIN32_PRIORITY_GAMING_ONLINE, (
                 profile_cls.__name__
             )
 

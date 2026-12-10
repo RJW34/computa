@@ -23,7 +23,12 @@ import {
   getPendingManualSteps,
   verificationIsClean,
 } from '@/lib/profileState';
-import type { ApplyResult, BackendState, Profile } from '@/lib/types';
+import {
+  PROFILE_CATEGORY_ORDER,
+  buildProfileGroups,
+  type ProfileGroup,
+} from '@/lib/profileGroups';
+import type { ApplyResult, BackendState } from '@/lib/types';
 import * as api from '@/lib/api';
 
 const STEPS = ['Select Profile', 'Review Scope', 'Backup Options', 'Apply'];
@@ -43,22 +48,6 @@ const HANDLER_LABEL_OVERRIDES: Record<string, string> = {
   Rivals2ConfigHandler: 'Rivals 2 config',
   OW2ConfigHandler: 'Overwatch 2 config',
 };
-
-const PROFILE_CATEGORY_ORDER: Record<string, number> = {
-  Desktop: 0,
-  Fighting: 1,
-  Shooters: 2,
-  RPGs: 3,
-  Other: 4,
-};
-
-interface ProfileGroup {
-  id: string;
-  name: string;
-  category: string;
-  rank: number;
-  profiles: Profile[];
-}
 
 function formatOptimizationTarget(target: string): string {
   return target
@@ -195,43 +184,10 @@ export function ProfileWizard() {
   }, [loadProfiles, profiles.length]);
 
   const selectedProfile = profiles.find((profile) => profile.id === wizardProfile);
-  const profileGroups = React.useMemo<ProfileGroup[]>(() => {
-    const groups = new Map<string, ProfileGroup>();
-
-    profiles
-      .filter((profile) => profile.tray_visible !== false)
-      .forEach((profile) => {
-        const groupId = profile.tray_group || profile.id;
-        const group = groups.get(groupId) ?? {
-          id: groupId,
-          name: profile.tray_group_name || profile.display_name,
-          category: profile.tray_category || 'Other',
-          rank: profile.tray_rank ?? 100,
-          profiles: [],
-        };
-
-        group.rank = Math.min(group.rank, profile.tray_rank ?? 100);
-        group.profiles.push(profile);
-        groups.set(groupId, group);
-      });
-
-    return Array.from(groups.values())
-      .map((group) => ({
-        ...group,
-        profiles: group.profiles.sort(
-          (a, b) =>
-            (a.tray_rank ?? 100) - (b.tray_rank ?? 100) ||
-            (a.tray_variant || a.display_name).localeCompare(b.tray_variant || b.display_name)
-        ),
-      }))
-      .sort(
-        (a, b) =>
-          (PROFILE_CATEGORY_ORDER[a.category] ?? 99) -
-            (PROFILE_CATEGORY_ORDER[b.category] ?? 99) ||
-          a.rank - b.rank ||
-          a.name.localeCompare(b.name)
-      );
-  }, [profiles]);
+  const profileGroups = React.useMemo<ProfileGroup[]>(
+    () => buildProfileGroups(profiles),
+    [profiles]
+  );
   const visibleCategories = React.useMemo(
     () => [
       'All',

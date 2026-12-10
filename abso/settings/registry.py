@@ -262,7 +262,7 @@ class RegistrySettingsHandler(SettingsHandler):
             "fullscreen_optimizations": self._restore_fullscreen_optimizations,
         }
         for key, setter in restore_map.items():
-            if key in data:
+            if key in data and data[key] is not None:
                 try:
                     setter(data[key])
                 except Exception as e:
@@ -461,16 +461,17 @@ class RegistrySettingsHandler(SettingsHandler):
                 0,
                 winreg.KEY_READ
             )
-            with contextlib.suppress(FileNotFoundError):
-                result["gpu_priority"] = winreg.QueryValueEx(key, "GPU Priority")[0]
+            try:
+                with contextlib.suppress(FileNotFoundError):
+                    result["gpu_priority"] = winreg.QueryValueEx(key, "GPU Priority")[0]
 
-            with contextlib.suppress(FileNotFoundError):
-                result["priority"] = winreg.QueryValueEx(key, "Priority")[0]
+                with contextlib.suppress(FileNotFoundError):
+                    result["priority"] = winreg.QueryValueEx(key, "Priority")[0]
 
-            with contextlib.suppress(FileNotFoundError):
-                result["scheduling_category"] = winreg.QueryValueEx(key, "Scheduling Category")[0]
-
-            winreg.CloseKey(key)
+                with contextlib.suppress(FileNotFoundError):
+                    result["scheduling_category"] = winreg.QueryValueEx(key, "Scheduling Category")[0]
+            finally:
+                winreg.CloseKey(key)
         except Exception as e:
             logger.debug(f"Failed to get game priority: {e}")
 
@@ -748,6 +749,8 @@ class RegistrySettingsHandler(SettingsHandler):
                 return False
             finally:
                 winreg.CloseKey(key)
+        except FileNotFoundError:
+            return False
         except Exception as e:
             logger.debug(f"Failed to get fullscreen optimization for {exe_path}: {e}")
             return None

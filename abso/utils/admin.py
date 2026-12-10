@@ -37,16 +37,25 @@ def ensure_admin() -> None:
     try:
         # list2cmdline applies the Windows quoting rules so paths with spaces
         # (e.g. "C:\Users\Name With Space\...") survive the re-launch.
-        params = subprocess.list2cmdline(sys.argv[1:])
-        ctypes.windll.shell32.ShellExecuteW(
+        argv = sys.argv[1:]
+        if not getattr(sys, "frozen", False):
+            argv = ["-m", "abso", *argv]
+        params = subprocess.list2cmdline(argv)
+        rc = ctypes.windll.shell32.ShellExecuteW(
             None,
             "runas",
             sys.executable,
             params,
             None,
-            1  # SW_SHOWNORMAL
+            1,  # SW_SHOWNORMAL
         )
+        if isinstance(rc, int) and rc <= 32:
+            raise RuntimeError(
+                f"Admin privileges required but elevation failed (ShellExecuteW code {rc})"
+            )
         sys.exit(0)
+    except RuntimeError:
+        raise
     except Exception as e:
         logger.error(f"Failed to elevate: {e}")
         raise RuntimeError("Admin privileges required but elevation failed") from e

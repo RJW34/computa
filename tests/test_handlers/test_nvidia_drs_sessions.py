@@ -208,7 +208,7 @@ def test_reloading_discards_unsaved_changes(native_drs):
 def test_failed_save_still_cleans_up_without_retry(native_drs, caplog):
     drs, endpoints = native_drs
     endpoints["SaveSettings"].return_value = NvAPIStatus.ERROR
-    with drs:
+    with pytest.raises(NVAPIError, match="Failed to save DRS settings"), drs:
         drs.set_setting(0x102, 123, 1)
     endpoints["SaveSettings"].assert_called_once()
     endpoints["DestroySession"].assert_called_once()

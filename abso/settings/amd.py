@@ -16,11 +16,12 @@ from abso.settings.base import SettingsHandler
 
 logger = logging.getLogger(__name__)
 
-# AMD display driver registry path (device instance 0000)
-_AMD_DRIVER_KEY = (
+# Display class registry base and default fallback subkey
+_DISPLAY_CLASS_ROOT = (
     r"SYSTEM\CurrentControlSet\Control\Class"
-    r"\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"
+    r"\{4d36e968-e325-11ce-bfc1-08002be10318}"
 )
+_AMD_DRIVER_KEY = f"{_DISPLAY_CLASS_ROOT}\\0000"
 
 # Radeon Software user-level registry paths
 _AMD_DVR_KEY = r"Software\AMD\DVR"
@@ -159,34 +160,120 @@ class AmdSettingsHandler(SettingsHandler):
         return cls._amd_present_cached
 
     @staticmethod
-    def _detect_amd_gpu() -> bool:
-        """Query WMI Win32_VideoController for AMD/Radeon GPUs."""
+    def _is_integrated_amd_name(name: str) -> bool:
+        """Heuristic: distinguish Ryzen integrated graphics from discrete Radeon GPUs."""
+        upper = name.upper()
+        if any(tok in upper for tok in ("RX ", "RADEON PRO", "VEGA ", "R9 ", "R7 ", "W6", "W7")):
+            return False
+        return "RADEON(TM) GRAPHICS" in upper or upper.endswith("RADEON GRAPHICS")
+
+    @classmethod
+    def _find_amd_driver_key(cls) -> str | None:
+        """Scan display class subkeys for an AMD/Radeon (PCI\\VEN_1002) adapter."""
+        fallback_match: str | None = None
+        try:
+            root = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, _DISPLAY_CLASS_ROOT, 0, winreg.KEY_READ
+            )
+        except (PermissionError, FileNotFoundError, OSError):
+            return None
+
+        try:
+            idx = 0
+            while True:
+                try:
+                    sub_name = winreg.EnumKey(root, idx)
+                except OSError:
+                    break
+                idx += 1
+                if not sub_name.isdigit():
+                    continue
+                sub_path = f"{_DISPLAY_CLASS_ROOT}\\{sub_name}"
+                try:
+                    sub = winreg.OpenKey(
+                        winreg.HKEY_LOCAL_MACHINE, sub_path, 0, winreg.KEY_READ
+                    )
+                except (PermissionError, FileNotFoundError, OSError):
+                    continue
+                try:
+                    matching_id = ""
+                    provider = ""
+                    driver_desc = ""
+                    for field_name in ("MatchingDeviceId", "ProviderName", "DriverDesc"):
+                        try:
+                            val, _ = winreg.QueryValueEx(sub, field_name)
+                        except FileNotFoundError:
+                            val = ""
+                        if field_name == "MatchingDeviceId":
+                            matching_id = str(val or "").upper()
+                        elif field_name == "ProviderName":
+                            provider = str(val or "").upper()
+                        else:
+                            driver_desc = str(val or "")
+
+                    is_amd = (
+                        "VEN_1002" in matching_id
+                        or "ADVANCED MICRO DEVICES" in provider
+                        or "AMD" in provider
+                    )
+                    if not is_amd:
+                        continue
+                    if not cls._is_integrated_amd_name(driver_desc):
+                        return sub_path
+                    if fallback_match is None:
+                        fallback_match = sub_path
+                finally:
+                    winreg.CloseKey(sub)
+        finally:
+            winreg.CloseKey(root)
+
+        return fallback_match
+
+    def _resolve_driver_key(self) -> str:
+        """Resolve the HKLM display class subkey for the AMD adapter."""
+        resolved = self._find_amd_driver_key()
+        return resolved if resolved is not None else _AMD_DRIVER_KEY
+
+    @classmethod
+    def _detect_amd_gpu(cls) -> bool:
+        """Query WMI Win32_VideoController for AMD/Radeon GPUs.
+
+        On hybrid systems pairing a Ryzen integrated GPU with a discrete NVIDIA
+        or Intel Arc GPU, ignore the AMD iGPU so AMD registry writes do not
+        interfere with the primary discrete GPU setup.
+        """
         try:
             import wmi  # type: ignore[import-untyped]
 
             conn = wmi.WMI()
+            amd_names: list[str] = []
+            has_other_discrete = False
             for gpu in conn.Win32_VideoController():
                 name: str = gpu.Name or ""
-                if "AMD" in name or "Radeon" in name:
-                    logger.info("AMD GPU detected: %s", name)
-                    return True
+                upper = name.upper()
+                if "AMD" in upper or "RADEON" in upper:
+                    amd_names.append(name)
+                elif "NVIDIA" in upper or "INTEL" in upper and "ARC" in upper:
+                    has_other_discrete = True
+
+            if not amd_names:
+                return False
+
+            has_discrete_amd = any(
+                not cls._is_integrated_amd_name(n) for n in amd_names
+            )
+            if has_other_discrete and not has_discrete_amd:
+                logger.info(
+                    "Ignoring AMD integrated GPU (%s) because a discrete non-AMD GPU is present",
+                    amd_names[0],
+                )
+                return False
+
+            logger.info("AMD GPU detected: %s", amd_names[0])
+            return True
         except ImportError:
             logger.debug("wmi package not available; falling back to registry check")
-            # Fallback: probe the AMD driver registry key directly
-            try:
-                key = winreg.OpenKey(
-                    winreg.HKEY_LOCAL_MACHINE, _AMD_DRIVER_KEY, 0, winreg.KEY_READ
-                )
-                try:
-                    provider, _ = winreg.QueryValueEx(key, "ProviderName")
-                    if provider and "AMD" in str(provider).upper():
-                        return True
-                except FileNotFoundError:
-                    pass
-                finally:
-                    winreg.CloseKey(key)
-            except (PermissionError, FileNotFoundError, OSError):
-                pass
+            return cls._find_amd_driver_key() is not None
         except Exception as exc:
             logger.debug("WMI GPU detection failed: %s", exc)
 
@@ -342,6 +429,8 @@ class AmdSettingsHandler(SettingsHandler):
 
         errors: list[str] = []
         applied: list[str] = []
+        driver_applied: list[str] = []
+        driver_key = self._resolve_driver_key()
 
         # Driver-level settings (HKLM)
         if "disable_ulps" in settings:
@@ -351,6 +440,8 @@ class AmdSettingsHandler(SettingsHandler):
                 "ULPS",
                 applied,
                 errors,
+                driver_key=driver_key,
+                driver_applied=driver_applied,
             )
 
         if "large_page" in settings:
@@ -360,6 +451,8 @@ class AmdSettingsHandler(SettingsHandler):
                 "LargePage",
                 applied,
                 errors,
+                driver_key=driver_key,
+                driver_applied=driver_applied,
             )
 
         if "thermal_throttling" in settings:
@@ -369,6 +462,8 @@ class AmdSettingsHandler(SettingsHandler):
                 "ThermalThrottling",
                 applied,
                 errors,
+                driver_key=driver_key,
+                driver_applied=driver_applied,
             )
 
         # Radeon Software settings (HKCU)
@@ -424,8 +519,52 @@ class AmdSettingsHandler(SettingsHandler):
             "success": len(errors) == 0,
             "error": "; ".join(errors) if errors else None,
             "applied": applied,
-            "requires_reboot": False,
+            "requires_reboot": bool(driver_applied),
         }
+
+    def verify_active(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """Verify that requested AMD driver/software settings match registry readback."""
+        if not settings or not self.is_amd_gpu_present():
+            return {"all_active": True, "settings": {}}
+
+        current = self.detect()
+        verified: dict[str, dict[str, Any]] = {}
+        all_active = True
+
+        target_map: dict[str, tuple[str, int]] = {}
+        if "disable_ulps" in settings:
+            target_map["disable_ulps"] = ("enable_ulps", 0 if settings["disable_ulps"] else 1)
+        if "large_page" in settings:
+            target_map["large_page"] = ("large_page", 1 if settings["large_page"] else 0)
+        if "thermal_throttling" in settings:
+            target_map["thermal_throttling"] = (
+                "thermal_throttling",
+                1 if settings["thermal_throttling"] else 0,
+            )
+        if "anti_lag" in settings:
+            target_map["anti_lag"] = ("anti_lag", 1 if settings["anti_lag"] else 0)
+        if "enhanced_sync" in settings:
+            target_map["enhanced_sync"] = ("enhanced_sync", 1 if settings["enhanced_sync"] else 0)
+        if "radeon_chill" in settings:
+            target_map["radeon_chill"] = (
+                "radeon_chill_enabled",
+                1 if settings["radeon_chill"] else 0,
+            )
+        if "radeon_boost" in settings:
+            target_map["radeon_boost"] = ("radeon_boost", 1 if settings["radeon_boost"] else 0)
+
+        for setting_name, (detect_key, expected_val) in target_map.items():
+            actual = current.get(detect_key)
+            is_active = actual == expected_val
+            if not is_active:
+                all_active = False
+            verified[setting_name] = {
+                "active": is_active,
+                "current": actual,
+                "target": expected_val,
+            }
+
+        return {"all_active": all_active, "settings": verified}
 
     def backup(self) -> dict[str, Any]:
         """Export current AMD settings for backup.
@@ -451,6 +590,8 @@ class AmdSettingsHandler(SettingsHandler):
 
         success = True
 
+        driver_key = data.get("driver_key") or self._resolve_driver_key()
+
         # Driver-level settings (HKLM)
         driver_restore_map: dict[str, str] = {
             "enable_ulps": "EnableUlps",
@@ -458,11 +599,11 @@ class AmdSettingsHandler(SettingsHandler):
             "thermal_throttling": "PP_ThermalAutoThrottlingEnable",
         }
         for data_key, reg_name in driver_restore_map.items():
-            if data_key in data:
+            if data_key in data and data[data_key] is not None:
                 try:
                     _write_reg_dword(
                         winreg.HKEY_LOCAL_MACHINE,
-                        _AMD_DRIVER_KEY,
+                        driver_key,
                         reg_name,
                         data[data_key],
                     )
@@ -500,20 +641,21 @@ class AmdSettingsHandler(SettingsHandler):
 
     def _detect_driver_settings(self) -> dict[str, Any]:
         """Read AMD driver-level registry values from HKLM."""
+        driver_key = self._resolve_driver_key()
         return {
             "large_page": _read_reg_dword(
                 winreg.HKEY_LOCAL_MACHINE,
-                _AMD_DRIVER_KEY,
+                driver_key,
                 "KMD_EnableInternalLargePage",
             ),
             "enable_ulps": _read_reg_dword(
                 winreg.HKEY_LOCAL_MACHINE,
-                _AMD_DRIVER_KEY,
+                driver_key,
                 "EnableUlps",
             ),
             "thermal_throttling": _read_reg_dword(
                 winreg.HKEY_LOCAL_MACHINE,
-                _AMD_DRIVER_KEY,
+                driver_key,
                 "PP_ThermalAutoThrottlingEnable",
             ),
         }
@@ -560,13 +702,19 @@ class AmdSettingsHandler(SettingsHandler):
         label: str,
         applied: list[str],
         errors: list[str],
+        *,
+        driver_key: str | None = None,
+        driver_applied: list[str] | None = None,
     ) -> None:
         """Write a single AMD driver registry DWORD."""
+        target_key = driver_key or self._resolve_driver_key()
         try:
             _write_reg_dword(
-                winreg.HKEY_LOCAL_MACHINE, _AMD_DRIVER_KEY, reg_name, value
+                winreg.HKEY_LOCAL_MACHINE, target_key, reg_name, value
             )
             applied.append(label)
+            if driver_applied is not None:
+                driver_applied.append(label)
             logger.info("Set AMD driver %s = %d", reg_name, value)
         except PermissionError as exc:
             msg = f"{label}: Permission denied; run as administrator ({exc})"

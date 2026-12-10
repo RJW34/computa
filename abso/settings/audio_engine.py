@@ -173,7 +173,12 @@ class AudioEngineHandler(SettingsHandler):
 
     @staticmethod
     def _find_active_device_guid() -> str | None:
-        """Return the GUID of the active default render device (DeviceState==1)."""
+        """Return the GUID of the active default render device (DeviceState==1).
+
+        When multiple render endpoints are active (e.g., monitor HDMI audio plus
+        USB headset), selects the endpoint with the newest ``Role:0`` (Console
+        default playback) FILETIME, falling back to the first active endpoint.
+        """
         try:
             render_key = winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE, _RENDER_ROOT, 0, winreg.KEY_READ
@@ -182,6 +187,7 @@ class AudioEngineHandler(SettingsHandler):
             logger.debug("Cannot access render devices registry: %s", exc)
             return None
 
+        active_guids: list[str] = []
         try:
             i = 0
             while True:
@@ -205,12 +211,42 @@ class AudioEngineHandler(SettingsHandler):
                     except FileNotFoundError:
                         continue
                     if state == 1:
-                        return guid
+                        active_guids.append(guid)
                 finally:
                     winreg.CloseKey(device_key)
         finally:
             winreg.CloseKey(render_key)
-        return None
+
+        if not active_guids:
+            return None
+        if len(active_guids) == 1:
+            return active_guids[0]
+
+        best_guid = active_guids[0]
+        best_role_ts = -1
+        for guid in active_guids:
+            role_ts = 0
+            try:
+                device_key = winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE,
+                    f"{_RENDER_ROOT}\\{guid}",
+                    0,
+                    winreg.KEY_READ,
+                )
+                try:
+                    role_raw = winreg.QueryValueEx(device_key, "Role:0")[0]
+                    if isinstance(role_raw, bytes) and len(role_raw) >= 8:
+                        role_ts = int.from_bytes(role_raw[:8], "little")
+                except (FileNotFoundError, OSError, TypeError, ValueError):
+                    role_ts = 0
+                finally:
+                    winreg.CloseKey(device_key)
+            except (FileNotFoundError, PermissionError, OSError):
+                role_ts = 0
+            if role_ts > best_role_ts:
+                best_role_ts = role_ts
+                best_guid = guid
+        return best_guid
 
     @staticmethod
     def _read_fx_flag(guid: str | None, *, strict: bool = False) -> int | None:

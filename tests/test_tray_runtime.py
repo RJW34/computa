@@ -10,14 +10,27 @@ from pathlib import Path
 import pytest
 
 TRAY_SCRIPT = Path(__file__).resolve().parents[1] / "abso/tray/ABSO-Tray.ps1"
+TRAY_CORE_MODULES = (
+    TRAY_SCRIPT.with_name("ABSO-Catalog.ps1"),
+    TRAY_SCRIPT.with_name("ABSO-Apply.ps1"),
+    TRAY_SCRIPT.with_name("ABSO-Menu.ps1"),
+    TRAY_SCRIPT.with_name("ABSO-Dialogs.ps1"),
+    TRAY_SCRIPT.with_name("ABSO-SessionWatch.ps1"),
+    TRAY_SCRIPT,
+)
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 5.1 harness")
+
+
+def _read_tray_core_bundle() -> str:
+    return "\n\n".join(path.read_text(encoding="utf-8") for path in TRAY_CORE_MODULES)
 
 
 def _run_functions(
     tmp_path: Path, names: list[str], body: str, *, module: Path = TRAY_SCRIPT,
 ) -> dict:
     selected = ", ".join("'" + name + "'" for name in names)
-    script_path = str(module).replace("'", "''")
+    source_paths = TRAY_CORE_MODULES if module == TRAY_SCRIPT else (module,)
+    ps_paths = ", ".join("'" + str(path).replace("'", "''") + "'" for path in source_paths)
     startup_path = str(TRAY_SCRIPT.with_name("ABSO-StartupState.ps1")).replace("'", "''")
     harness = tmp_path / "tray-functions.ps1"
     harness.write_text(
@@ -25,14 +38,18 @@ def _run_functions(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 . '{startup_path}'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile('{script_path}', [ref]$tokens, [ref]$errors)
-if ($errors.Count) {{ throw ($errors | Out-String) }}
 $selected = @({selected})
-$definitions = $ast.FindAll({{ param($node)
-    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $selected
-}}, $true)
-if ($definitions.Count -ne $selected.Count) {{ throw 'Missing harness functions' }}
+$definitions = @()
+foreach ($sourcePath in @({ps_paths})) {{
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($sourcePath, [ref]$tokens, [ref]$errors)
+    if ($errors.Count) {{ throw ($errors | Out-String) }}
+    $found = $ast.FindAll({{ param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $selected
+    }}, $true)
+    $definitions += $found
+}}
+if ($definitions.Count -ne $selected.Count) {{ throw "Missing harness functions: found $($definitions.Count), expected $($selected.Count)" }}
 foreach ($definition in $definitions) {{ Invoke-Expression $definition.Extent.Text }}
 function Write-TrayLog {{ param($Message, $Level) }}
 {body}
@@ -89,7 +106,7 @@ def test_rocket_league_literal_fallback_matches_catalog_grouping(tmp_path: Path)
     """A backend/cache outage still exposes the six correct, canonically bound lanes."""
     from abso.profiles.catalog import get_profile_manifest
 
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = TRAY_SCRIPT.with_name("ABSO-Catalog.ps1").read_text(encoding="utf-8")
     fallback = "$script:FallbackProfiles = [ordered]@{" + script.split(
         "$script:FallbackProfiles = [ordered]@{", 1
     )[1].split("foreach ($fallbackProfile", 1)[0]
@@ -668,7 +685,7 @@ Refresh-TrayStateAfterFailedApply
 
 
 def test_menu_animation_hooks_and_catalog_poll_have_no_waits() -> None:
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     menu_setup = script.split("$menu = New-Object TileMenuStrip", 1)[1]
     opened = menu_setup.split("$menu.Add_Opened({", 1)[1].split("})", 1)[0]
     assert "Start-TrayMenuPulseTimer" in opened
@@ -1095,7 +1112,7 @@ def test_game_mode_watch_stays_off_the_verification_paths() -> None:
     Unattended profile verification reads display and driver state, which the
     tray startup path deliberately avoids.
     """
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = TRAY_SCRIPT.with_name("ABSO-SessionWatch.ps1").read_text(encoding="utf-8")
     section = script.split("function Get-WindowsGameModeEnabled", 1)[1].split(
         "function Invoke-LaunchSanitizerTick", 1
     )[0]
@@ -1281,7 +1298,7 @@ $codeTo = $rendererSource.IndexOf("`n`"@", $codeFrom)
 Add-Type -TypeDefinition $rendererSource.Substring($codeFrom, $codeTo - $codeFrom) `
     -ReferencedAssemblies System.Windows.Forms, System.Drawing
 Add-Type -AssemblyName System.Drawing
-""".replace("TRAY_PATH", str(TRAY_SCRIPT).replace("'", "''"))
+""".replace("TRAY_PATH", str(TRAY_SCRIPT.with_name("ABSO-Menu.ps1")).replace("'", "''"))
 
 
 def test_menu_rows_sit_on_one_panel_per_group(tmp_path: Path) -> None:
@@ -1423,7 +1440,7 @@ $plainGraphics = Get-TrayMenuMarkGraphics -Bitmap $plain
 
 
 def test_recent_menu_section_is_built_in_one_place_and_refreshed_with_menu_state() -> None:
-    script = TRAY_SCRIPT.read_text(encoding="utf-8")
+    script = _read_tray_core_bundle()
     assert script.count('$recentLabel.Text = "RECENT"') == 1
 
     start_app = script.split("function Start-TrayApp {", 1)[1]

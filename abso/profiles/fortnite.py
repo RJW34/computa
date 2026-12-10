@@ -210,8 +210,7 @@ class FortniteProfile(_FortniteBaseProfile):
                 "auto_hdr": False,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },
@@ -587,8 +586,7 @@ class FortniteGSyncCaptureProfile(_FortniteGSyncCaptureBase):
                 "auto_hdr": False,
             },
             "ColorProfileSettingsHandler": {
-                "icc_profile": "srgb",
-                "digital_vibrance": 45,
+                "digital_vibrance": 50,
                 "show_osd_guidance": True,
                 "game_type": "competitive_fps",
             },

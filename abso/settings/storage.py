@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
+import winreg
 from typing import Any
 
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
 
@@ -155,45 +158,52 @@ class StorageSettingsHandler(SettingsHandler):
         boolean behavior.
         """
         try:
+            all_ok = True
             raw = data.get("last_access_raw")
             if raw is not None:
-                self._set_last_access_value(str(raw))
-            elif "last_access_disabled" in data:
-                self._set_last_access_disabled(data["last_access_disabled"])
-            if "short_names_disabled" in data:
-                self._set_8dot3_disabled(data["short_names_disabled"])
-            if "trim_enabled" in data:
-                self._set_trim_enabled(data["trim_enabled"])
-            return True
+                res = self._set_last_access_value(str(raw))
+                if isinstance(res, dict) and not res.get("success", True):
+                    all_ok = False
+            elif data.get("last_access_disabled") is not None:
+                res = self._set_last_access_disabled(bool(data["last_access_disabled"]))
+                if isinstance(res, dict) and not res.get("success", True):
+                    all_ok = False
+            if data.get("short_names_disabled") is not None:
+                res = self._set_8dot3_disabled(bool(data["short_names_disabled"]))
+                if isinstance(res, dict) and not res.get("success", True):
+                    all_ok = False
+            if data.get("trim_enabled") is not None:
+                res = self._set_trim_enabled(bool(data["trim_enabled"]))
+                if isinstance(res, dict) and not res.get("success", True):
+                    all_ok = False
+            return all_ok
         except Exception as e:
             logger.error(f"Failed to restore storage settings: {e}")
             return False
 
     # Private helper methods
 
+    _FILESYSTEM_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
+
+    @classmethod
+    def _read_filesystem_dword(cls, value_name: str) -> int | None:
+        """Read a locale-invariant NTFS behavior DWORD from the registry."""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, cls._FILESYSTEM_KEY, 0, winreg.KEY_READ
+            ) as key:
+                value, _ = winreg.QueryValueEx(key, value_name)
+                return int(value)
+        except (OSError, ValueError, TypeError):
+            return None
+
     def _get_last_access_disabled(self) -> bool | None:
         """Check if Last Access Time updates are disabled."""
-        try:
-            result = subprocess.run(
-                ["fsutil", "behavior", "query", "disablelastaccess"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-
-            if result.returncode == 0:
-                # Output like: "DisableLastAccess = 1" or "DisableLastAccess is set to 1"
-                output = result.stdout.lower()
-                if "= 1" in output or "= 3" in output or "set to 1" in output or "set to 3" in output:
-                    return True
-                elif "= 0" in output or "= 2" in output or "set to 0" in output or "set to 2" in output:
-                    return False
-
-        except subprocess.TimeoutExpired:
-            logger.warning("Timeout querying disablelastaccess")
-        except Exception as e:
-            logger.debug(f"Failed to get disablelastaccess: {e}")
-
+        raw = self._get_last_access_raw()
+        if raw in (1, 3):
+            return True
+        if raw in (0, 2):
+            return False
         return None
 
     def _get_last_access_raw(self) -> int | None:
@@ -208,14 +218,16 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
-            if result.returncode != 0:
-                return None
-            import re
-
-            match = re.search(r"(?:=|set to)\s*([0-3])", result.stdout.lower())
-            if match:
-                return int(match.group(1))
+            if result.returncode == 0:
+                match = re.search(r"(?:=|:\s*|set to\s*)\s*([0-3])\b", result.stdout.lower())
+                if match:
+                    return int(match.group(1))
+                # Locale-invariant fallback when fsutil succeeded with non-English output
+                reg_val = self._read_filesystem_dword("NtfsDisableLastAccessUpdate")
+                if reg_val is not None:
+                    return reg_val & 0x3
         except subprocess.TimeoutExpired:
             logger.warning("Timeout querying disablelastaccess")
         except Exception as e:
@@ -238,6 +250,7 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:
@@ -259,14 +272,24 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:
                 output = result.stdout.lower()
-                # Value 1 = disabled on all volumes
-                if "= 1" in output or "set to 1" in output:
+                # Value 1 = disabled on all volumes; 0 = enabled on all volumes;
+                # 2 = per-volume (Win10/11 default); 3 = disabled except system volume.
+                match = re.search(r"(?:=|:\s*|set to\s*)\s*([0-3])\b", output)
+                if match:
+                    val = int(match.group(1))
+                    if val == 1:
+                        return True
+                    if val in (0, 2):
+                        return False
+                reg_val = self._read_filesystem_dword("NtfsDisable8dot3NameCreation")
+                if reg_val == 1:
                     return True
-                elif "= 0" in output or "set to 0" in output:
+                if reg_val in (0, 2):
                     return False
 
         except subprocess.TimeoutExpired:
@@ -285,6 +308,7 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:
@@ -306,15 +330,22 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:
-                output = result.stdout.lower()
+                lines = [ln.strip().lower() for ln in result.stdout.splitlines() if ln.strip()]
+                # Prefer the NTFS line when Windows emits both NTFS and ReFS lines
+                # so ReFS=0 never masks a disabled NTFS TRIM (NTFS=1).
+                target_lines = [ln for ln in lines if "ntfs" in ln] or lines
+                output = "\n".join(target_lines)
                 # disabledeletenotify = 0 means TRIM is ENABLED
-                if "= 0" in output or "set to 0" in output:
-                    return True
-                elif "= 1" in output or "set to 1" in output:
-                    return False
+                match = re.search(r"(?:=|:\s*|set to\s*)\s*([01])\b", output)
+                if match:
+                    return match.group(1) == "0"
+                reg_val = self._read_filesystem_dword("DisableDeleteNotification")
+                if reg_val is not None:
+                    return reg_val == 0
 
         except subprocess.TimeoutExpired:
             logger.warning("Timeout querying disabledeletenotify")
@@ -333,6 +364,7 @@ class StorageSettingsHandler(SettingsHandler):
                 capture_output=True,
                 text=True,
                 timeout=10,
+                creationflags=no_window_creationflags(),
             )
 
             if result.returncode == 0:

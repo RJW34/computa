@@ -1,4 +1,4 @@
-# ABSO-ThemePack.ps1 - Selectable icon/sound theme packs for the computa tray
+﻿# ABSO-ThemePack.ps1 - Selectable icon/sound theme packs for the computa tray
 #
 # A theme is a folder under abso/tray/themes/<name>/ containing a theme.json
 # manifest plus any icon (.ico) and sound (.mp3/.wav) assets it references.
@@ -100,6 +100,40 @@ function Get-ThemeManifest {
     return $manifest
 }
 
+function Resolve-ContainedThemeAssetPath {
+    <#
+    .SYNOPSIS
+    Resolves an asset entry inside a theme directory, refusing any absolute
+    path or parent-traversal (..\) escape outside the theme folder.
+    #>
+    param(
+        [string]$ThemeDir,
+        [string]$RelativeEntry
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ThemeDir) -or [string]::IsNullOrWhiteSpace($RelativeEntry)) {
+        return $null
+    }
+    $entry = $RelativeEntry.Trim()
+    if ([System.IO.Path]::IsPathRooted($entry)) {
+        return $null
+    }
+    try {
+        $rootFull = [System.IO.Path]::GetFullPath($ThemeDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        $candidateFull = [System.IO.Path]::GetFullPath((Join-Path $ThemeDir $entry))
+        if (-not $candidateFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+            if (Get-Command Write-TrayLog -ErrorAction SilentlyContinue) {
+                Write-TrayLog "Blocked theme asset outside theme directory: $entry" -Level "WARN"
+            }
+            return $null
+        }
+        return $candidateFull
+    }
+    catch {
+        return $null
+    }
+}
+
 function Get-ThemeIconPath {
     <#
     .SYNOPSIS
@@ -118,11 +152,11 @@ function Get-ThemeIconPath {
     $entry = $manifest.Icons.$key
     if ([string]::IsNullOrWhiteSpace("$entry")) { return $null }
 
-    $path = Join-Path $manifest.Dir "$entry"
-    if (Test-Path $path) { return $path }
+    $path = Resolve-ContainedThemeAssetPath -ThemeDir $manifest.Dir -RelativeEntry "$entry"
+    if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
 
     if (Get-Command Write-TrayLog -ErrorAction SilentlyContinue) {
-        Write-TrayLog "Theme icon missing for state '$State': $path - using generated icon" -Level "WARN"
+        Write-TrayLog "Theme icon missing or disallowed for state '$State': $entry - using generated icon" -Level "WARN"
     }
     return $null
 }
@@ -139,8 +173,8 @@ function Get-ThemeApplySequencePaths {
     $sequence = @($manifest.Icons.applySequence) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }
     $paths = @()
     foreach ($entry in $sequence) {
-        $path = Join-Path $manifest.Dir "$entry"
-        if (Test-Path $path) {
+        $path = Resolve-ContainedThemeAssetPath -ThemeDir $manifest.Dir -RelativeEntry "$entry"
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
             $paths += $path
         }
     }
@@ -178,12 +212,12 @@ function Get-ThemeSoundCue {
     }
 
     if ($manifest) {
-        $path = Join-Path $manifest.Dir $entryText
-        if (Test-Path $path) {
+        $path = Resolve-ContainedThemeAssetPath -ThemeDir $manifest.Dir -RelativeEntry $entryText
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
             return @{ Type = "file"; Path = $path }
         }
         if (Get-Command Write-TrayLog -ErrorAction SilentlyContinue) {
-            Write-TrayLog "Theme sound missing for '$SoundEvent': $path - using system cue" -Level "WARN"
+            Write-TrayLog "Theme sound missing or disallowed for '$SoundEvent': $entryText - using system cue" -Level "WARN"
         }
     }
 

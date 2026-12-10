@@ -23,6 +23,7 @@ from typing import Any
 from abso.core.config_safety import validate_allowed_keys
 from abso.core.models import Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -30,17 +31,75 @@ logger = logging.getLogger(__name__)
 # Module-level helper
 # ---------------------------------------------------------------------------
 
+def _get_known_documents_dir() -> Path | None:
+    """Resolve the Windows Known Folder Documents path via SHGetKnownFolderPath."""
+    try:
+        import ctypes
+        import uuid
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", ctypes.c_ulong),
+                ("Data2", ctypes.c_ushort),
+                ("Data3", ctypes.c_ushort),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        folder_id = uuid.UUID("FDD39AD0-238F-46AF-ADB4-6C85480369C7")
+        guid = _GUID.from_buffer_copy(folder_id.bytes_le)
+        shell32 = ctypes.WinDLL("shell32")
+        ole32 = ctypes.WinDLL("ole32")
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(_GUID),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_wchar_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        path_ptr = ctypes.c_wchar_p()
+        hr = shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path_ptr))
+        if hr == 0 and path_ptr.value:
+            try:
+                return Path(path_ptr.value)
+            finally:
+                ole32.CoTaskMemFree(path_ptr)
+    except Exception:
+        pass
+    return None
+
+
 def _get_ow2_settings_path() -> Path | None:
-    """Return the path to OW2's Settings_v0.ini, or *None* if not found."""
+    """Return the path to OW2's Settings_v0.ini, or *None* if not found.
+
+    Supports standard ``%USERPROFILE%\\Documents``, OneDrive Known Folder Move
+    (``%USERPROFILE%\\OneDrive\\Documents``), and redirected Windows Documents
+    folders via ``SHGetKnownFolderPath(FOLDERID_Documents)``.
+    """
     import os
 
     userprofile = os.environ.get("USERPROFILE")
     if not userprofile:
         return None
 
-    ini_path = Path(userprofile) / "Documents" / "Overwatch" / "Settings" / "Settings_v0.ini"
-    if ini_path.is_file():
-        return ini_path
+    rel = Path("Overwatch") / "Settings" / "Settings_v0.ini"
+    for candidate in (
+        Path(userprofile) / "Documents" / rel,
+        Path(userprofile) / "OneDrive" / "Documents" / rel,
+    ):
+        if candidate.is_file():
+            return candidate
+
+    try:
+        real_home = Path.home().resolve()
+        if Path(userprofile).resolve() == real_home:
+            known_docs = _get_known_documents_dir()
+            if known_docs is not None:
+                candidate = known_docs / rel
+                if candidate.is_file():
+                    return candidate
+    except OSError:
+        pass
 
     return None
 
@@ -206,10 +265,22 @@ class OW2ConfigHandler(SettingsHandler):
         """Apply OW2 render settings to Settings_v0.ini."""
         settings = dict(settings)  # Don't mutate caller's dict
 
+        settings = {k: v for k, v in settings.items() if not k.startswith("_")}
+
         # ReflexMode is advisory-only — strip it before allowed-key validation
         # so the manual-step declaration never reaches the writer.
         settings, _expected_reflex, _accepted_reflex = self._pop_expected_reflex_mode(settings)
+        auto_vrr_requested = bool(settings.get(self.AUTO_VRR_FPS_CAP_KEY, False))
         settings = self._resolve_auto_vrr_fps_cap(settings)
+        if auto_vrr_requested and "frame_rate_cap" not in settings:
+            return {
+                "success": False,
+                "error": (
+                    "Primary display refresh rate could not be detected; "
+                    "cannot compute auto_vrr_fps_cap for OW2."
+                ),
+                "requires_reboot": False,
+            }
 
         invalid = validate_allowed_keys(
             set(settings.keys()),
@@ -263,7 +334,7 @@ class OW2ConfigHandler(SettingsHandler):
                 }
 
             if changed_keys or appended_keys:
-                ini_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                atomic_write_text(ini_path, "\n".join(lines) + "\n")
                 logger.info(
                     "Updated OW2 config: %s (%d changed, %d appended)",
                     ini_path,
@@ -295,7 +366,9 @@ class OW2ConfigHandler(SettingsHandler):
 
     def verify_active(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Verify requested OW2 config values are active."""
+        settings = {k: v for k, v in settings.items() if not k.startswith("_")}
         settings, expected_reflex, accepted_reflex = self._pop_expected_reflex_mode(settings)
+        auto_vrr_requested = bool(settings.get(self.AUTO_VRR_FPS_CAP_KEY, False))
         current = self.detect()
         results: dict[str, Any] = {"all_active": True, "settings": {}}
 
@@ -324,6 +397,18 @@ class OW2ConfigHandler(SettingsHandler):
             }]
 
         settings = self._resolve_auto_vrr_fps_cap(settings)
+        if auto_vrr_requested and "frame_rate_cap" not in settings:
+            results["all_active"] = False
+            results["settings"][self.AUTO_VRR_FPS_CAP_KEY] = {
+                "target": True,
+                "current": None,
+                "active": False,
+                "status": "unverifiable",
+                "note": (
+                    "Primary display refresh could not be detected; "
+                    "cannot verify auto_vrr_fps_cap."
+                ),
+            }
         replacements = self._build_replacements(settings)
         ini_to_profile = {v: k for k, v in self.MUTABLE_SETTINGS.items()}
 
@@ -433,7 +518,7 @@ class OW2ConfigHandler(SettingsHandler):
                 restored_content = self._merge_protected_values(file_content, "")
             if restored_content != current_content:
                 ini_path.parent.mkdir(parents=True, exist_ok=True)
-                ini_path.write_text(restored_content, encoding="utf-8")
+                atomic_write_text(ini_path, restored_content)
             return True
         except (OSError, ValueError) as e:
             logger.error("Failed to restore OW2 config: %s", e)

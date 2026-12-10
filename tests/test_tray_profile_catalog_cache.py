@@ -10,7 +10,7 @@ from abso.profiles.catalog import get_profile_aliases, get_profile_manifest
 
 TRAY_DIR = Path(__file__).resolve().parents[1] / "abso" / "tray"
 CACHE_PATH = TRAY_DIR / "profile-catalog-cache.json"
-TRAY_SCRIPT = TRAY_DIR / "ABSO-Tray.ps1"
+CATALOG_TRAY_SCRIPT = TRAY_DIR / "ABSO-Catalog.ps1"
 
 
 def test_tray_profile_catalog_cache_matches_live_manifest() -> None:
@@ -47,7 +47,7 @@ def _run_tray_cache_write(tmp_path: Path, *, existing: dict | None, entries: lis
                 "$ErrorActionPreference = 'Stop'",
                 "$tokens = $null; $errors = $null",
                 "$ast = [System.Management.Automation.Language.Parser]::ParseFile("
-                f"{quoted(TRAY_SCRIPT)}, [ref]$tokens, [ref]$errors)",
+                f"{quoted(CATALOG_TRAY_SCRIPT)}, [ref]$tokens, [ref]$errors)",
                 "$wanted = 'Read-ProfileCatalogCacheEntries', 'Read-ProfileAliasMapFromCache',"
                 " 'Write-ProfileCatalogCache'",
                 "$defs = $ast.FindAll({ param($node)"

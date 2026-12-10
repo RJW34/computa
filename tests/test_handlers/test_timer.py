@@ -251,8 +251,9 @@ class TestTimerConvenienceMethods:
         mock_restore.assert_called_once_with({})
 
 
+@patch("abso.settings.timer.proc_actions.snapshot_running_processes", return_value=None)
 @patch("abso.settings.timer.subprocess.run")
-def test_timer_process_check_uses_exact_tasklist_image_name(mock_subprocess_run):
+def test_timer_process_check_uses_exact_tasklist_image_name(mock_subprocess_run, _mock_snap):
     """Timer hold should not keep running because of substring tasklist matches."""
     mock_subprocess_run.return_value = MagicMock(
         stdout='"notgame.exe","1111","Console","1","10000 K"\n',

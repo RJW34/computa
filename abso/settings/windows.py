@@ -12,223 +12,48 @@ from typing import Any
 from abso.core.models import Issue
 from abso.settings import MONITOR_DATA_STORE_KEY as _MONITOR_DATA_STORE_KEY
 from abso.settings.base import SettingsHandler
+from abso.settings.ccd_display import (  # noqa: F401 - re-exported for backwards compatibility
+    _LUID,
+    _SDC_APPLY,
+    _SDC_TOPOLOGY_CLONE,
+    _SDC_TOPOLOGY_EXTEND,
+    _SDC_TOPOLOGY_EXTERNAL,
+    _SDC_TOPOLOGY_INTERNAL,
+    _SDC_USE_DATABASE_CURRENT,
+    CDS_TEST,
+    CDS_UPDATEREGISTRY,
+    DEVMODE,
+    DISP_CHANGE_SUCCESSFUL,
+    DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR,
+    DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR,
+    DISPLAYCONFIG_ADVANCED_COLOR_MODE_WCG,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+    DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2,
+    DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+    DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE,
+    DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE,
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2,
+    DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_PATH_SOURCE_INFO,
+    DISPLAYCONFIG_PATH_TARGET_INFO,
+    DISPLAYCONFIG_RATIONAL,
+    DISPLAYCONFIG_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_SDR_WHITE_LEVEL_V1,
+    DISPLAYCONFIG_SDR_WHITE_LEVEL_V2,
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE,
+    DM_DISPLAYFREQUENCY,
+    DM_PELSHEIGHT,
+    DM_PELSWIDTH,
+    ENUM_CURRENT_SETTINGS,
+    QDC_ONLY_ACTIVE_PATHS,
+    SDR_WHITE_LEVEL_UNITS_PER_NIT,
+)
 
 logger = logging.getLogger(__name__)
-
-# Windows display mode constants
-DM_PELSWIDTH = 0x00080000
-DM_PELSHEIGHT = 0x00100000
-DM_DISPLAYFREQUENCY = 0x00400000
-ENUM_CURRENT_SETTINGS = -1
-DISP_CHANGE_SUCCESSFUL = 0
-CDS_UPDATEREGISTRY = 0x00000001
-CDS_TEST = 0x00000002
-
-# SetDisplayConfig flags. Combination used to re-apply the currently-saved
-# database — forces DWM to re-read MonitorDataStore after a silent-no-op
-# SET_HDR_STATE on Win11 25H2+, which otherwise leaves the live path in SDR
-# even though HDREnabled=1 in the registry.
-_SDC_TOPOLOGY_INTERNAL = 0x00000001
-_SDC_TOPOLOGY_CLONE = 0x00000002
-_SDC_TOPOLOGY_EXTEND = 0x00000004
-_SDC_TOPOLOGY_EXTERNAL = 0x00000008
-_SDC_USE_DATABASE_CURRENT = (
-    _SDC_TOPOLOGY_INTERNAL | _SDC_TOPOLOGY_CLONE | _SDC_TOPOLOGY_EXTEND | _SDC_TOPOLOGY_EXTERNAL
-)
-_SDC_APPLY = 0x00000080
-
-# CCD API constants for HDR control
-QDC_ONLY_ACTIVE_PATHS = 0x00000002
-DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9
-DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE = 10
-DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11  # SDR paper white under HDR
-# Windows 11 24H2+ introduced new types that separate HDR from WCG (Wide Color Gamut).
-# Type 10 now toggles WCG on 24H2, NOT HDR. Use type 16 for HDR on 24H2+.
-DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2 = 15  # 24H2+
-DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE = 16  # 24H2+
-DISPLAYCONFIG_DEVICE_INFO_SET_WCG_STATE = 17  # 24H2+
-DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL = 18  # SDR content brightness slider
-
-DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR = 0
-DISPLAYCONFIG_ADVANCED_COLOR_MODE_WCG = 1
-DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR = 2
-
-# SDR white level is stored/transmitted in units of nits * 1000 / 80:
-#   nits  -> SDRWhiteLevel
-#    80   ->      1000   (minimum, ≈ Windows slider 0 on most displays)
-#   200   ->      2500
-#   300   ->      3750
-#   480   ->      6000   (≈ Windows slider max on most displays)
-SDR_WHITE_LEVEL_UNITS_PER_NIT = 1000 / 80  # 12.5
-
-
-class _LUID(ctypes.Structure):
-    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
-
-
-class DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
-    _fields_ = [
-        ("type", wintypes.UINT),
-        ("size", wintypes.UINT),
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO(ctypes.Structure):
-    """Query structure for advanced color (HDR) info per display target.
-
-    The 'value' field is a bitfield:
-      bit 0: advancedColorSupported
-      bit 1: advancedColorEnabled
-      bit 2: wideColorEnforced
-      bit 3: advancedColorForceDisabled
-    """
-
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("value", wintypes.UINT),
-        ("colorEncoding", wintypes.UINT),
-        ("bitsPerColorChannel", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2(ctypes.Structure):
-    """Win11 advanced color info with explicit HDR/WCG split.
-
-    The legacy type-9 struct only reports generic "advanced color" support and
-    activity. Win11's type-15 struct separates HDR user intent from the active
-    compositor mode, which avoids reporting WCG as HDR or missing a user-enabled
-    HDR toggle that is not currently active on the wire.
-    """
-
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("value", wintypes.UINT),
-        ("colorEncoding", wintypes.UINT),
-        ("bitsPerColorChannel", wintypes.UINT),
-        ("activeColorMode", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE(ctypes.Structure):
-    """Set structure for toggling advanced color (HDR) per display target.
-
-    The 'value' field is a bitfield:
-      bit 0: enableAdvancedColor (1=on, 0=off)
-    """
-
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("value", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_SDR_WHITE_LEVEL_V1(ctypes.Structure):
-    """SDR paper-white level, documented MSDN shape (24 bytes).
-
-    Per the current Microsoft reference, the struct is just header +
-    SDRWhiteLevel. Most Win11 builds accept this shape for both GET (type
-    11) and SET (type 18).
-    """
-
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("SDRWhiteLevel", wintypes.ULONG),
-    ]
-
-
-class DISPLAYCONFIG_SDR_WHITE_LEVEL_V2(ctypes.Structure):
-    """SDR paper-white level with a trailing finalValue flag (28 bytes).
-
-    Some Win11 build/driver combinations reject the 24-byte V1 and only
-    accept this 28-byte variant — it matches the layout used by
-    community tools like HDRTray/SpecialK's HDR switcher. We try V1 first
-    and fall back to V2 on struct-size errors.
-    """
-
-    _fields_ = [
-        ("header", DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("SDRWhiteLevel", wintypes.ULONG),
-        ("finalValue", wintypes.BOOL),
-    ]
-
-
-# Keep an alias for any external imports that still reference the old name.
-DISPLAYCONFIG_SDR_WHITE_LEVEL = DISPLAYCONFIG_SDR_WHITE_LEVEL_V2
-
-
-class DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-        ("modeInfoIdx", wintypes.UINT),
-        ("statusFlags", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_RATIONAL(ctypes.Structure):
-    _fields_ = [("Numerator", wintypes.UINT), ("Denominator", wintypes.UINT)]
-
-
-class DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-        ("modeInfoIdx", wintypes.UINT),
-        ("outputTechnology", wintypes.UINT),
-        ("rotation", wintypes.UINT),
-        ("scaling", wintypes.UINT),
-        ("refreshRate", DISPLAYCONFIG_RATIONAL),
-        ("scanLineOrdering", wintypes.UINT),
-        ("targetAvailable", wintypes.BOOL),
-        ("statusFlags", wintypes.UINT),
-    ]
-
-
-class DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
-    _fields_ = [
-        ("sourceInfo", DISPLAYCONFIG_PATH_SOURCE_INFO),
-        ("targetInfo", DISPLAYCONFIG_PATH_TARGET_INFO),
-        ("flags", wintypes.UINT),
-    ]
-
-
-class DEVMODE(ctypes.Structure):
-    """Windows DEVMODE structure for display settings."""
-
-    _fields_ = [
-        ("dmDeviceName", ctypes.c_wchar * 32),
-        ("dmSpecVersion", ctypes.c_ushort),
-        ("dmDriverVersion", ctypes.c_ushort),
-        ("dmSize", ctypes.c_ushort),
-        ("dmDriverExtra", ctypes.c_ushort),
-        ("dmFields", ctypes.c_ulong),
-        ("dmPositionX", ctypes.c_long),
-        ("dmPositionY", ctypes.c_long),
-        ("dmDisplayOrientation", ctypes.c_ulong),
-        ("dmDisplayFixedOutput", ctypes.c_ulong),
-        ("dmColor", ctypes.c_short),
-        ("dmDuplex", ctypes.c_short),
-        ("dmYResolution", ctypes.c_short),
-        ("dmTTOption", ctypes.c_short),
-        ("dmCollate", ctypes.c_short),
-        ("dmFormName", ctypes.c_wchar * 32),
-        ("dmLogPixels", ctypes.c_ushort),
-        ("dmBitsPerPel", ctypes.c_ulong),
-        ("dmPelsWidth", ctypes.c_ulong),
-        ("dmPelsHeight", ctypes.c_ulong),
-        ("dmDisplayFlags", ctypes.c_ulong),
-        ("dmDisplayFrequency", ctypes.c_ulong),
-        ("dmICMMethod", ctypes.c_ulong),
-        ("dmICMIntent", ctypes.c_ulong),
-        ("dmMediaType", ctypes.c_ulong),
-        ("dmDitherType", ctypes.c_ulong),
-        ("dmReserved1", ctypes.c_ulong),
-        ("dmReserved2", ctypes.c_ulong),
-        ("dmPanningWidth", ctypes.c_ulong),
-        ("dmPanningHeight", ctypes.c_ulong),
-    ]
 
 
 class WindowsSettingsHandler(SettingsHandler):
@@ -894,15 +719,33 @@ class WindowsSettingsHandler(SettingsHandler):
         if "hags" in settings:
             target = settings["hags"]
             current_val = current.get("hags")
+            reboot_pending = bool(settings.get("_reboot_pending"))
+            reboot_reasons = [
+                str(r).lower() for r in (settings.get("_reboot_reasons") or []) if r
+            ]
+            hags_reboot_pending = reboot_pending and (
+                not reboot_reasons
+                or any("hags" in r or "hwschmode" in r for r in reboot_reasons)
+            )
             # If we can't detect, assume it's active (can't prove otherwise)
-            is_active = current_val is None or current_val == target
-            results["settings"]["hags"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
+            value_matches = current_val is None or current_val == target
+            if value_matches and hags_reboot_pending:
+                results["settings"]["hags"] = {
+                    "target": target,
+                    "current": current_val if current_val is not None else "undetectable",
+                    "active": False,
+                    "reboot_required": True,
+                }
                 results["all_active"] = False
+                results.setdefault("pending_reboot_gated_settings", []).append("hags")
+            else:
+                results["settings"]["hags"] = {
+                    "target": target,
+                    "current": current_val if current_val is not None else "undetectable",
+                    "active": value_matches,
+                }
+                if not value_matches:
+                    results["all_active"] = False
 
         if "vbs" in settings:
             target = settings["vbs"]
@@ -1097,15 +940,34 @@ class WindowsSettingsHandler(SettingsHandler):
         data.pop("vbs", None)
         return data
 
+    # Detect-only metadata keys returned by detect()/backup() that must never be
+    # forwarded as profile targets to apply() during restore().
+    _RESTORE_SKIP_KEYS: frozenset[str] = frozenset(
+        {
+            "vbs",
+            "hdr_active",
+            "hdr_per_target",
+            "advanced_color_per_monitor",
+            "sdr_white_level_per_target",
+            "max_refresh_rate",
+            "available_refresh_rates",
+        }
+    )
+
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore Windows settings without replaying legacy HVCI snapshots."""
-        restore_data = data.copy()
-        if "vbs" in restore_data:
+        """Restore Windows settings without replaying legacy HVCI or None snapshots."""
+        if "vbs" in data:
             logger.info(
                 "Ignoring legacy Windows backup 'vbs' value; Memory Integrity "
                 "is externally managed"
             )
-            restore_data.pop("vbs")
+        restore_data = {
+            k: v
+            for k, v in data.items()
+            if k not in self._RESTORE_SKIP_KEYS and v is not None
+        }
+        if not restore_data:
+            return True
         result = self.apply(restore_data)
         return result.get("success", False)
 
@@ -1134,8 +996,8 @@ class WindowsSettingsHandler(SettingsHandler):
             )
             return
         value = 1 if enabled else 0
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, self.GAME_BAR_KEY, 0, winreg.KEY_ALL_ACCESS
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, self.GAME_BAR_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             winreg.SetValueEx(key, "AllowAutoGameMode", 0, winreg.REG_DWORD, value)
             winreg.SetValueEx(key, "AutoGameModeEnabled", 0, winreg.REG_DWORD, value)
@@ -1162,8 +1024,8 @@ class WindowsSettingsHandler(SettingsHandler):
                 f"Skipping registry write for Game Bar: expected int, got {type(enabled).__name__}"
             )
             return
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, self.GAME_BAR_KEY, 0, winreg.KEY_ALL_ACCESS
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, self.GAME_BAR_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             winreg.SetValueEx(
                 key, "UseNexusForGameBarEnabled", 0, winreg.REG_DWORD, 1 if enabled else 0
@@ -1191,8 +1053,8 @@ class WindowsSettingsHandler(SettingsHandler):
                 f"Skipping registry write for Game DVR: expected int, got {type(enabled).__name__}"
             )
             return
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, self.GAME_DVR_KEY, 0, winreg.KEY_ALL_ACCESS
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, self.GAME_DVR_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             winreg.SetValueEx(key, "AppCaptureEnabled", 0, winreg.REG_DWORD, 1 if enabled else 0)
 
@@ -1220,8 +1082,8 @@ class WindowsSettingsHandler(SettingsHandler):
                 f"Skipping registry write for HAGS: expected int, got {type(enabled).__name__}"
             )
             return
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, self.GRAPHICS_DRIVERS_KEY, 0, winreg.KEY_ALL_ACCESS
+        with winreg.CreateKeyEx(
+            winreg.HKEY_LOCAL_MACHINE, self.GRAPHICS_DRIVERS_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             winreg.SetValueEx(key, "HwSchMode", 0, winreg.REG_DWORD, 2 if enabled else 1)
 

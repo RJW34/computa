@@ -268,10 +268,12 @@ def test_strict_profiles_advertise_overlay_free_path_in_manifest() -> None:
         "WhatsApp.exe",
     ],
 )
-def test_aggressive_targets_are_in_always_safe(image: str) -> None:
-    """User explicitly requested these die at game time on every Reflex profile."""
-    images_lower = {name.lower() for name in ALWAYS_SAFE_LAUNCH_KILLSET}
-    assert image.lower() in images_lower, f"{image} should be in ALWAYS_SAFE_LAUNCH_KILLSET"
+def test_aggressive_targets_are_in_opt_in_not_always_safe(image: str) -> None:
+    """Comms, VPN, cloud-sync, and local LLM apps stay opt-in so default sweeps never break user workflows."""
+    always_safe_lower = {name.lower() for name in ALWAYS_SAFE_LAUNCH_KILLSET}
+    opt_in_lower = {name.lower() for name in OPT_IN_LAUNCH_KILLSET}
+    assert image.lower() not in always_safe_lower, f"{image} should NOT be in ALWAYS_SAFE_LAUNCH_KILLSET"
+    assert image.lower() in opt_in_lower, f"{image} should be in OPT_IN_LAUNCH_KILLSET"
 
 
 @pytest.mark.parametrize(
@@ -422,10 +424,12 @@ def test_user_protect_override_is_filtered_from_resolved_killset() -> None:
         assert "lghub.exe" not in resolved
         assert "lghub_agent.exe" not in resolved
         # Unprotected always-safe entries are untouched.
-        assert "onedrive.exe" in resolved
+        assert "gamebar.exe" in resolved
+        assert "onedrive.exe" not in resolved
 
         resolved_opt_in = {name.lower() for name in killset.resolve(include_opt_in=True)}
         assert "lghub.exe" not in resolved_opt_in
+        assert "onedrive.exe" in resolved_opt_in
         assert "searchindexer.exe" in resolved_opt_in
 
 

@@ -1,4 +1,4 @@
-# ABSO-Notifications.ps1 - v5.0 "Phosphor" retro-gaming HUD notifications
+﻿# ABSO-Notifications.ps1 - v5.0 "Phosphor" retro-gaming HUD notifications
 #
 # Tron / retro-arcade HUD aesthetic - geometric condensed type, electric
 # phosphor cyan accent, decorative L-brackets, CRT scanlines, tick-marked
@@ -287,11 +287,8 @@ namespace ABSO {
                     next = now + _intervalMs;  // resync after a long stall
                 }
                 double wait = next - now;
-                if (wait > 2.0) {
-                    try { Thread.Sleep((int)(wait - 1.5)); } catch {}
-                }
-                while (_running && sw.Elapsed.TotalMilliseconds < next) {
-                    Thread.SpinWait(60);
+                if (wait > 1.0) {
+                    try { Thread.Sleep((int)Math.Ceiling(wait)); } catch {}
                 }
                 if (!_running) { break; }
 
@@ -1870,16 +1867,8 @@ function Show-ProgressOverlay {
         $null
     }
 
-    # Hold 1ms OS timer resolution for the overlay's lifetime so the 10ms
-    # WM_TIMER floor actually lands ~10ms apart instead of on the 15.6ms
-    # system heartbeat. Released in Close-ProgressOverlay and the tick
-    # self-dispose path.
-    if (-not $script:ProgressTimerResActive) {
-        try {
-            [ABSO.TimerRes]::timeBeginPeriod(1) | Out-Null
-            $script:ProgressTimerResActive = $true
-        } catch {}
-    }
+    # Do not raise global system timer resolution (timeBeginPeriod(1)) for UI
+    # overlays; normal sleep cadence avoids power/DPC impact during gaming.
 
     $script:ProgressAngle = 0
     $script:ProgressShimmerOffset = -60
@@ -1953,14 +1942,15 @@ function Show-ProgressOverlay {
     $script:ProgressStartTime = Get-Date
     $elapsedTimer = New-Object System.Windows.Forms.Timer
     $elapsedTimer.Interval = 100
-    $capturedLabel = $elapsedLabel
+    $elapsedTimer.Tag = $elapsedLabel
     $elapsedTimer.Add_Tick({
         try {
-            if (-not $capturedLabel -or $capturedLabel.IsDisposed) {
+            $lbl = $this.Tag
+            if (-not $lbl -or $lbl.IsDisposed) {
                 $this.Stop(); $this.Dispose(); return
             }
             $s = ((Get-Date) - $script:ProgressStartTime).TotalSeconds
-            $capturedLabel.Text = ("{0:N1}s" -f $s)
+            $lbl.Text = ("{0:N1}s" -f $s)
         } catch { try { $this.Stop(); $this.Dispose() } catch {} }
     })
     $elapsedTimer.Start()
@@ -2133,6 +2123,8 @@ function Show-ABSONotification {
 # STATUS BAR (the disabled menu item that pins to the bottom of the tray menu)
 # ============================================================================
 
+$script:Font_StatusBar = $null
+
 function New-StatusBarItem {
     param(
         [string]$LastAction = "Ready",
@@ -2140,6 +2132,9 @@ function New-StatusBarItem {
         [string]$CurrentGame = "",
         [string]$BackupTime = ""
     )
+    if ($null -eq $script:Font_StatusBar) {
+        $script:Font_StatusBar = _Resolve-Font -Families @("Cascadia Mono","Cascadia Code","Consolas") -Size 7.5
+    }
     $dot = " " + [char]0x00B7 + " "
     $parts = @()
     if ($LastAction)  { $parts += $LastAction }
@@ -2151,6 +2146,6 @@ function New-StatusBarItem {
     $item.Enabled   = $false
     $item.BackColor = $script:Penumbra.Ink200
     $item.ForeColor = $script:Penumbra.Fog
-    $item.Font      = _Resolve-Font -Families @("Cascadia Mono","Cascadia Code","Consolas") -Size 7.5
+    $item.Font      = $script:Font_StatusBar
     return $item
 }

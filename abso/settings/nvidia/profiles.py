@@ -6,6 +6,7 @@ import logging
 import tempfile
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from .presets import NVIDIA_PRESETS, NvidiaSettingDecimalIDs, NvidiaSettingValues
 
@@ -107,7 +108,7 @@ def generate_game_profile(
     nip_content = f'''<?xml version="1.0" encoding="utf-16"?>
 <ArrayOfProfile>
   <Profile>
-    <ProfileName>{profile_name}</ProfileName>
+    <ProfileName>{xml_escape(profile_name)}</ProfileName>
     <Executeables>
       {executables_xml}
     </Executeables>
@@ -185,7 +186,7 @@ def _build_executables_xml(executables: list[str]) -> str:
     """Build XML string for executables list."""
     if not executables:
         return ""
-    return "\n      ".join(f"<string>{exe}</string>" for exe in executables)
+    return "\n      ".join(f"<string>{xml_escape(exe)}</string>" for exe in executables)
 
 
 def _make_setting_xml(setting_id: int, value: int) -> str:

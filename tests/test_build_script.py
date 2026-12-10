@@ -712,7 +712,54 @@ def test_installer_payload_does_not_redistribute_npi() -> None:
     iss = (build.ROOT_DIR / "scripts" / "installer.iss").read_text(encoding="utf-8")
 
     assert "nvidiaProfileInspector" not in iss
-    assert "tools\npi" not in iss
+    assert r"tools\npi" not in iss
+
+
+def test_pyinstaller_spec_defaults_to_default_theme_only_and_disables_upx(monkeypatch) -> None:
+    """abso.spec must never bundle non-default local themes unless explicitly opted in."""
+    monkeypatch.delenv("ABSO_BUNDLE_LOCAL_THEMES", raising=False)
+    spec_path = build.ROOT_DIR / "abso.spec"
+    spec_text = spec_path.read_text(encoding="utf-8")
+    assert "integration_test_matrix.json" not in spec_text
+    assert "upx=True" not in spec_text
+
+    prefix = spec_text.split("\na = Analysis(", 1)[0]
+    namespace: dict[str, object] = {"__file__": str(spec_path)}
+    exec(compile(prefix, str(spec_path), "exec"), namespace)
+    for _src, dest in namespace["TRAY_THEME_DATA_FILES"]:
+        assert dest.startswith("abso\\tray\\themes\\default"), dest
+
+
+def test_version_manifests_and_packaging_hygiene_are_in_sync() -> None:
+    """All version manifests must match abso/__version__.py and dead/unused packaging files stay gone."""
+    import json
+    import tomllib
+
+    from abso.__version__ import __version__
+
+    assert build._read_package_version() == __version__
+
+    pyproject = tomllib.loads((build.ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "version" in pyproject["project"].get("dynamic", [])
+    assert pyproject["tool"]["setuptools"]["dynamic"]["version"] == {
+        "attr": "abso.__version__.__version__"
+    }
+    assert pyproject["project"]["scripts"]["computa"] == "abso.main:cli"
+
+    reqs = (build.ROOT_DIR / "requirements.txt").read_text(encoding="utf-8").lower()
+    assert "aiohttp" not in reqs
+    assert not (build.ROOT_DIR / "abso.manifest").exists()
+
+    gui_pkg = json.loads((build.ROOT_DIR / "gui" / "package.json").read_text(encoding="utf-8"))
+    tauri_cfg = json.loads(
+        (build.ROOT_DIR / "gui" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+    )
+    cargo_toml = tomllib.loads(
+        (build.ROOT_DIR / "gui" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+    )
+    assert gui_pkg["version"] == __version__
+    assert tauri_cfg["version"] == __version__
+    assert cargo_toml["package"]["version"] == __version__
 
 
 def test_installer_refuses_a_backend_that_bundles_personal_themes(tmp_path, monkeypatch, capsys):

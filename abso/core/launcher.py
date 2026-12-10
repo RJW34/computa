@@ -13,7 +13,6 @@ from abso.core.exceptions import LaunchTargetNotFoundError, ProfileLaunchError
 from abso.core.game_detector import (
     InstalledGame,
     detect_installed_games,
-    match_games_to_profiles,
 )
 from abso.core.transaction import ProfileTransactionManager, TransactionResult
 from abso.profiles.catalog import get_profile_instances, resolve_profile_id
@@ -151,8 +150,13 @@ def resolve_launch_target(
         )
 
     games = detected_games if detected_games is not None else detect_installed_games()
-    matched_games = match_games_to_profiles(games, profiles)
-    candidates = [game for game in matched_games if game.profile_match == canonical_profile_id]
+    hint_names = {hint.lower() for hint in (profile.executable_hints or ())}
+    candidates = [
+        game
+        for game in games
+        if (game.executable and game.executable.lower() in hint_names)
+        or game.profile_match == canonical_profile_id
+    ]
 
     if not candidates:
         hints = ", ".join(profile.executable_hints) or "(none)"
@@ -234,6 +238,11 @@ def launch_profile(
             details="Remove --no-backup or disable restore_on_exit.",
         )
 
+    # Resolve the launch target BEFORE applying any profile mutations so an
+    # uninstalled game or invalid --launch-path fails cleanly without modifying
+    # system settings.
+    target = resolve_launch_target(profile_id=requested_profile_id, launch_path=launch_path)
+
     tx_manager = transaction_manager or ProfileTransactionManager(backup_dir)
     tx = tx_manager.execute(profile_id=requested_profile_id, create_backup=create_backup)
     actual_profile_id = tx.profile_id or requested_profile_id
@@ -252,13 +261,14 @@ def launch_profile(
         result.error = tx.error or "Profile apply failed before launch without a detailed error"
         return result
 
-    try:
-        target = resolve_launch_target(profile_id=actual_profile_id, launch_path=launch_path)
-    except (LaunchTargetNotFoundError, ProfileLaunchError) as e:
-        result.error = str(e)
-        if restore_on_exit and tx.backup_id:
-            _restore_launch_backup(result, backup_dir, tx.backup_id)
-        return result
+    if actual_profile_id != requested_profile_id:
+        try:
+            target = resolve_launch_target(profile_id=actual_profile_id, launch_path=launch_path)
+        except (LaunchTargetNotFoundError, ProfileLaunchError) as e:
+            result.error = str(e)
+            if restore_on_exit and tx.backup_id:
+                _restore_launch_backup(result, backup_dir, tx.backup_id)
+            return result
 
     result.target = target
     result.warnings.extend(target.warnings)

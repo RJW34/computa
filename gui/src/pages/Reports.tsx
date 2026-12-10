@@ -1,10 +1,11 @@
 import * as React from 'react';
+import ReactMarkdown from 'react-markdown';
 import { Header } from '@/components/Header';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { GameMark, gameArtVars, getGameArt } from '@/components/GameMark';
-import { Copy, FileText } from 'lucide-react';
+import { Check, Copy, FileText } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import * as api from '@/lib/api';
 
@@ -14,6 +15,9 @@ export function Reports() {
   const [reportContent, setReportContent] = React.useState<string>('');
   const [reportLoading, setReportLoading] = React.useState(false);
   const [reportError, setReportError] = React.useState<string | null>(null);
+  const [copied, setCopied] = React.useState(false);
+  const loadSeq = React.useRef(0);
+  const copyTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (profiles.length === 0) {
@@ -23,38 +27,65 @@ export function Reports() {
 
   React.useEffect(() => {
     if (selectedProfile === null && profiles.length > 0) {
-      const preferredProfile = activeProfile && profiles.some((p) => p.id === activeProfile)
-        ? activeProfile
-        : profiles[0].id;
+      const preferredProfile =
+        activeProfile && profiles.some((p) => p.id === activeProfile)
+          ? activeProfile
+          : profiles[0].id;
       setSelectedProfile(preferredProfile);
     }
   }, [activeProfile, profiles, selectedProfile]);
 
   React.useEffect(() => {
-    const loadReport = async () => {
-      if (!selectedProfile) {
-        return;
-      }
+    if (!selectedProfile) {
+      return;
+    }
 
-      setReportLoading(true);
-      setReportError(null);
-      try {
-        const report = await api.getReport(selectedProfile);
+    const seq = ++loadSeq.current;
+    let cancelled = false;
+    setReportLoading(true);
+    setReportError(null);
+
+    void api
+      .getReport(selectedProfile)
+      .then((report) => {
+        if (cancelled || seq !== loadSeq.current) return;
         setReportContent(report.content);
-      } catch (error) {
+      })
+      .catch((error) => {
+        if (cancelled || seq !== loadSeq.current) return;
         setReportError(error instanceof Error ? error.message : 'Failed to load report');
         setReportContent('');
-      } finally {
-        setReportLoading(false);
-      }
-    };
+      })
+      .finally(() => {
+        if (!cancelled && seq === loadSeq.current) {
+          setReportLoading(false);
+        }
+      });
 
-    void loadReport();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedProfile]);
 
-  const handleCopy = () => {
-    if (reportContent) {
-      void navigator.clipboard.writeText(reportContent);
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    if (!reportContent) return;
+    try {
+      await navigator.clipboard.writeText(reportContent);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
     }
   };
 
@@ -118,24 +149,39 @@ export function Reports() {
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-semibold text-lg flex items-center gap-2">
                 <FileText className="h-5 w-5 text-primary" />
-                {selectedProfileName ? `${selectedProfileName} - In-Game Settings` : 'In-Game Settings'}
+                {selectedProfileName
+                  ? `${selectedProfileName} - In-Game Settings`
+                  : 'In-Game Settings'}
               </h3>
             </div>
 
-            <div className="prose prose-sm dark:prose-invert max-w-none">
-              <div className="bg-muted p-4 rounded-md font-mono text-sm whitespace-pre-wrap">
-                {reportLoading
-                  ? 'Loading report...'
-                  : reportError
-                    ? `Failed to load report: ${reportError}`
-                    : reportContent || 'No report available.'}
-              </div>
+            <div className="prose prose-sm dark:prose-invert max-w-none bg-muted/60 p-4 rounded-md">
+              {reportLoading ? (
+                <p className="font-mono text-sm">Loading report...</p>
+              ) : reportError ? (
+                <p className="font-mono text-sm text-destructive">
+                  Failed to load report: {reportError}
+                </p>
+              ) : reportContent ? (
+                <ReactMarkdown>{reportContent}</ReactMarkdown>
+              ) : (
+                <p className="font-mono text-sm">No report available.</p>
+              )}
             </div>
 
             <div className="flex gap-2 mt-4">
-              <Button variant="outline" onClick={handleCopy} disabled={!reportContent}>
-                <Copy className="h-4 w-4 mr-2" />
-                Copy to Clipboard
+              <Button variant="outline" onClick={() => void handleCopy()} disabled={!reportContent}>
+                {copied ? (
+                  <>
+                    <Check className="h-4 w-4 mr-2 text-success" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4 mr-2" />
+                    Copy to Clipboard
+                  </>
+                )}
               </Button>
             </div>
           </CardContent>

@@ -8,16 +8,19 @@ affinity masks via PowerShell and AppCompatFlags registry entries.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import logging
 import subprocess
 import winreg
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from abso.core.exceptions import RegistryWriteError
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
-from abso.utils.validation import validate_executable_name
+from abso.utils.proc import no_window_creationflags
+from abso.utils.validation import validate_executable_name, validate_executable_path
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +211,15 @@ class CpuAffinityHandler(SettingsHandler):
 
         for exe in target_exes:
             try:
-                validate_executable_name(exe)
+                if "\\" in exe or "/" in exe or ":" in exe:
+                    validate_executable_path(exe)
+                else:
+                    validate_executable_name(exe)
+                    logger.warning(
+                        "AppCompatFlags\\Layers expects full executable paths; "
+                        "bare name %r may be ignored by Windows",
+                        exe,
+                    )
             except Exception as exc:
                 errors.append(f"{exe}: invalid name -- {exc}")
                 continue
@@ -350,29 +361,56 @@ class CpuAffinityHandler(SettingsHandler):
         topology.total_physical = self._estimate_physical_cores(topology)
 
         # -- Classify P-cores vs E-cores ----------------------------------
-        # On hybrid CPUs the P-cores report a noticeably higher ~MHz than
-        # E-cores.  We cluster by frequency: the group with the highest
-        # frequency is labelled P, the rest E.
-        unique_freqs = sorted(set(core_freqs.values()), reverse=True)
+        # Prefer Windows GetSystemCpuSetInformation (EfficiencyClass) when
+        # available: Intel 12th-15th gen hybrid CPUs report identical nominal
+        # ~MHz across all cores in the registry, making ~MHz clustering miss
+        # hybrid topologies completely.
+        classified_from_os = False
+        try:
+            from abso.core.cpu_sets import get_partition
 
-        if len(unique_freqs) >= 2:
-            # Multiple distinct frequencies detected -- likely hybrid.
-            max_freq = unique_freqs[0]
-            # Allow a small tolerance (50 MHz) for turbo-boost jitter when
-            # deciding whether a core belongs to the "fast" group.
-            freq_threshold = max_freq - 50
+            partition = get_partition()
+            if partition and partition.fast_ids and partition.background_ids:
+                # Map CpuSet logical indices if they match our detected cores.
+                fast_indices = sorted(
+                    c.logical_index
+                    for c in getattr(partition, "all_cores", ())
+                    if c.cpu_set_id in set(partition.fast_ids)
+                )
+                bg_indices = sorted(
+                    c.logical_index
+                    for c in getattr(partition, "all_cores", ())
+                    if c.cpu_set_id in set(partition.background_ids)
+                )
+                if fast_indices and bg_indices:
+                    topology.p_cores = fast_indices
+                    topology.e_cores = bg_indices
+                    topology.is_hybrid = True
+                    classified_from_os = True
+        except Exception:
+            logger.debug("OS CPU-set hybrid topology probe unavailable; falling back to ~MHz")
 
-            for core_id, mhz in sorted(core_freqs.items()):
-                if mhz >= freq_threshold:
-                    topology.p_cores.append(core_id)
-                else:
-                    topology.e_cores.append(core_id)
+        if not classified_from_os:
+            unique_freqs = sorted(set(core_freqs.values()), reverse=True)
 
-            topology.is_hybrid = len(topology.e_cores) > 0
-        else:
-            # All cores at the same frequency -- not hybrid.
-            topology.p_cores = sorted(core_freqs.keys())
-            topology.is_hybrid = False
+            if len(unique_freqs) >= 2:
+                # Multiple distinct frequencies detected -- likely hybrid.
+                max_freq = unique_freqs[0]
+                # Allow a small tolerance (50 MHz) for turbo-boost jitter when
+                # deciding whether a core belongs to the "fast" group.
+                freq_threshold = max_freq - 50
+
+                for core_id, mhz in sorted(core_freqs.items()):
+                    if mhz >= freq_threshold:
+                        topology.p_cores.append(core_id)
+                    else:
+                        topology.e_cores.append(core_id)
+
+                topology.is_hybrid = len(topology.e_cores) > 0
+            else:
+                # All cores at the same frequency -- not hybrid.
+                topology.p_cores = sorted(core_freqs.keys())
+                topology.is_hybrid = False
 
         # Refine architecture hint based on vendor.
         topology.architecture = self._refine_architecture(topology)
@@ -680,19 +718,53 @@ class CpuAffinityHandler(SettingsHandler):
     def _set_running_process_affinity(self, exe_name: str, mask: int) -> None:
         """Set affinity on currently running instances of *exe_name*.
 
-        Uses PowerShell to locate and update the ``ProcessorAffinity``
-        property.  Failures are logged but not raised -- the process
-        may not be running and that is fine.
+        Uses Win32 ``SetProcessAffinityMask`` with unsigned ``c_size_t``
+        (``DWORD_PTR``) so 64-logical-processor masks never overflow signed
+        ``[IntPtr]`` in PowerShell. Failures are logged but not raised.
         """
-        process_name = exe_name.replace(".exe", "").replace(".EXE", "")
-        # Escape single quotes to prevent PowerShell injection.
-        process_name = process_name.replace("'", "''")
+        image_name = Path(exe_name).name.lower()
+        if not image_name.endswith(".exe"):
+            image_name = f"{image_name}.exe"
 
+        try:
+            from abso.core.cpu_balancer import enumerate_processes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+            kernel32.SetProcessAffinityMask.restype = ctypes.c_bool
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_bool
+
+            PROCESS_SET_INFORMATION = 0x0200
+            for pid, proc_image, _ppid in enumerate_processes():
+                if proc_image.lower() != image_name:
+                    continue
+                handle = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
+                if not handle:
+                    continue
+                try:
+                    if kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(mask)):
+                        logger.debug(
+                            "Set live affinity for running %s (pid=%d) to 0x%X",
+                            image_name,
+                            pid,
+                            mask,
+                        )
+                finally:
+                    kernel32.CloseHandle(handle)
+            return
+        except Exception as exc:
+            logger.debug("Win32 live affinity failed for %s (%s); falling back", exe_name, exc)
+
+        process_name = Path(exe_name).stem.replace("'", "''")
         ps_script = (
             f"$procs = Get-Process -Name '{process_name}' "
             f"-ErrorAction SilentlyContinue; "
             f"foreach ($p in $procs) {{ "
-            f"try {{ $p.ProcessorAffinity = [IntPtr]{mask} }} "
+            f"try {{ $p.ProcessorAffinity = [IntPtr][BitConverter]::ToInt64("
+            f"[BitConverter]::GetBytes([UInt64]{int(mask)}), 0) }} "
             f"catch {{}} }}"
         )
 
@@ -701,6 +773,7 @@ class CpuAffinityHandler(SettingsHandler):
                 ["powershell", "-NoProfile", "-Command", ps_script],
                 capture_output=True,
                 timeout=5,
+                creationflags=no_window_creationflags(),
             )
             logger.debug(
                 "Set live affinity for running %s to 0x%X", exe_name, mask

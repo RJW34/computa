@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from abso.utils.atomic_io import atomic_write_text
+
 INI_ASSIGNMENT_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)\s*$")
 INI_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 
@@ -33,9 +35,8 @@ def read_config_text(path: Path) -> str:
 
 
 def write_config_text(path: Path, content: str) -> None:
-    """Write UTF-8 config text without newline translation."""
-    with path.open("w", encoding="utf-8", newline="") as stream:
-        stream.write(content)
+    """Write UTF-8 config text atomically without newline translation."""
+    atomic_write_text(path, content, encoding="utf-8", newline="")
 
 
 def validate_allowed_keys(requested_keys: set[str], allowed_keys: set[str]) -> list[str]:
@@ -86,11 +87,15 @@ def parse_ini_assignments(
 ) -> dict[str, str]:
     """Parse simple key=value INI assignments into a dictionary."""
     assignments: dict[str, str] = {}
-    bounds = find_ini_section_bounds(lines, section_name)
-    parse_lines = lines
-    if bounds is not None:
-        start, end = bounds
-        parse_lines = lines[start:end]
+    bounds = _matching_section_bounds(
+        lines,
+        section_name=section_name,
+        section_pattern=None,
+    )
+    if bounds is None:
+        return assignments
+    start, end = bounds
+    parse_lines = lines[start:end]
 
     for line in parse_lines:
         match = INI_ASSIGNMENT_RE.match(line)
@@ -127,7 +132,7 @@ def _matching_section_bounds(
     saw_section = False
 
     for index, line in enumerate(lines):
-        stripped = _line_without_ending(line).strip()
+        stripped = _line_without_ending(line).lstrip("\ufeff").strip()
         match = INI_SECTION_RE.match(stripped)
         if not match:
             continue
@@ -289,25 +294,29 @@ def apply_ini_key_patch(
     changed: set[str] = set()
     appended: set[str] = set()
 
-    bounds = find_ini_section_bounds(lines, section_name)
-    patch_start, patch_end = bounds if bounds is not None else (0, len(lines))
+    bounds = _matching_section_bounds(
+        lines,
+        section_name=section_name,
+        section_pattern=None,
+    )
+    if bounds is not None:
+        patch_start, patch_end = bounds
+        for index in range(patch_start, patch_end):
+            line = output[index]
+            match = INI_ASSIGNMENT_RE.match(line)
+            if not match:
+                continue
 
-    for index in range(patch_start, patch_end):
-        line = output[index]
-        match = INI_ASSIGNMENT_RE.match(line)
-        if not match:
-            continue
+            key = match.group(1)
+            current_value = match.group(2)
+            if key not in replacements:
+                continue
 
-        key = match.group(1)
-        current_value = match.group(2)
-        if key not in replacements:
-            continue
-
-        target_value = replacements[key]
-        seen.add(key)
-        output[index] = f"{key}={target_value}"
-        if current_value != target_value:
-            changed.add(key)
+            target_value = replacements[key]
+            seen.add(key)
+            output[index] = f"{key}={target_value}"
+            if current_value != target_value:
+                changed.add(key)
 
     if append_missing:
         missing_lines: list[str] = []
@@ -319,6 +328,9 @@ def apply_ini_key_patch(
         if missing_lines:
             if bounds is not None:
                 output[patch_end:patch_end] = missing_lines
+            elif section_name:
+                output.append(f"[{_normalize_section_name(section_name)}]")
+                output.extend(missing_lines)
             else:
                 output.extend(missing_lines)
 

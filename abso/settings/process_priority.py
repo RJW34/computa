@@ -11,6 +11,7 @@ from typing import Any
 from abso.core.exceptions import RegistryWriteError
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.proc import no_window_creationflags
 from abso.utils.validation import (
     validate_executable_name,
     validate_priority_value,
@@ -187,7 +188,17 @@ class ProcessPriorityHandler(SettingsHandler):
 
         # Also set priority on running processes (IFEO may not work with Steam/UE5)
         try:
-            self._set_running_processes_priority(cpu_priority)
+            if "processes" in settings and isinstance(settings["processes"], dict):
+                for exe, exe_settings in settings["processes"].items():
+                    exe_prio = (
+                        exe_settings.get("cpu_priority", cpu_priority)
+                        if isinstance(exe_settings, dict)
+                        else cpu_priority
+                    )
+                    if exe_prio is not None:
+                        self._set_running_processes_priority(exe_prio, executables=[exe])
+            else:
+                self._set_running_processes_priority(cpu_priority)
         except Exception as e:
             errors.append(f"Running process priority: {e}")
 
@@ -227,7 +238,7 @@ class ProcessPriorityHandler(SettingsHandler):
                             )
                             winreg.CloseKey(perf_key)
                             discovered.append(subkey_name)
-                        except FileNotFoundError:
+                        except (FileNotFoundError, PermissionError, OSError):
                             pass
                     except OSError:
                         break
@@ -495,15 +506,30 @@ class ProcessPriorityHandler(SettingsHandler):
 
         try:
             perf_options_path = f"{self.IFEO_KEY}\\{exe_name}\\PerfOptions"
-            winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, perf_options_path)
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, perf_options_path)
+            # Clean up an empty parent IFEO\{exe} key so no orphan key lingers.
+            parent_path = f"{self.IFEO_KEY}\\{exe_name}"
+            try:
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, parent_path, 0, winreg.KEY_READ
+                ) as parent_key:
+                    subkey_count, value_count, _ = winreg.QueryInfoKey(parent_key)
+                if subkey_count == 0 and value_count == 0:
+                    with contextlib.suppress(OSError):
+                        winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, parent_path)
+            except (FileNotFoundError, OSError):
+                pass
             return True
-        except FileNotFoundError:
-            return True  # Already doesn't exist
         except Exception as e:
             logger.error(f"Failed to remove process settings for {exe_name}: {e}")
             return False
 
-    def _set_running_processes_priority(self, cpu_priority: int) -> None:
+    def _set_running_processes_priority(
+        self,
+        cpu_priority: int,
+        executables: list[str] | None = None,
+    ) -> None:
         """Set priority on currently running processes matching managed executables.
 
         This is needed because IFEO registry settings may be overridden by
@@ -521,7 +547,8 @@ class ProcessPriorityHandler(SettingsHandler):
         }
         priority_name = priority_map.get(cpu_priority, "High")
 
-        for exe in self.executables:
+        target_executables = executables if executables is not None else self.executables
+        for exe in target_executables:
             # Remove .exe extension for process name matching
             process_name = exe.replace(".exe", "").replace(".EXE", "")
             # Escape single quotes to prevent PowerShell injection
@@ -544,6 +571,7 @@ class ProcessPriorityHandler(SettingsHandler):
                     ["powershell", "-NoProfile", "-Command", ps_script],
                     capture_output=True,
                     timeout=5,
+                    creationflags=no_window_creationflags(),
                 )
                 logger.debug(f"Set {priority_name} priority on running {exe} processes")
             except subprocess.TimeoutExpired:

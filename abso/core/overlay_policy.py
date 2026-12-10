@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 OVERLAY_PROCESS_MAP: dict[str, tuple[str, ...]] = {
-    "NVIDIA Share Overlay": ("NVIDIA Share.exe",),
+    "NVIDIA Share Overlay": ("NVIDIA Share.exe", "NVIDIA Overlay.exe"),
     "Steam Overlay": ("GameOverlayUI.exe",),
     "Xbox Game Bar": ("GameBar.exe",),
     "Xbox Game Bar Server": ("GameBarFTServer.exe",),

@@ -4,6 +4,7 @@ r"""Build script for computa (CLI + GUI).
 Commands:
     .\.venv\Scripts\python.exe build.py           # Build CLI only (default)
     .\.venv\Scripts\python.exe build.py cli       # Build CLI only (dist/computa/)
+    .\.venv\Scripts\python.exe build.py tray-native # Compile ComputaTray.dll + computa-tray.exe
     .\.venv\Scripts\python.exe build.py gui       # Build GUI with Tauri (requires CLI)
     .\.venv\Scripts\python.exe build.py all       # Build both CLI and GUI installer
     .\.venv\Scripts\python.exe build.py deploy    # Build CLI and deploy local runtime assets
@@ -27,7 +28,9 @@ re-extract its whole archive to %TEMP% on every single call.
 
 from __future__ import annotations
 
+import ast
 import contextlib
+import hashlib
 import os
 import shutil
 import subprocess
@@ -52,7 +55,9 @@ CLI_EXE_NAME = "computa.exe"
 # One-file build: the Tauri sidecar (which must be a single file) and the
 # portable download the release docs point users at.
 PORTABLE_EXE_NAME = "computa-portable.exe"
-TRAY_RUNTIME_EXTENSIONS = frozenset({".ico", ".json", ".mp3", ".ps1", ".vbs", ".wav"})
+TRAY_RUNTIME_EXTENSIONS = frozenset(
+    {".dll", ".exe", ".ico", ".json", ".mp3", ".ps1", ".vbs", ".wav"}
+)
 TRAY_DEPLOY_EXCLUDE_FILENAMES = frozenset({
     # Deprecated ad-hoc diagnostics used broad process killing and should not
     # ship into the installed tray runtime.
@@ -254,11 +259,32 @@ def copy_cli_to_gui() -> bool:
 
 
 def local_appdata_root() -> Path:
-    """Return the local AppData root for deploys on this machine."""
+    """Return the local AppData root for mutable user data on this machine."""
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
         return Path(local_appdata)
     return Path.home() / "AppData" / "Local"
+
+
+def default_install_root() -> Path:
+    """Return the default deploy install root (elevated %ProgramFiles%\\computa or existing legacy)."""
+    from abso.core.app_paths import app_install_dir
+
+    return app_install_dir()
+
+
+def _read_package_version() -> str:
+    """Safely parse ``__version__`` from ``abso/__version__.py`` via AST (no exec)."""
+    version_file = ROOT_DIR / "abso" / "__version__.py"
+    tree = ast.parse(version_file.read_text(encoding="utf-8"), filename=str(version_file))
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "__version__":
+                    value = ast.literal_eval(node.value)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+    raise ValueError(f"Could not locate __version__ literal in {version_file}")
 
 
 def _copy_missing_backup_dirs(source: Path, target: Path) -> int:
@@ -506,15 +532,17 @@ def _sync_gui_executable(
 
 
 def deploy_local_runtime(install_dir: Path | None = None) -> dict[str, object]:
-    """Deploy the built backend and runtime assets to LocalAppData."""
+    """Deploy the built backend and runtime assets to the install root."""
     cli_exe = cli_exe_path()
     if not cli_exe.exists():
         raise FileNotFoundError(f"CLI not found at {cli_exe}")
 
-    install_root = install_dir or (local_appdata_root() / APP_DIR_NAME)
+    install_root = install_dir or default_install_root()
+    data_root = install_dir or (local_appdata_root() / APP_DIR_NAME)
     install_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
 
-    backup_dir = install_root / "deploy-backups"
+    backup_dir = data_root / "deploy-backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -584,10 +612,10 @@ def deploy_local_runtime(install_dir: Path | None = None) -> dict[str, object]:
     config_target: Path | None = None
     config_copied = False
     if config_source.exists():
-        config_target = install_root / "abso.yaml"
+        config_target = data_root / "abso.yaml"
         config_copied = _copy_file_if_changed(config_source, config_target)
 
-    migrated_backups = _copy_missing_backup_dirs(ROOT_DIR / "backups", install_root / "backups")
+    migrated_backups = _copy_missing_backup_dirs(ROOT_DIR / "backups", data_root / "backups")
 
     return {
         "installed_exe": str(installed_exe),
@@ -728,6 +756,95 @@ def build_gui() -> bool:
     return True
 
 
+def _find_csc() -> Path | None:
+    """Locate the built-in .NET Framework 4.x C# compiler (csc.exe)."""
+    candidates = [
+        Path(os.environ.get("WINDIR", r"C:\Windows"))
+        / "Microsoft.NET"
+        / "Framework64"
+        / "v4.0.30319"
+        / "csc.exe",
+        Path(os.environ.get("WINDIR", r"C:\Windows"))
+        / "Microsoft.NET"
+        / "Framework"
+        / "v4.0.30319"
+        / "csc.exe",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    found = shutil.which("csc")
+    return Path(found) if found else None
+
+
+def build_tray_native() -> bool:
+    """Compile pre-built tray C# interop DLL and Win32 GUI-subsystem launcher."""
+    tray_dir = ROOT_DIR / "abso" / "tray"
+    native_dir = tray_dir / "native"
+    dll_src = native_dir / "ComputaTray.cs"
+    launcher_src = native_dir / "ComputaTrayLauncher.cs"
+
+    if not dll_src.is_file() or not launcher_src.is_file():
+        print("  Native tray sources not found; skipping native tray compile.")
+        return True
+
+    csc = _find_csc()
+    if csc is None:
+        print("  WARNING: csc.exe not found; tray will fall back to runtime Add-Type and VBS launcher.")
+        return True
+
+    dll_out = tray_dir / "ComputaTray.dll"
+    launcher_out = tray_dir / "computa-tray.exe"
+
+    targets = [
+        (
+            dll_src,
+            dll_out,
+            [
+                str(csc),
+                "/nologo",
+                "/target:library",
+                "/optimize+",
+                "/warn:4",
+                "/warnaserror+",
+                "/reference:System.Windows.Forms.dll",
+                "/reference:System.Drawing.dll",
+                f"/out:{dll_out}",
+                str(dll_src),
+            ],
+        ),
+        (
+            launcher_src,
+            launcher_out,
+            [
+                str(csc),
+                "/nologo",
+                "/target:winexe",
+                "/optimize+",
+                "/warn:4",
+                "/warnaserror+",
+                f"/out:{launcher_out}",
+                str(launcher_src),
+            ],
+        ),
+    ]
+
+    print("\nCompiling native tray helpers...")
+    for src, out, cmd in targets:
+        result = subprocess.run(cmd, cwd=ROOT_DIR, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            print(f"ERROR: failed compiling {src.name}:")
+            if result.stdout:
+                print(result.stdout)
+            if result.stderr:
+                print(result.stderr)
+            return False
+        size = out.stat().st_size if out.exists() else 0
+        print(f"  Built {out.name} ({size} bytes)")
+
+    return True
+
+
 def build_cli() -> bool:
     """Build the CLI with PyInstaller."""
     print("=" * 60)
@@ -735,6 +852,9 @@ def build_cli() -> bool:
     print("=" * 60)
 
     if not check_build_prerequisites():
+        return False
+
+    if not build_tray_native():
         return False
 
     clean_build()
@@ -867,6 +987,12 @@ def build_installer() -> bool:
         return False
 
     tray_source = ROOT_DIR / "abso" / "tray"
+    native_missing = (
+        not (tray_source / "ComputaTray.dll").is_file()
+        or not (tray_source / "computa-tray.exe").is_file()
+    )
+    if native_missing and not build_tray_native():
+        return False
     count = 0
     for source, relative in _installer_payload_tray_files(tray_source):
         dest = payload / relative
@@ -878,9 +1004,7 @@ def build_installer() -> bool:
         f"(themes: default only)"
     )
 
-    version_ns: dict = {}
-    exec((ROOT_DIR / "abso" / "__version__.py").read_text(encoding="utf-8"), version_ns)
-    version = version_ns["__version__"]
+    version = _read_package_version()
 
     result = subprocess.run(
         [
@@ -903,7 +1027,45 @@ def build_installer() -> bool:
     setup_exe = DIST_DIR / "computa-setup.exe"
     size_mb = setup_exe.stat().st_size / (1024 * 1024) if setup_exe.exists() else 0
     print(f"  Built {setup_exe} ({size_mb:.1f} MB)")
+    if setup_exe.exists():
+        write_release_checksums()
     return True
+
+
+def write_release_checksums(extra_paths: list[Path] | None = None) -> Path:
+    """Write dist/SHA256SUMS.txt for all present release artifacts."""
+    candidates: list[Path] = [
+        DIST_DIR / "computa-setup.exe",
+        DIST_DIR / PORTABLE_EXE_NAME,
+        ROOT_DIR / "scripts" / "install.ps1",
+    ]
+    bundle_dir = GUI_DIR / "src-tauri" / "target" / "release" / "bundle"
+    if bundle_dir.exists():
+        candidates.extend(sorted(bundle_dir.glob("msi/*.msi")))
+        candidates.extend(sorted(bundle_dir.glob("nsis/*.exe")))
+    if extra_paths:
+        candidates.extend(extra_paths)
+
+    lines: list[str] = []
+    seen_names: set[str] = set()
+    for path in candidates:
+        if not path.is_file() or path.name in seen_names:
+            continue
+        seen_names.add(path.name)
+        hasher = hashlib.sha256()
+        with path.open("rb") as fh:
+            while True:
+                chunk = fh.read(256 * 1024)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        lines.append(f"{hasher.hexdigest().lower()}  {path.name}")
+
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    out = DIST_DIR / "SHA256SUMS.txt"
+    out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    print(f"  Wrote {out} ({len(lines)} artifacts)")
+    return out
 
 
 def show_help() -> None:
@@ -917,12 +1079,12 @@ def main() -> int:
 
     if command in ["cli", ""]:
         return 0 if build_cli() else 1
+    elif command in ["tray-native", "tray_native"]:
+        return 0 if build_tray_native() else 1
     elif command == "gui":
         return 0 if build_gui() else 1
     elif command == "all":
         if not build_cli():
-            return 1
-        if not copy_cli_to_gui():
             return 1
         if not build_gui():
             return 1
@@ -933,6 +1095,9 @@ def main() -> int:
         return 0 if deploy_existing_cli() else 1
     elif command == "installer":
         return 0 if build_installer() else 1
+    elif command == "checksums":
+        write_release_checksums()
+        return 0
     elif command == "dev":
         dev_setup()
         return 0

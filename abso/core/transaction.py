@@ -337,7 +337,10 @@ class ProfileTransactionManager:
                             )
                         )
                         tx.add_checkpoint("baseline_restore", "failed", tx.error)
-                        assert rollback_backup_manager is not None and rollback_backup_id is not None
+                        if rollback_backup_manager is None or rollback_backup_id is None:
+                            raise RuntimeError(
+                                "Rollback snapshot state missing after baseline restore failure"
+                            )
                         self._rollback_to_snapshot(
                             tx, rollback_backup_manager, rollback_backup_id, tx.error
                         )
@@ -366,7 +369,10 @@ class ProfileTransactionManager:
                 logger.error(tx.error)
                 tx.add_checkpoint("baseline_restore", "failed", tx.error)
                 if baseline_restore_started:
-                    assert rollback_backup_manager is not None and rollback_backup_id is not None
+                    if rollback_backup_manager is None or rollback_backup_id is None:
+                        raise RuntimeError(
+                            "Rollback snapshot state missing after corrupted baseline restore"
+                        ) from e
                     self._rollback_to_snapshot(
                         tx, rollback_backup_manager, rollback_backup_id, tx.error
                     )
@@ -377,7 +383,10 @@ class ProfileTransactionManager:
                 logger.error(tx.error)
                 tx.add_checkpoint("baseline_restore", "failed", tx.error)
                 if baseline_restore_started:
-                    assert rollback_backup_manager is not None and rollback_backup_id is not None
+                    if rollback_backup_manager is None or rollback_backup_id is None:
+                        raise RuntimeError(
+                            "Rollback snapshot state missing after baseline restore exception"
+                        ) from e
                     self._rollback_to_snapshot(
                         tx, rollback_backup_manager, rollback_backup_id, tx.error
                     )
@@ -396,22 +405,15 @@ class ProfileTransactionManager:
                 )
                 tx.add_checkpoint("backup", "ok", f"Backup created: {tx.backup_id}")
 
-                # Auto-prune old backups (non-fatal)
-                try:
-                    cfg = get_config()
-                    pruned = backup_manager.prune(max_backups=cfg.max_backups)
-                    if pruned:
-                        tx.add_checkpoint("prune", "ok", f"Pruned {len(pruned)} old backup(s)")
-                except Exception as prune_err:
-                    logger.warning(f"Auto-prune failed (non-fatal): {prune_err}")
-                    tx.add_checkpoint("prune", "warn", f"Prune failed: {prune_err}")
-
             except Exception as e:
                 tx.state = "failed"
                 tx.error = f"Backup failed: {e}"
                 tx.add_checkpoint("backup", "failed", tx.error)
                 if baseline_restore_started:
-                    assert rollback_backup_manager is not None and rollback_backup_id is not None
+                    if rollback_backup_manager is None or rollback_backup_id is None:
+                        raise RuntimeError(
+                            "Rollback snapshot state missing after backup creation failure"
+                        ) from e
                     self._rollback_to_snapshot(
                         tx, rollback_backup_manager, rollback_backup_id, tx.error
                     )
@@ -420,6 +422,7 @@ class ProfileTransactionManager:
             tx.add_checkpoint("backup", "skipped", "Backup creation skipped")
 
         tx.state = "applying"
+        apply_crashed = False
         try:
             tx.apply_result = self.applier.apply_profile(canonical_profile_id)
             if tx.apply_result.success:
@@ -431,6 +434,7 @@ class ProfileTransactionManager:
                     tx.apply_result.error or "Profile apply failed without a detailed error",
                 )
         except Exception as e:
+            apply_crashed = True
             error = f"Profile apply crashed: {e}"
             tx.apply_result = ApplyResult(
                 success=False,
@@ -485,7 +489,11 @@ class ProfileTransactionManager:
         partial_apply_failure = (
             tx.apply_result is not None
             and not tx.apply_result.success
-            and (baseline_restore_started or bool(tx.apply_result.changed_settings))
+            and (
+                baseline_restore_started
+                or apply_crashed
+                or bool(tx.apply_result.changed_settings)
+            )
         )
 
         should_rollback = bool(
@@ -499,16 +507,15 @@ class ProfileTransactionManager:
         )
 
         if should_rollback:
-            # should_rollback above only goes True when both vars are truthy,
-            # so these asserts are no-ops at runtime but they let mypy narrow
-            # the Optional types and protect future refactors from drift.
-            assert rollback_manager is not None
-            assert rollback_target_id is not None
+            if rollback_manager is None or rollback_target_id is None:
+                raise RuntimeError("Rollback requested without a valid rollback target")
             rollback_reason = (
                 "Critical compliance failure"
                 if has_critical
                 else "Partial apply failure after baseline restore"
                 if baseline_restore_started
+                else "Profile apply crashed after potentially mutating state"
+                if apply_crashed
                 else f"Partial apply failure ({len(tx.apply_result.changed_settings)} setting(s) mutated state before failure)"
             )
             self._rollback_to_snapshot(tx, rollback_manager, rollback_target_id, rollback_reason)
@@ -518,6 +525,24 @@ class ProfileTransactionManager:
             tx.success = True
             tx.state = "committed"
             tx.add_checkpoint("commit", "ok", "Transaction committed")
+
+            # Auto-prune old backups only AFTER commit so rollback snapshots
+            # cannot be deleted before they might be needed (non-fatal).
+            if backup_manager is not None:
+                protected_ids = {
+                    bid for bid in (rollback_backup_id, tx.backup_id) if bid
+                }
+                try:
+                    cfg = get_config()
+                    pruned = backup_manager.prune(
+                        max_backups=cfg.max_backups,
+                        protected_ids=protected_ids,
+                    )
+                    if pruned:
+                        tx.add_checkpoint("prune", "ok", f"Pruned {len(pruned)} old backup(s)")
+                except Exception as prune_err:
+                    logger.warning(f"Auto-prune failed (non-fatal): {prune_err}")
+                    tx.add_checkpoint("prune", "warn", f"Prune failed: {prune_err}")
         else:
             tx.success = False
             tx.state = "failed"

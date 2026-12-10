@@ -172,5 +172,5 @@ def test_shared_janitor_preserves_capture_stack_only_in_streaming_lanes(profile)
         assert not images & CAPTURE_ALLOWED_IMAGES
     else:
         assert "obs64.exe" in images
-    assert profile.cpu_partition_policy == "full"
+    assert profile.cpu_partition_policy == "background_only"
     assert "rocketleague.exe" not in {image.lower() for image in profile.background_steer_images}
