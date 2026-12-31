@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
 import subprocess
 import winreg
 from typing import Any
@@ -34,6 +36,8 @@ class StorageSettingsHandler(SettingsHandler):
       performance over time.
     """
 
+    LOW_FREE_SPACE_THRESHOLD_PCT = 15.0
+
     def detect(self) -> dict[str, Any]:
         """Detect current storage settings."""
         short_names_raw = self._get_8dot3_raw()
@@ -48,6 +52,7 @@ class StorageSettingsHandler(SettingsHandler):
             "short_names_disabled": short_names_disabled,
             "short_names_raw": short_names_raw,
             "trim_enabled": self._get_trim_enabled(),
+            "system_drive_free_pct": self._get_system_drive_free_percent(),
         }
 
     def audit(self) -> list[Issue]:
@@ -80,6 +85,22 @@ class StorageSettingsHandler(SettingsHandler):
                 explanation=(
                     "TRIM helps SSDs maintain performance by notifying about deleted blocks. "
                     "Should be enabled for any SSD."
+                ),
+                category="storage",
+            ))
+
+        # Check system drive free space for NVMe/SSD SLC-cache headroom
+        free_pct = current.get("system_drive_free_pct")
+        if free_pct is not None and free_pct < self.LOW_FREE_SPACE_THRESHOLD_PCT:
+            issues.append(Issue(
+                title="System drive free space is low",
+                severity="warning",
+                current_value=f"{free_pct:.1f}% free",
+                optimal_value=f">= {self.LOW_FREE_SPACE_THRESHOLD_PCT:.0f}% free",
+                explanation=(
+                    "Keeping less than 15% free space on an NVMe/SSD shrinks its dynamic "
+                    "SLC write cache and increases garbage-collection overhead, which can "
+                    "cause shader-cache and asset-streaming stutters."
                 ),
                 category="storage",
             ))
@@ -196,6 +217,19 @@ class StorageSettingsHandler(SettingsHandler):
     # Private helper methods
 
     _FILESYSTEM_KEY = r"SYSTEM\CurrentControlSet\Control\FileSystem"
+
+    @staticmethod
+    def _get_system_drive_free_percent() -> float | None:
+        """Return free-space percentage on the Windows system drive, or None."""
+        drive = (os.environ.get("SYSTEMDRIVE") or "C:").rstrip("\\/") + "\\"
+        try:
+            usage = shutil.disk_usage(drive)
+        except OSError as exc:
+            logger.debug("Failed to query disk usage for %s: %s", drive, exc)
+            return None
+        if usage.total <= 0:
+            return None
+        return round((usage.free / usage.total) * 100.0, 1)
 
     @classmethod
     def _read_filesystem_dword(cls, value_name: str) -> int | None:

@@ -145,7 +145,37 @@ class PowerSettingsHandler(SettingsHandler):
                 )
             )
 
+        # Check USB selective suspend on the active power plan (only query
+        # powercfg directly when detect() returned a live plan inventory and
+        # did not already populate usb_selective_suspend).
+        usb_suspend = current.get("usb_selective_suspend")
+        if (
+            usb_suspend is None
+            and "usb_selective_suspend" not in current
+            and current.get("available_plans")
+        ):
+            usb_suspend = self._get_usb_selective_suspend()
+        if usb_suspend == 1:
+            issues.append(
+                Issue(
+                    title="USB selective suspend is enabled",
+                    severity="warning",
+                    current_value="Enabled",
+                    optimal_value="Disabled",
+                    explanation=(
+                        "USB selective suspend allows Windows to put idle USB ports into a "
+                        "low-power state, which can add wake-up latency or polling hiccups on "
+                        "high-polling mice, wireless dongles, and USB GameCube adapters."
+                    ),
+                    category="power",
+                )
+            )
+
         return issues
+
+    def _get_usb_selective_suspend(self) -> int | None:
+        """Query the active power scheme's USB selective suspend AC index."""
+        return self._get_power_setting(self.USB_SUBGROUP, self.USB_SELECTIVE_SUSPEND)
 
     def apply(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Apply power settings."""
