@@ -66,6 +66,7 @@ def _all_entries() -> list[HandlerEntry]:
     from abso.settings.cnm import CNMSettingsHandler
     from abso.settings.color import ColorProfileSettingsHandler
     from abso.settings.cpu_affinity import CpuAffinityHandler
+    from abso.settings.cs2_config_audit import CS2ConfigAuditHandler
     from abso.settings.debloat import DebloatHandler
     from abso.settings.defender_exclusions import DefenderExclusionsHandler
     from abso.settings.diablo4_config import Diablo4ConfigHandler
@@ -219,6 +220,13 @@ def _all_entries() -> list[HandlerEntry]:
             backup=False,
             notes="Audit-only: flags mice, keyboards and controllers plugged in through "
             "an external USB hub. Reads the device tree; changes nothing.",
+        ),
+        HandlerEntry(
+            CS2ConfigAuditHandler,
+            audit=True,
+            backup=False,
+            notes="Audit-only: inspects Steam userdata CS2 cs2_video.txt and convars for "
+            "heavy GPU settings and cross-account drift; never writes game configs.",
         ),
 
         # --- Profile-specific config handlers (backup-only) ---

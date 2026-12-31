@@ -96,6 +96,8 @@ def test_diagnostics_and_vbs_optin_are_audit_only():
     assert "DiagnosticsSettingsHandler" not in backup_names
     assert "VBSOptInHandler" in audit_names
     assert "VBSOptInHandler" not in backup_names
+    assert "CS2ConfigAuditHandler" in audit_names
+    assert "CS2ConfigAuditHandler" not in backup_names
 
 
 def test_compliance_critical_set_derived_from_registry():

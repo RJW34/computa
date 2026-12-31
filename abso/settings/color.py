@@ -290,9 +290,21 @@ class ColorProfileSettingsHandler(SettingsHandler):
             "digital_vibrance": self._get_digital_vibrance(),
             "color_depth_bits": color_info.get("bits_per_channel"),
             "color_encoding": color_info.get("encoding"),
+            "hdr_active": color_info.get("hdr_active"),
             "monitor_device": monitor_info.get("device_name") if monitor_info else None,
             "monitor_id": monitor_info.get("monitor_id") if monitor_info else None,
         }
+
+    _GENERIC_ICC_PROFILES: frozenset[str] = frozenset(
+        {"srgb color space profile.icm", "rswop.icm"}
+    )
+
+    @classmethod
+    def _is_hdr_calibration_profile(cls, profile_name: str | None) -> bool:
+        """Return True when an explicit non-default ICC/HDR calibration profile is set."""
+        if not profile_name:
+            return False
+        return profile_name.strip().lower() not in cls._GENERIC_ICC_PROFILES
 
     def audit(self) -> list[Issue]:
         """Audit color settings for optimization issues."""
@@ -317,7 +329,24 @@ class ColorProfileSettingsHandler(SettingsHandler):
             )
 
         icc = current.get("icc_profile")
-        if icc is None:
+        if current.get("hdr_active") is True:
+            if not self._is_hdr_calibration_profile(icc):
+                issues.append(
+                    Issue(
+                        title="No Windows HDR Calibration profile detected",
+                        severity="info",
+                        current_value=icc or "None / default",
+                        optimal_value="Calibrated HDR ICC profile (Windows HDR Calibration app)",
+                        explanation=(
+                            "Windows HDR is active without a display-specific HDR calibration "
+                            "profile. Running Microsoft's Windows HDR Calibration app provides "
+                            "accurate black-floor and peak-luminance metadata to Windows and "
+                            "HDR games (such as Overwatch 2 and Melee Unlocked)."
+                        ),
+                        category="color",
+                    )
+                )
+        elif icc is None:
             issues.append(
                 Issue(
                     title="No ICC color profile detected",
@@ -1156,6 +1185,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
         result: dict[str, Any] = {
             "bits_per_channel": None,
             "encoding": None,
+            "hdr_active": None,
         }
 
         try:
@@ -1184,6 +1214,8 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 result["encoding"] = COLOR_ENCODING_NAMES.get(
                     info.colorEncoding, f"Unknown({info.colorEncoding})"
                 )
+                # DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO bit 1 = advancedColorEnabled
+                result["hdr_active"] = bool(info.value & 0x2)
 
         except Exception as e:
             logger.debug(f"CCD color info detection failed: {e}")
