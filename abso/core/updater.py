@@ -373,21 +373,24 @@ def _harden_admin_dir_acl(directory: Path) -> None:
         from abso.utils.proc import no_window_creationflags
 
         icacls = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "icacls.exe"
-        subprocess.run(
+        completed = subprocess.run(
             [
                 str(icacls),
                 str(directory),
                 "/inheritance:r",
                 "/grant:r",
-                "SYSTEM:(OI)(CI)F",
-                "Administrators:(OI)(CI)F",
-                "Users:(OI)(CI)RX",
+                # SIDs: group names are translated on non-English Windows.
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "*S-1-5-32-545:(OI)(CI)RX",
             ],
             capture_output=True,
             timeout=10,
             check=False,
             creationflags=no_window_creationflags(),
         )
+        if completed.returncode != 0:
+            logger.warning("icacls could not harden %s (exit %s)", directory, completed.returncode)
     except Exception as exc:
         logger.debug("Could not harden ACL on %s: %s", directory, exc)
 

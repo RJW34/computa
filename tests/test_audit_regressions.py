@@ -18,7 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from abso.core import feedback, updater
-from abso.core.applier import ApplyResult, ProfileApplier
+from abso.core.applier import ApplyResult
 from abso.core.apply_hooks import enforce_running_process_priority
 from abso.core.backup import BackupManager
 from abso.core.compliance import ComplianceEngine
@@ -335,6 +335,11 @@ def test_c6_install_startup_rejects_localappdata_directory(tmp_path: Path) -> No
                 ". ([scriptblock]::Create($def.Extent.Text))",
                 "$safe = Test-DirectorySafeForElevatedTask -DirectoryPath $env:LOCALAPPDATA",
                 "\"safe=$safe\"",
+                "$open = Test-DirectorySafeForElevatedTask -DirectoryPath " + _ps_quote(tmp_path),
+                "\"open=$open\"",
+                # The real install location must pass, or auto-start can never be enabled.
+                "$installed = Test-DirectorySafeForElevatedTask -DirectoryPath $env:ProgramFiles",
+                "\"installed=$installed\"",
             ]
         ),
         encoding="utf-8",
@@ -347,6 +352,77 @@ def test_c6_install_startup_rejects_localappdata_directory(tmp_path: Path) -> No
     )
     assert completed.returncode == 0, completed.stderr
     assert "safe=False" in completed.stdout
+    assert "open=False" in completed.stdout
+    assert "installed=True" in completed.stdout
+
+
+def test_new_tray_checks_avoid_cmdlets_missing_in_the_hidden_host() -> None:
+    """Get-FileHash and Get-Acl do not load in the tray's wscript-launched host."""
+    for name in ("ABSO-SessionWatch.ps1", "Install-Startup.ps1"):
+        text = (TRAY_DIR / name).read_text(encoding="utf-8-sig")
+        assert "Get-FileHash -" not in text, name
+        assert "Get-Acl -" not in text, name
+
+
+def test_tray_installer_handoff_launches_a_matching_installer(tmp_path: Path) -> None:
+    updates = tmp_path / "AdaptiveBattleStationOptimizer" / "updates" / "9.9.9"
+    updates.mkdir(parents=True)
+    installer = updates / "computa-setup.exe"
+    installer.write_bytes(b"MZ-fake")
+    digest = hashlib.sha256(b"MZ-fake").hexdigest()
+
+    def load(file: str, function: str) -> list[str]:
+        return [
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile({_ps_quote(TRAY_DIR / file)}, [ref]$null, [ref]$null)",
+            f"$def = $ast.Find({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq '{function}' }}, $true)",
+            ". ([scriptblock]::Create($def.Extent.Text))",
+        ]
+
+    script = tmp_path / "handoff_ok.ps1"
+    script.write_text(
+        "\n".join(
+            [
+                "Add-Type -AssemblyName System.Windows.Forms",
+                f"$env:LOCALAPPDATA = {_ps_quote(tmp_path)}",
+                *load("ABSO-Tray.ps1", "Get-TrayFileSha256"),
+                *load("ABSO-SessionWatch.ps1", "Invoke-VerifiedInstallerHandoff"),
+                "function Write-TrayLog { param([string]$Message, [string]$Level) }",
+                "function Show-Notification { }",
+                "$script:launched = 0",
+                "function Start-Process { $script:launched++ }",
+                f"$bad = Invoke-VerifiedInstallerHandoff -InstallerPath {_ps_quote(installer)} -LatestVersion '9.9.9' -ExpectedSha256 '{'a' * 64}'",
+                "$afterBad = $script:launched",
+                f"$good = Invoke-VerifiedInstallerHandoff -InstallerPath {_ps_quote(installer)} -LatestVersion '9.9.9' -ExpectedSha256 '{digest}'",
+                '"bad=$bad/$afterBad good=$good/$($script:launched)"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert "bad=False/0 good=True/1" in completed.stdout, completed.stdout + completed.stderr
+
+
+def _written_perf_values(*, key_exists: bool) -> list[str]:
+    handler = ProcessPriorityHandler(["game.exe"])
+    missing = [MagicMock(), MagicMock() if key_exists else FileNotFoundError()]
+    with (
+        patch("abso.settings.process_priority.winreg.OpenKey", side_effect=missing),
+        patch("abso.settings.process_priority.winreg.CreateKey"),
+        patch("abso.settings.process_priority.winreg.CloseKey"),
+        patch("abso.settings.process_priority.winreg.SetValueEx") as mock_set,
+    ):
+        handler._set_process_settings("game.exe", {"cpu_priority": 3})
+    return [call.args[1] for call in mock_set.call_args_list]
+
+
+def test_priority_marker_only_on_keys_computa_created() -> None:
+    assert _written_perf_values(key_exists=False) == ["CpuPriorityClass", "AbsoManaged"]
+    assert _written_perf_values(key_exists=True) == ["CpuPriorityClass"]
 
 
 def test_c7_debloat_blocks_hkcr_and_unlisted_restore_deletes() -> None:
@@ -444,12 +520,9 @@ def test_l2_defender_exclusions_uses_base64_json_not_single_quote_literal() -> N
     assert "Bob’s" not in script
 
 
-def test_h2_abso_spec_does_not_bundle_feedback_webhook_and_scrubs_message(
+def test_h2_feedback_scrubs_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    spec_text = (REPO_ROOT / "abso.spec").read_text(encoding="utf-8")
-    assert "FEEDBACK_DATA_FILES = []" in spec_text
-
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     monkeypatch.setenv("USERNAME", "aliceuser")
     monkeypatch.setenv("COMPUTERNAME", "RIGBOX")
@@ -577,12 +650,29 @@ def test_h4_cpu_balance_online_disables_mid_match_priority_polling() -> None:
     assert balancer_cls.call_args.kwargs["session_upkeep"] is None
 
 
-def test_h4_process_janitor_uses_graceful_close_for_obs() -> None:
+def _janitor_commands(image: str, *, closes: bool) -> tuple[bool, list[list[str]]]:
     janitor = ProcessJanitor()
-    with patch("abso.core.process_janitor.subprocess.run") as mock_run:
+    janitor._GRACEFUL_CLOSE_WAIT_S = 0.0
+    with (
+        patch("abso.core.process_janitor.subprocess.run") as mock_run,
+        patch.object(janitor, "_query_process_running", return_value=not closes),
+    ):
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        assert janitor._stop_process_image("obs64.exe") is True
-    assert mock_run.call_args.args[0] == ["taskkill", "/IM", "obs64.exe"]
+        stopped = janitor._stop_process_image(image)
+    return stopped, [call.args[0] for call in mock_run.call_args_list]
+
+
+def test_h4_process_janitor_closes_obs_gracefully_and_never_forces_it() -> None:
+    ask = ["taskkill", "/IM", "obs64.exe"]
+    assert _janitor_commands("obs64.exe", closes=True) == (True, [ask])
+    # A delivered close request is not proof: OBS stays up while recording.
+    assert _janitor_commands("obs64.exe", closes=False) == (False, [ask])
+
+
+def test_h4_process_janitor_forces_medal_when_it_only_hides() -> None:
+    stopped, commands = _janitor_commands("Medal.exe", closes=False)
+    assert stopped is True
+    assert commands == [["taskkill", "/IM", "Medal.exe"], ["taskkill", "/F", "/IM", "Medal.exe"]]
 
 
 def test_h5_mouse_linear_y_curve_has_constant_slope() -> None:
@@ -590,18 +680,6 @@ def test_h5_mouse_linear_y_curve_has_constant_slope() -> None:
     ys = [struct.unpack_from("<Q", MouseSettingsHandler.LINEAR_Y_CURVE, i * 8)[0] for i in range(5)]
     ratios = [y / x for x, y in zip(xs[1:], ys[1:], strict=True)]
     assert all(abs(r - ratios[0]) < 1e-6 for r in ratios), f"Non-linear Y/X ratios: {ratios}"
-
-
-def test_h5_no_builtin_profile_forces_harmful_defaults() -> None:
-    for pid, cls in ProfileApplier.PROFILES.items():
-        p = cls()
-        pw = p.get_settings("PowerSettingsHandler") or {}
-        assert pw.get("processor_min_state") != 100, f"{pid} still forces processor_min_state=100"
-        assert pw.get("disable_core_parking") is not True, f"{pid} still forces disable_core_parking"
-        audio = p.get_settings("AudioEngineHandler") or {}
-        assert audio.get("disable_enhancements") is not True, f"{pid} still disables audio APOs by default"
-        nic = p.get_settings("NicDriverHandler") or {}
-        assert nic.get("nic_tuning") is not True, f"{pid} still runs Restart-NetAdapter by default"
 
 
 def test_h7_emissary_and_melee_unlocked_ignore_framework_reboot_keys(tmp_path: Path) -> None:

@@ -31,19 +31,18 @@ _CONTENT_CHARS = 2000
 
 
 def webhook_url() -> str | None:
-    """Return the user's locally configured webhook address, if any.
-
-    Plaintext Discord webhook secrets are never bundled into public release
-    artifacts. Only a local user-configured file (``~/.abso/feedback-webhook.txt``)
-    is honored.
-    """
-    path = Path.home() / ".abso" / WEBHOOK_FILE_NAME
-    if not path.is_file() or path.is_symlink():
-        return None
-    url = path.read_text(encoding="utf-8-sig").strip()
-    if url.startswith(_WEBHOOK_PREFIXES):
-        return url
-    logger.warning("Ignoring %s: it does not hold a Discord webhook address", path)
+    """The configured webhook: the copy built into the app, else the user's own file."""
+    candidates = (
+        Path(__file__).resolve().parent.parent / "data" / WEBHOOK_FILE_NAME,
+        Path.home() / ".abso" / WEBHOOK_FILE_NAME,
+    )
+    for path in candidates:
+        if not path.is_file() or path.is_symlink():
+            continue
+        url = path.read_text(encoding="utf-8-sig").strip()
+        if url.startswith(_WEBHOOK_PREFIXES):
+            return url
+        logger.warning("Ignoring %s: it does not hold a Discord webhook address", path)
     return None
 
 

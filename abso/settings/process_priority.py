@@ -485,10 +485,12 @@ class ProcessPriorityHandler(SettingsHandler):
 
             try:
                 # Create PerfOptions subkey
+                created = False
                 try:
                     perf_key = winreg.OpenKey(exe_key, "PerfOptions", 0, winreg.KEY_ALL_ACCESS)
                 except FileNotFoundError:
                     perf_key = winreg.CreateKey(exe_key, "PerfOptions")
+                    created = True
 
                 try:
                     # NOTE: GpuPriority is NOT a documented IFEO PerfOptions value.
@@ -506,7 +508,10 @@ class ProcessPriorityHandler(SettingsHandler):
                     if "page_priority" in settings and settings["page_priority"] is not None:
                         winreg.SetValueEx(perf_key, "PagePriority", 0, winreg.REG_DWORD, settings["page_priority"])
 
-                    winreg.SetValueEx(perf_key, "AbsoManaged", 0, winreg.REG_DWORD, 1)
+                    # Restore deletes marked keys, so never mark one that was
+                    # already there (set by the user or another tool).
+                    if created:
+                        winreg.SetValueEx(perf_key, "AbsoManaged", 0, winreg.REG_DWORD, 1)
 
                 finally:
                     winreg.CloseKey(perf_key)

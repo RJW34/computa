@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Security
+- The updater ignores `ABSO_UPDATE_REPO` in installed builds, checks redirects
+  before connecting, and re-checks the installer's SHA-256 right before launch.
+- Restores of services, tasks and debloat tweaks only touch computa's own list.
+- `computa launch` starts games without administrator rights.
+
+### Fixed
+- Undo works on PCs without OBS, without an NVIDIA GPU, with SDR-only monitors
+  and on non-English Windows.
+- A setting that only waits for a restart no longer triggers a rollback.
+- An audit with no issues is no longer reported as failed in the tray.
+- OBS is asked to close and never force-stopped, so a recording is not damaged.
+
 ## [1.4.2] - 2026-12-18
 
 ### Added

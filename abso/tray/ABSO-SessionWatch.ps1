@@ -1492,7 +1492,8 @@ function Invoke-VerifiedInstallerHandoff {
         }
 
         # Re-verify SHA-256 immediately before elevated launch to close TOCTOU window.
-        $actualHash = (Get-FileHash -LiteralPath $resolvedPath -Algorithm SHA256 -ErrorAction Stop).Hash
+        # Raw .NET hash: Get-FileHash does not load in the tray's hidden host.
+        $actualHash = Get-TrayFileSha256 -Path $resolvedPath
         if (-not [string]::Equals($actualHash, $ExpectedSha256, [System.StringComparison]::OrdinalIgnoreCase)) {
             Write-TrayLog "AutoUpdate: SHA-256 mismatch at handoff (expected=$ExpectedSha256 actual=$actualHash); aborting" -Level "ERROR"
             return $false

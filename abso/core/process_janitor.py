@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import time
 from dataclasses import dataclass, field
 
 from abso.core import proc_actions
@@ -562,11 +563,14 @@ class ProcessJanitor:
             return image_name.lower() in snapshot
         return self._query_process_running(image_name) is True
 
-    # Capture/recording apps must receive a graceful close (no /F) first so
-    # active MP4/MKV recordings can flush cleanly instead of corrupting files.
+    # Capture apps are asked to close first so an active recording can be saved.
     _GRACEFUL_CLOSE_FIRST: frozenset[str] = frozenset(
-        name.lower() for name in ("obs64.exe", "obs32.exe", "Medal.exe", "MedalEncoder.exe")
+        ("obs64.exe", "obs32.exe", "medal.exe", "medalencoder.exe")
     )
+    # OBS refuses to close while recording; forcing it would corrupt the file.
+    # Medal only hides to its tray icon, so it is still force-stopped.
+    _NEVER_FORCE: frozenset[str] = frozenset(("obs64.exe", "obs32.exe"))
+    _GRACEFUL_CLOSE_WAIT_S = 5.0
 
     def _stop_process_image(self, image_name: str) -> bool:
         try:
@@ -581,14 +585,18 @@ class ProcessJanitor:
                     timeout=10,
                     creationflags=no_window_creationflags(),
                 )
-                if graceful.returncode == 0:
-                    logger.info("Gracefully closed capture process image: %s", image_name)
-                    return True
-                logger.info(
-                    "Graceful close declined for capture app %s; leaving running to avoid corrupting recordings",
-                    image_name,
-                )
-                return False
+                # Exit code 0 only means the close request was delivered.
+                deadline = time.monotonic() + self._GRACEFUL_CLOSE_WAIT_S
+                while graceful.returncode == 0:
+                    if self._query_process_running(image_name) is False:
+                        logger.info("Closed capture app: %s", image_name)
+                        return True
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.25)
+                if image_name.lower() in self._NEVER_FORCE:
+                    logger.info("%s did not close; left running to protect a recording", image_name)
+                    return False
 
             completed = subprocess.run(
                 ["taskkill", "/F", "/IM", image_name],

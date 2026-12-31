@@ -291,24 +291,30 @@ function Test-DirectorySafeForElevatedTask {
         if ($localAppData -and $resolved.StartsWith($localAppData, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $false
         }
-        $acl = Get-Acl -LiteralPath $resolved -ErrorAction Stop
-        $writeMask = [System.Security.AccessControl.FileSystemRights]::Write `
-            -bor [System.Security.AccessControl.FileSystemRights]::Modify `
-            -bor [System.Security.AccessControl.FileSystemRights]::FullControl `
-            -bor [System.Security.AccessControl.FileSystemRights]::TakeOwnership `
-            -bor [System.Security.AccessControl.FileSystemRights]::ChangePermissions
-        foreach ($rule in $acl.Access) {
+        # Raw .NET: Get-Acl does not load in the tray's hidden host.
+        $dirInfo = New-Object System.IO.DirectoryInfo($resolved)
+        $acl = if ($PSVersionTable.PSEdition -eq "Core") {
+            [System.IO.FileSystemAclExtensions]::GetAccessControl($dirInfo)
+        } else { $dirInfo.GetAccessControl() }
+        # Only the bits that can change content. Write/Modify/FullControl also
+        # contain read bits, which would flag the normal Users read access.
+        $writeMask = [int]([System.Security.AccessControl.FileSystemRights]"WriteData, AppendData, WriteAttributes, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership") `
+            -bor 0x40000000 -bor 0x10000000  # GENERIC_WRITE, GENERIC_ALL
+        # SIDs, not names: group names are translated on non-English Windows.
+        $trustedSids = @(
+            "S-1-5-18",      # SYSTEM
+            "S-1-5-32-544",  # Administrators
+            "S-1-3-0",       # CREATOR OWNER
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"  # TrustedInstaller
+        )
+        foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
             if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
                 continue
             }
-            if (($rule.FileSystemRights -band $writeMask) -eq 0) {
+            if (([int]$rule.FileSystemRights -band $writeMask) -eq 0) {
                 continue
             }
-            $id = "$($rule.IdentityReference)"
-            $isAdminOrSystem = (
-                $id -match '(?i)^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators|NT SERVICE\\TrustedInstaller|CREATOR OWNER)$'
-            )
-            if (-not $isAdminOrSystem) {
+            if ($trustedSids -notcontains $rule.IdentityReference.Value) {
                 return $false
             }
         }
