@@ -741,3 +741,47 @@ def test_m2_cpu_limiter_detect_background_core_mask_uses_real_cpu_sets_api() -> 
     with patch("abso.core.cpu_sets.get_system_cpu_sets", return_value=entries):
         mask = _detect_background_core_mask()
     assert mask == ((1 << 1) | (1 << 2))
+
+
+def test_tray_reads_state_from_localappdata_when_installed_in_program_files(tmp_path: Path) -> None:
+    """The program may live in Program Files; its data never does."""
+    program_files = tmp_path / "pf"
+    (program_files / "computa" / "abso" / "tray").mkdir(parents=True)
+    data = tmp_path / "local" / "AdaptiveBattleStationOptimizer"
+    data.mkdir(parents=True)
+    (data / ".abso_state.json").write_text(
+        json.dumps({"current_profile": "test-profile", "applied_at": "2026-12-31T00:22:26"}),
+        encoding="utf-8",
+    )
+
+    def load(file: str, function: str) -> list[str]:
+        return [
+            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile({_ps_quote(TRAY_DIR / file)}, [ref]$null, [ref]$null)",
+            f"$def = $ast.Find({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq '{function}' }}, $true)",
+            ". ([scriptblock]::Create($def.Extent.Text))",
+        ]
+
+    script = tmp_path / "state_path.ps1"
+    script.write_text(
+        "\n".join(
+            [
+                f"$env:ProgramFiles = {_ps_quote(program_files)}",
+                f"$env:LOCALAPPDATA = {_ps_quote(tmp_path / 'local')}",
+                *load("ABSO-Dialogs.ps1", "Get-InstalledAppRoot"),
+                *load("ABSO-Dialogs.ps1", "Get-InstalledTrayDir"),
+                *load("ABSO-Tray.ps1", "Read-TrayBackendProfileState"),
+                "function ConvertTo-StartupTimestamp { param($Value) [datetime]$Value }",
+                "(Read-TrayBackendProfileState).current_profile",
+                "Get-InstalledTrayDir",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.stdout.split("\n")[0].strip() == "test-profile", completed.stdout + completed.stderr
+    assert completed.stdout.split("\n")[1].strip() == str(program_files / "computa" / "abso" / "tray")
