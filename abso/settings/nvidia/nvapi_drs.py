@@ -1208,7 +1208,7 @@ class DRSProfileManager:
         "triple_buffering": 0x20FDD1F9,     # OGL_TRIPLE_BUFFER_ID
 
         # Vulkan/OpenGL present method (DXGI swapchain layering for borderless VRR/HDR)
-        "vulkan_present_method": 0x20D690F8,  # OGL_DX_PRESENT_DEBUG
+        "vulkan_present_method": 0x20D690F8,  # OGL_CPL_PREFER_DXPRESENT_ID
     }
 
     # Setting value mappings
@@ -1355,12 +1355,13 @@ class DRSProfileManager:
     }
 
     VULKAN_PRESENT_METHOD_VALUES = {
-        # OGL_DX_PRESENT_DEBUG (0x20D690F8): Vulkan/OpenGL present method
-        "auto": 0x00000000,
-        "native": 0x00000001,
-        "prefer_native": 0x00000001,
-        "dxgi_swapchain": 0x00000002,
-        "prefer_layered_dxgi": 0x00000002,
+        # OGL_CPL_PREFER_DXPRESENT (0x20D690F8) in NVIDIA's NvApiDriverSettings.h:
+        # PREFER_DISABLED=0, PREFER_ENABLED=1, AUTO=2 (driver default)
+        "native": 0x00000000,
+        "prefer_native": 0x00000000,
+        "dxgi_swapchain": 0x00000001,
+        "prefer_layered_dxgi": 0x00000001,
+        "auto": 0x00000002,
     }
 
     def __init__(self):

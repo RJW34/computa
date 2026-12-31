@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +175,8 @@ class OW2ConfigHandler(SettingsHandler):
         "hdr",
     })
 
+    RECENT_TDR_DAYS = 30
+
     # Keys that must never be mutated by automation.
     PROTECTED_INI_KEYS: set[str] = {
         "MouseSensitivity",
@@ -209,8 +213,7 @@ class OW2ConfigHandler(SettingsHandler):
                 if profile_key is not None:
                     result[profile_key] = self._coerce_detected(raw_value)
 
-            # ReflexMode is read-only (never in MUTABLE_SETTINGS), surfaced so the
-            # manual in-game Reflex toggle can be confirmed.
+            # Read-only diagnostics (never in MUTABLE_SETTINGS).
             if "PhysicsQuality" in render_values:
                 result["physics_quality"] = self._coerce_detected(
                     render_values["PhysicsQuality"]
@@ -221,6 +224,8 @@ class OW2ConfigHandler(SettingsHandler):
                 result["max_tonemap_luminance"] = self._coerce_detected(
                     render_values["MaxTonemapLuminance"]
                 )
+            # ReflexMode is read-only (never in MUTABLE_SETTINGS), surfaced so the
+            # manual in-game Reflex toggle can be confirmed.
             if self.REFLEX_MODE_INI_KEY in render_values:
                 result["reflex_mode"] = self._coerce_detected(
                     render_values[self.REFLEX_MODE_INI_KEY]
@@ -276,15 +281,16 @@ class OW2ConfigHandler(SettingsHandler):
             ))
 
         last_tdr = current.get("last_tdr")
-        if last_tdr:
+        # A Unix timestamp the game never clears, so only a recent one is news.
+        if isinstance(last_tdr, int) and 0 <= time.time() - last_tdr < self.RECENT_TDR_DAYS * 86400:
             issues.append(Issue(
                 title="OW2 recorded a previous GPU driver timeout (LastTDR)",
                 severity="info",
-                current_value=f"LastTDR={last_tdr}",
+                current_value=f"Last timeout {datetime.fromtimestamp(last_tdr):%Y-%m-%d}",
                 optimal_value="No recent GPU driver resets",
                 explanation=(
-                    "Settings_v0.ini contains a LastTDR timestamp indicating Overwatch 2 "
-                    "previously experienced a GPU driver timeout/reset. If timeouts recur, "
+                    "Settings_v0.ini records that Overwatch 2 recently "
+                    "experienced a GPU driver timeout/reset. If timeouts recur, "
                     "check GPU driver stability, overclocks, or Insider display updates."
                 ),
                 category="game_config",

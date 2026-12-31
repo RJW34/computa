@@ -157,7 +157,7 @@ class CS2ConfigAuditHandler(SettingsHandler):
 
             if msaa is not None and msaa >= 4:
                 heavy.append(f"{msaa}x MSAA")
-            if ao is not None and ao >= 2:
+            if ao is not None and ao >= 3:  # 0 disabled, 2 medium, 3 high
                 heavy.append("High Ambient Occlusion")
             if particles is not None and particles >= 2:
                 heavy.append("High Particle Detail")

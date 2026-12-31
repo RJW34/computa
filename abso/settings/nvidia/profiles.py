@@ -257,13 +257,13 @@ def get_setting_value(value: str, setting_type: str) -> int:
 
     elif setting_type == "vulkan_present_method":
         mapping = {
-            "auto": 0,
-            "native": 1,
-            "prefer_native": 1,
-            "dxgi_swapchain": 2,
-            "prefer_layered_dxgi": 2,
+            "native": 0,
+            "prefer_native": 0,
+            "dxgi_swapchain": 1,
+            "prefer_layered_dxgi": 1,
+            "auto": 2,
         }
-        return mapping.get(value.lower(), 0)
+        return mapping.get(value.lower(), 2)
 
     elif setting_type == "triple_buffering":
         mapping = {"off": 0, "on": 1}

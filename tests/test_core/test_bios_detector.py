@@ -261,6 +261,18 @@ class TestRaptorLakeMicrocodeDetection:
         assert status == "unknown"
         assert rev == 0x10
 
+    @pytest.mark.parametrize(("model", "revision"), [(186, 0x4128), (191, 0x3A)])
+    def test_models_with_other_microcode_numbering_stay_unknown(self, model, revision):
+        detector = BiosDetector()
+        values: dict[str, object] = {
+            "Update Revision": revision.to_bytes(4, "little"),
+            "Identifier": f"Intel64 Family 6 Model {model} Stepping 2",
+            "ProcessorNameString": "Intel(R) Core(TM) i5-13400F",
+        }
+        p1, p2 = _patch_reads(detector, {}, values)
+        with p1, p2:
+            assert detector.detect_cpu_microcode()[0] == "unknown"
+
     def test_recommendation_severity_scales_by_microcode_baseline(self):
         rec_mid = BiosDetector().get_recommendations(
             BiosFirmwareInfo(

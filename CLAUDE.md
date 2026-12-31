@@ -71,6 +71,8 @@ python -m abso health --json --full-verify
 python -m abso health --json --full-backups
 python -m abso apply-pending <profile> --json
 python -m abso repair-game-mode <profile> --json   # Game Mode only; no verification (tray calls it)
+python -m abso cleanup-residue [--apply] [--reset-scheduler]   # Old registry leftovers; report only without --apply (.reg backups in <data>\residue-backups)
+python -m abso sync-user-profiles [--apply] [--include-all]    # User YAML profiles vs docs/examples/user-profiles; overwrites local edits (backed up)
 python -m abso load [--json] [--game-pid N]       # Read-only: programs using the CPU, grouped and tagged; safe while a game runs, no elevation
 python -m abso restore latest      # Restore last backup
 python -m abso feedback --preview  # What a bug report would send; `feedback "text"` sends it (core/feedback.py)

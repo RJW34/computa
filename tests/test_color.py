@@ -756,7 +756,8 @@ class TestColorHandlerHdrCalibrationAudit:
         ColorProfileSettingsHandler,
         "detect",
         return_value={
-            "icc_profile": "LG_ULTRAGEAR_HDR_Calibrated.icm",
+            "icc_profile": None,
+            "hdr_icc_profile": "HDR Calibrated Profile 1.icc",
             "digital_vibrance": 50,
             "hdr_active": True,
         },

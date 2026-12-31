@@ -13,18 +13,23 @@ Older computa/ABSO versions could leave behind stale system-wide artifacts:
 This module also surfaces read-only notices for known conflicting background
 daemons (e.g., ``parsecd.exe``, ``CortexLauncherService.exe``,
 ``RazerCortex.exe``). All cleanup functions default to ``apply=False``
-(dry-run).
+(dry-run). Applying first exports every touched key to ``.reg`` files, and keeps
+anything the active profile sets on purpose.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import subprocess
 import winreg
 from collections.abc import Iterable
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from abso.core import proc_actions
+from abso.core.app_paths import app_data_dir
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +68,12 @@ KNOWN_MANAGED_EXECUTABLES: frozenset[str] = frozenset(
         "Ryujinx.exe",
     )
 )
+
+# Some profiles list browsers as executables. Their IFEO entries are not game residue.
+_NEVER_CLEAN = frozenset(
+    {"brave.exe", "chrome.exe", "firefox.exe", "msedge.exe", "msedgewebview2.exe"}
+)
+_COMPUTA_PERF_VALUES = ("CpuPriorityClass", "IoPriority", "PagePriority", "AbsoManaged")
 
 CONFLICTING_BACKGROUND_DAEMONS: dict[str, str] = {
     "parsecd.exe": (
@@ -109,7 +120,7 @@ def _known_managed_executables() -> frozenset[str]:
                     names.add(exe.strip().lower())
     except Exception as exc:  # noqa: BLE001 - best-effort enrichment
         logger.debug("Could not expand managed executables from catalog: %s", exc)
-    return frozenset(names)
+    return frozenset(names - _NEVER_CLEAN)
 
 
 def _scan_appcompat_hive(
@@ -117,6 +128,7 @@ def _scan_appcompat_hive(
     hive_label: str,
     *,
     apply: bool,
+    keep: set[str],
     changes: list[str],
     errors: list[str],
 ) -> list[dict[str, Any]]:
@@ -145,6 +157,8 @@ def _scan_appcompat_hive(
                 break
 
         for name, raw_value in values:
+            if name.rsplit("\\", 1)[-1].lower() in keep:
+                continue
             changed, cleaned = strip_affinity_shim_tokens(raw_value)
             if not changed:
                 continue
@@ -177,18 +191,22 @@ def _scan_appcompat_hive(
 
 def scan_or_clean_appcompat_shims(
     *,
+    keep_executables: Iterable[str] = (),
     apply: bool = False,
 ) -> dict[str, Any]:
     """Scan (and optionally clean) dead PROCESSORAFFINITYMASK AppCompat entries."""
     changes: list[str] = []
     errors: list[str] = []
     findings: list[dict[str, Any]] = []
+    keep = {exe.lower() for exe in keep_executables}
     for hive, label in (
         (winreg.HKEY_CURRENT_USER, "HKCU"),
         (winreg.HKEY_LOCAL_MACHINE, "HKLM"),
     ):
         findings.extend(
-            _scan_appcompat_hive(hive, label, apply=apply, changes=changes, errors=errors)
+            _scan_appcompat_hive(
+                hive, label, apply=apply, keep=keep, changes=changes, errors=errors
+            )
         )
     return {"findings": findings, "changes": changes, "errors": errors}
 
@@ -249,7 +267,13 @@ def scan_or_clean_stale_ifeo(
         )
         if apply:
             try:
-                winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, perf_path)
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, perf_path, 0, winreg.KEY_SET_VALUE
+                ) as pkey:
+                    for value_name in _COMPUTA_PERF_VALUES:
+                        with contextlib.suppress(FileNotFoundError):
+                            winreg.DeleteValue(pkey, value_name)
+                _delete_key_if_empty(winreg.HKEY_LOCAL_MACHINE, perf_path)
                 changes.append(f"Deleted stale IFEO PerfOptions for {exe}")
                 _delete_key_if_empty(winreg.HKEY_LOCAL_MACHINE, f"{IFEO_KEY}\\{exe}")
             except OSError as exc:
@@ -262,6 +286,8 @@ def scan_or_clean_legacy_system_tweaks(
     *,
     apply: bool = False,
     reset_win32_priority: bool = False,
+    keep_paging: bool = False,
+    keep_win32_priority: bool = False,
 ) -> dict[str, Any]:
     """Check (and optionally reset) DisablePagingExecutive and Win32PrioritySeparation."""
     findings: list[dict[str, Any]] = []
@@ -270,7 +296,7 @@ def scan_or_clean_legacy_system_tweaks(
 
     # 1. DisablePagingExecutive = 1 (legacy placebo tweak; Windows default is 0)
     dpe = _read_hklm_dword(MEMORY_MGMT_KEY, "DisablePagingExecutive")
-    if dpe == 1:
+    if dpe == 1 and not keep_paging:
         findings.append(
             {
                 "name": "DisablePagingExecutive",
@@ -288,7 +314,7 @@ def scan_or_clean_legacy_system_tweaks(
 
     # 2. Win32PrioritySeparation != 0x02 (Windows default)
     w32 = _read_hklm_dword(PRIORITY_CONTROL_KEY, "Win32PrioritySeparation")
-    if w32 is not None and w32 != WINDOWS_DEFAULT_WIN32_PRIORITY:
+    if w32 is not None and w32 != WINDOWS_DEFAULT_WIN32_PRIORITY and not keep_win32_priority:
         findings.append(
             {
                 "name": "Win32PrioritySeparation",
@@ -331,14 +357,58 @@ def scan_conflicting_background_daemons() -> list[dict[str, str]]:
     return found
 
 
+def _export_registry_backup() -> Path:
+    """Export every key the cleanup can touch; double-clicking a file restores it."""
+    folder = app_data_dir() / "residue-backups" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    folder.mkdir(parents=True)
+    for name, hive, key in (
+        ("layers-user", "HKCU", APPCOMPAT_LAYERS_KEY),
+        ("layers-machine", "HKLM", APPCOMPAT_LAYERS_KEY),
+        ("ifeo", "HKLM", IFEO_KEY),
+        ("priority-control", "HKLM", PRIORITY_CONTROL_KEY),
+        ("memory-management", "HKLM", MEMORY_MGMT_KEY),
+    ):
+        root = winreg.HKEY_CURRENT_USER if hive == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+        try:
+            winreg.CloseKey(winreg.OpenKey(root, key, 0, winreg.KEY_READ))
+        except FileNotFoundError:
+            continue
+        subprocess.run(
+            ["reg.exe", "export", f"{hive}\\{key}", str(folder / f"{name}.reg"), "/y"],
+            check=True,
+            capture_output=True,
+            timeout=60,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    return folder
+
+
 def run_residue_cleanup(
     *,
     apply: bool = False,
-    active_executables: Iterable[str] | None = None,
+    active_profile: Any | None = None,
     reset_win32_priority: bool = False,
 ) -> dict[str, Any]:
-    """Run all legacy residue checks and optionally apply safe cleanups."""
-    appcompat = scan_or_clean_appcompat_shims(apply=apply)
+    """Run all legacy residue checks and optionally apply safe cleanups.
+
+    Raises:
+        OSError, subprocess.SubprocessError: The backup failed; nothing was changed.
+    """
+    active_executables: list[str] = []
+    affinity: dict[str, Any] = {}
+    memory: dict[str, Any] = {}
+    registry: dict[str, Any] = {}
+    if active_profile is not None:
+        active_executables = list(active_profile.executable_hints or [])
+        affinity = active_profile.get_settings("CpuAffinityHandler") or {}
+        memory = active_profile.get_settings("MemorySettingsHandler") or {}
+        registry = active_profile.get_settings("RegistrySettingsHandler") or {}
+
+    backup = _export_registry_backup() if apply else None
+    appcompat = scan_or_clean_appcompat_shims(
+        keep_executables=active_executables if affinity.get("strategy") else (),
+        apply=apply,
+    )
     ifeo = scan_or_clean_stale_ifeo(
         active_executables=active_executables,
         apply=apply,
@@ -346,6 +416,8 @@ def run_residue_cleanup(
     legacy = scan_or_clean_legacy_system_tweaks(
         apply=apply,
         reset_win32_priority=reset_win32_priority,
+        keep_paging=memory.get("disable_paging_executive") == 1,
+        keep_win32_priority=registry.get("win32_priority_separation") is not None,
     )
     daemons = scan_conflicting_background_daemons()
 
@@ -354,6 +426,7 @@ def run_residue_cleanup(
 
     return {
         "dry_run": not apply,
+        "backup": str(backup) if backup else None,
         "appcompat_shims": appcompat["findings"],
         "stale_ifeo": ifeo["findings"],
         "legacy_tweaks": legacy["findings"],

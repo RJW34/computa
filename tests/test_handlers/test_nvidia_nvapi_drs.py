@@ -437,17 +437,17 @@ def test_apply_settings_to_app_trusts_predefined_profile_without_conflicting_own
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("auto", 0),
-        ("native", 1),
-        ("prefer_native", 1),
-        ("dxgi_swapchain", 2),
-        ("prefer_layered_dxgi", 2),
+        ("native", 0),
+        ("prefer_native", 0),
+        ("dxgi_swapchain", 1),
+        ("prefer_layered_dxgi", 1),
+        ("auto", 2),
         ("default", None),
         (None, None),
     ],
 )
-def test_resolve_vulkan_present_method_maps_to_ogl_dx_present_debug(value, expected):
-    """vulkan_present_method resolves to OGL_DX_PRESENT_DEBUG (0x20D690F8)."""
+def test_resolve_vulkan_present_method_matches_nvidia_header(value, expected):
+    """vulkan_present_method uses the OGL_CPL_PREFER_DXPRESENT values from NVIDIA's header."""
     manager = DRSProfileManager()
     assert manager._resolve_setting("vulkan_present_method", value) == (0x20D690F8, expected)
 
@@ -464,14 +464,14 @@ def test_nvidia_handler_allows_and_verifies_vulkan_present_method():
     manager = DRSProfileManager()
     failures = handler._collect_verification_failures(
         manager,
-        {"vulkan_present_method": 2},
+        {"vulkan_present_method": 1},
         {"vulkan_present_method": "dxgi_swapchain"},
     )
     assert failures == []
 
     mismatch = handler._collect_verification_failures(
         manager,
-        {"vulkan_present_method": 0},
+        {"vulkan_present_method": 2},
         {"vulkan_present_method": "dxgi_swapchain"},
     )
     assert len(mismatch) == 1

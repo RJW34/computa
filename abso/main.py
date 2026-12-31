@@ -4827,16 +4827,24 @@ def cleanup_residue_cmd(
     """Scan or clean legacy registry residue (AppCompat affinity shims, stale IFEO, legacy tweaks)."""
     from abso.core.residue_cleanup import run_residue_cleanup
 
-    active_exes: list[str] = []
     current_profile_id = get_current_profile()
-    if current_profile_id:
-        active_profile = get_profile_instances().get(current_profile_id)
-        if active_profile is not None:
-            active_exes = list(getattr(active_profile, "executable_hints", []) or [])
+    active_profile = (
+        get_profile_instances().get(current_profile_id) if current_profile_id else None
+    )
+    refusal = None
+    if apply_changes and not is_admin():
+        refusal = "Admin privileges required to clean registry residue"
+    elif apply_changes and current_profile_id and active_profile is None:
+        refusal = f"Active profile '{current_profile_id}' could not be loaded; nothing was changed"
+    if refusal:
+        if json_output:
+            json_error(refusal)
+        console.print(f"[red]Error: {refusal}[/red]")
+        sys.exit(1)
 
     result = run_residue_cleanup(
         apply=apply_changes,
-        active_executables=active_exes,
+        active_profile=active_profile,
         reset_win32_priority=reset_scheduler,
     )
 
@@ -4850,6 +4858,8 @@ def cleanup_residue_cmd(
     console.print(f"  Stale IFEO PerfOptions:   {len(result['stale_ifeo'])}")
     console.print(f"  Legacy system tweaks:     {len(result['legacy_tweaks'])}")
     console.print(f"  Conflicting daemons:      {len(result['background_daemons'])}")
+    if result["backup"]:
+        console.print(f"  Backup (.reg files):      {result['backup']}")
     for change in result["changes"]:
         console.print(f"  [green]•[/green] {change}")
     for err in result["errors"]:
@@ -4894,10 +4904,10 @@ def sync_user_profiles_cmd(
     mode = "APPLIED" if apply_changes else "DRY-RUN"
     console.print(f"[bold]User Profile Sync ({mode})[/bold]")
     console.print(f"  Up to date:       {len(result['up_to_date'])}")
-    console.print(f"  Outdated:         {len(result['outdated'])}")
+    console.print(f"  Differs:          {len(result['outdated'])}")
     console.print(f"  Missing siblings: {len(result['missing_siblings'])}")
     for name in result["outdated"]:
-        console.print(f"  [yellow]~[/yellow] Outdated: {name}")
+        console.print(f"  [yellow]~[/yellow] Differs from the shipped copy: {name}")
     for name in result["missing_siblings"]:
         console.print(f"  [cyan]+[/cyan] Missing sibling: {name}")
     if apply_changes:

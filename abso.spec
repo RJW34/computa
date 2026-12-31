@@ -92,6 +92,8 @@ a = Analysis(
         ('abso\\data\\monitor_osd.yaml', 'abso\\data'),
         ('abso\\core\\manifests\\game_detection.json', 'abso\\core\\manifests'),
         ('abso\\core\\manifests\\linter_rules.json', 'abso\\core\\manifests'),
+        # Source files for `sync-user-profiles`
+        ('docs\\examples\\user-profiles\\*.yaml', 'docs\\examples\\user-profiles'),
     ] + TRAY_DATA_FILES + TRAY_THEME_DATA_FILES + FEEDBACK_DATA_FILES,
     hiddenimports=[
         'win32gui', 'win32process', 'win32security', 'pynvml', 'abso.core.vrr',
@@ -118,6 +120,8 @@ a = Analysis(
         # Boot-time auto-updater (imported lazily inside `computa update`).
         'abso.core.updater',
         'abso.core.feedback',
+        'abso.core.residue_cleanup',
+        'abso.profiles.user_profile_sync',
     ],
     hookspath=[],
     hooksconfig={},

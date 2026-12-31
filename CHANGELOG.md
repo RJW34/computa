@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Audit checks: XMP off (read from the memory part number), Intel 13th/14th-gen
+  microcode older than 0x12F, NIC power saving, USB selective suspend, pointer
+  speed, low system drive space, CS2 video and network settings, Overwatch 2
+  physics and recent GPU timeouts, missing Windows HDR calibration, and Brawl
+  Online and Melee Unlocked settings.
+- `vulkan_present_method` NVIDIA setting (Vulkan/OpenGL through a DXGI swapchain).
+- `cleanup-residue` finds leftover registry entries from older versions. It only
+  reports unless given `--apply`, which saves `.reg` backups first and keeps what
+  the active profile sets.
+- `sync-user-profiles` compares installed example profiles with the shipped ones;
+  `--apply` backs up and updates them.
+
 ### Security
 - The updater ignores `ABSO_UPDATE_REPO` in installed builds, checks redirects
   before connecting, and re-checks the installer's SHA-256 right before launch.

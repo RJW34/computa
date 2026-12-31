@@ -70,9 +70,11 @@ _DDR4_VALID_NON_HUNDRED_SPEEDS: frozenset[int] = frozenset(
     {2666, 2933, 3333, 3466, 3733, 3866, 4133, 4266, 4533, 4666, 5066, 5333}
 )
 
-# Intel 13th/14th-gen Raptor Lake desktop/HX CPU microcode tracking.
+# Intel 13th/14th-gen Raptor Lake desktop/HX CPU microcode tracking. Model 183
+# only: mobile (186) and the Alder Lake-derived parts (191) number their microcode
+# differently (0x41xx and 0x3x), so 0x12F means nothing there.
 _CENTRAL_PROCESSOR_0_KEY = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-_RAPTOR_LAKE_DESKTOP_MODELS: frozenset[int] = frozenset({183, 186, 191})
+_RAPTOR_LAKE_AFFECTED_MODEL = 183
 _RAPTOR_LAKE_BASELINE_MICROCODE_REV = 0x129
 _RAPTOR_LAKE_SAFE_MICROCODE_REV = 0x12F
 _CPU_FAMILY_MODEL_RE = re.compile(r"Family\s+(\d+)\s+Model\s+(\d+)", re.IGNORECASE)
@@ -494,8 +496,8 @@ class BiosDetector:
 
         Reads ``Update Revision``, ``Identifier``, and ``ProcessorNameString``
         from ``HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0``.
-        Only Intel Family 6 desktop/HX Raptor Lake models (183, 186, 191) are
-        classified against the ``0x12F`` Vmin-shift mitigation threshold.
+        Only Intel Family 6 Model 183 is classified against the ``0x12F``
+        Vmin-shift mitigation threshold.
         """
         raw_rev = self._read_reg_value(
             winreg.HKEY_LOCAL_MACHINE,
@@ -525,7 +527,7 @@ class BiosDetector:
 
         family = int(match.group(1))
         model = int(match.group(2))
-        if family != 6 or model not in _RAPTOR_LAKE_DESKTOP_MODELS or revision is None:
+        if family != 6 or model != _RAPTOR_LAKE_AFFECTED_MODEL or revision is None:
             return ("unknown", revision, model_name)
 
         status: Literal["current", "outdated"] = (

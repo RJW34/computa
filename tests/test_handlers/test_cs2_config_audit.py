@@ -39,7 +39,7 @@ def test_audit_flags_heavy_1440p_gpu_settings_legacy_rate_and_cross_account_drif
             '\t"setting.defaultres"\t\t"2560"',
             '\t"setting.defaultresheight"\t\t"1440"',
             '\t"setting.msaa_samples"\t\t"4"',
-            '\t"setting.videocfg_ao_detail"\t\t"2"',
+            '\t"setting.videocfg_ao_detail"\t\t"3"',
             '\t"setting.videocfg_particle_detail"\t\t"2"',
             '\t"setting.shaderquality"\t\t"1"',
             '\t"setting.videocfg_hdr_detail"\t\t"-1"',

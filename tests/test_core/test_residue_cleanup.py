@@ -140,3 +140,45 @@ def test_stale_ifeo_skips_active_profile_and_unmanaged_executables() -> None:
         )
 
     assert [f["executable"] for f in result["findings"]] == ["cs2.exe"]
+
+
+def test_apply_backs_up_first_and_keeps_what_the_active_profile_sets(tmp_path) -> None:
+    settings = {
+        "CpuAffinityHandler": {"strategy": "p_cores_only"},
+        "MemorySettingsHandler": {"disable_paging_executive": 1},
+        "RegistrySettingsHandler": {"win32_priority_separation": 0x2A},
+    }
+    profile = MagicMock(executable_hints=["Game.exe"])
+    profile.get_settings.side_effect = settings.get
+    empty = {"findings": [], "changes": [], "errors": []}
+    with (
+        patch.object(residue_cleanup, "_export_registry_backup", return_value=tmp_path) as backup,
+        patch.object(residue_cleanup, "scan_or_clean_appcompat_shims", return_value=empty) as shims,
+        patch.object(residue_cleanup, "scan_or_clean_stale_ifeo", return_value=empty) as ifeo,
+        patch.object(residue_cleanup, "_read_hklm_dword", return_value=1),
+        patch.object(residue_cleanup, "_write_hklm_dword") as write,
+        patch.object(residue_cleanup, "scan_conflicting_background_daemons", return_value=[]),
+    ):
+        result = run_residue_cleanup(apply=True, active_profile=profile, reset_win32_priority=True)
+
+    backup.assert_called_once()
+    assert result["backup"] == str(tmp_path)
+    assert shims.call_args.kwargs["keep_executables"] == ["Game.exe"]
+    assert ifeo.call_args.kwargs["active_executables"] == ["Game.exe"]
+    write.assert_not_called()
+
+
+def test_failed_backup_changes_nothing() -> None:
+    with (
+        patch.object(residue_cleanup, "_export_registry_backup", side_effect=OSError("disk full")),
+        patch.object(residue_cleanup, "scan_or_clean_appcompat_shims") as shims,
+        pytest.raises(OSError),
+    ):
+        run_residue_cleanup(apply=True)
+    shims.assert_not_called()
+
+
+def test_browsers_are_never_treated_as_managed_games() -> None:
+    managed = residue_cleanup._known_managed_executables()
+    assert "cs2.exe" in managed
+    assert not managed & {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"}

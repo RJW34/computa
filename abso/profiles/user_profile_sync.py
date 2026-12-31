@@ -16,6 +16,7 @@ never touched.
 from __future__ import annotations
 
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -131,7 +132,7 @@ def sync_user_profile_examples(
             if apply:
                 bkp_dir.mkdir(parents=True, exist_ok=True)
                 backup_path = bkp_dir / f"{target_path.stem}.{timestamp}.yaml"
-                atomic_write_text(backup_path, current_text)
+                shutil.copy2(target_path, backup_path)
                 backups.append(str(backup_path))
                 atomic_write_text(target_path, example_text)
                 updated.append(example_path.name)

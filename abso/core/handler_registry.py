@@ -229,11 +229,12 @@ def _all_entries() -> list[HandlerEntry]:
             "heavy GPU settings and cross-account drift; never writes game configs.",
         ),
 
-        # --- Profile-specific config handlers (backup-only) ---
+        # --- Profile-specific config handlers. Audited only where audit() holds
+        # for every profile and stays quiet when the game is not installed. ---
         HandlerEntry(Diablo4ConfigHandler, audit=False, backup=True, native_game_config=True),
         HandlerEntry(
             BrawlOnlineConfigHandler,
-            audit=False,
+            audit=True,
             backup=True,
             native_game_config=True,
             notes="Brawl Online's bundled Dolphin; apply and restore refuse while Dolphin.exe runs "
@@ -252,13 +253,13 @@ def _all_entries() -> list[HandlerEntry]:
         HandlerEntry(MarvelRivalsConfigHandler, audit=False, backup=True, native_game_config=True),
         HandlerEntry(
             MeleeUnlockedConfigHandler,
-            audit=False,
+            audit=True,
             backup=True,
             native_game_config=True,
             notes="Only the fps line of port-settings.ini; apply and restore refuse while "
             "the game runs because it rewrites the file on exit.",
         ),
-        HandlerEntry(OW2ConfigHandler, audit=False, backup=True, native_game_config=True),
+        HandlerEntry(OW2ConfigHandler, audit=True, backup=True, native_game_config=True),
         HandlerEntry(Rivals2ConfigHandler, audit=False, backup=True, native_game_config=True),
         HandlerEntry(NvidiaNotificationHandler, audit=False, backup=True),
         HandlerEntry(OBSSettingsHandler, audit=False, backup=True),
@@ -266,7 +267,7 @@ def _all_entries() -> list[HandlerEntry]:
         HandlerEntry(CNMSettingsHandler, audit=False, backup=True),
         HandlerEntry(
             ColorProfileSettingsHandler,
-            audit=False,
+            audit=True,
             backup=True,
             notes="restore_guarantee='partial': ICMProfile list round-trips, but "
             "digital vibrance depends on NVAPI/display availability.",
