@@ -35,19 +35,26 @@ metadata:
 settings:
   WindowsSettingsHandler:
     max_refresh_rate: true
+    windowed_optimizations: true
+    vrr_optimize: true
   NvidiaSettingsHandler:
     profile_name: "Dolphin"
     # No low_latency_mode: Emissary draws with Vulkan or Direct3D 12, which ignore the
     # driver setting, and computa can only write half of it (see low_latency_native_settings).
+    # global_vrr_mode uses fullscreen_and_windowed + dxgi_swapchain so Emissary's
+    # borderless Vulkan path can actually engage G-SYNC alongside Dolphin.
     vsync: "on"
     vsync_tear_control: "disable"
     vrr_app_override: "allow"
-    global_vrr_mode: "fullscreen_only"
+    global_vrr_mode: "fullscreen_and_windowed"
     power_management: "prefer_max_performance"
     shader_cache: "on"
     threaded_optimization: "off"
     max_frame_rate: "off"
     triple_buffering: "off"
+    vulkan_present_method: "dxgi_swapchain"
+  GraphicsSettingsHandler:
+    disable_global_fso: false
   RegistrySettingsHandler:
     fullscreen_optimizations:
       Dolphin.exe: false
@@ -82,7 +89,11 @@ in_game_settings:
   - category: "Dolphin Graphics > General"
     setting: "Fullscreen"
     value: "On, with Dolphin's own Fullscreen option, not Borderless"
-    reason: "G-SYNC engages in fullscreen on this lane (global VRR is fullscreen only)"
+    reason: "Dolphin uses its fullscreen path while Emissary uses borderless VRR through the DXGI swapchain"
+  - category: "Emissary > F10 > Graphics"
+    setting: "Frame rate / Display mode / V-Sync"
+    value: "180 or 240 FPS / Borderless / Auto (display mode and V-Sync written by computa)"
+    reason: "Borderless + NVIDIA DXGI swapchain layering lets Emissary engage G-SYNC under 300 Hz"
   - category: "Dolphin Graphics > General"
     setting: "Shader Compilation"
     value: "Hybrid Ubershaders (written by computa)"

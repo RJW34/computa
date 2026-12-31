@@ -431,3 +431,48 @@ def test_apply_settings_to_app_trusts_predefined_profile_without_conflicting_own
     assert result["app_binding_safe"] is True
     assert result["app_binding_state"] == "predefined_profile_trusted"
     assert result["settings_applied"]["vsync"] == "on"
+
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("auto", 0),
+        ("native", 1),
+        ("prefer_native", 1),
+        ("dxgi_swapchain", 2),
+        ("prefer_layered_dxgi", 2),
+        ("default", None),
+        (None, None),
+    ],
+)
+def test_resolve_vulkan_present_method_maps_to_ogl_dx_present_debug(value, expected):
+    """vulkan_present_method resolves to OGL_DX_PRESENT_DEBUG (0x20D690F8)."""
+    manager = DRSProfileManager()
+    assert manager._resolve_setting("vulkan_present_method", value) == (0x20D690F8, expected)
+
+
+def test_nvidia_handler_allows_and_verifies_vulkan_present_method():
+    from abso.settings.nvidia import NvidiaSettingsHandler
+
+    handler = NvidiaSettingsHandler()
+    resolved = handler._resolve_requested_nvidia_settings(
+        {"vulkan_present_method": "dxgi_swapchain", "vsync": "on"}
+    )
+    assert resolved["vulkan_present_method"] == "dxgi_swapchain"
+
+    manager = DRSProfileManager()
+    failures = handler._collect_verification_failures(
+        manager,
+        {"vulkan_present_method": 2},
+        {"vulkan_present_method": "dxgi_swapchain"},
+    )
+    assert failures == []
+
+    mismatch = handler._collect_verification_failures(
+        manager,
+        {"vulkan_present_method": 0},
+        {"vulkan_present_method": "dxgi_swapchain"},
+    )
+    assert len(mismatch) == 1
+    assert "vulkan_present_method" in mismatch[0]

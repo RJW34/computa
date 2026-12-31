@@ -152,3 +152,31 @@ def test_example_streaming_profile_keeps_capture_tools_alive() -> None:
     assert profile.get_settings("BrawlOnlineConfigHandler")["borderless_fullscreen"] == "True"
     assert profile.cpu_partition_policy == "background_only"
     assert "obs64.exe" in {image.lower() for image in profile.background_steer_images}
+
+
+def test_audit_flags_missing_gfx_backend_in_dolphin_ini(brawl: Path) -> None:
+    issues = BrawlOnlineConfigHandler().audit()
+    assert len(issues) == 1
+    assert issues[0].severity == "info"
+    assert "video backend" in issues[0].title.lower()
+
+
+def test_audit_quiet_when_gfx_backend_is_configured(brawl: Path) -> None:
+    dolphin_ini = brawl / "Dolphin.ini"
+    dolphin_ini.write_text(
+        dolphin_ini.read_text(encoding="utf-8") + "GFXBackend = Vulkan\n",
+        encoding="utf-8",
+    )
+    assert BrawlOnlineConfigHandler().audit() == []
+
+
+def test_gsync_example_lanes_enable_windowed_vrr_and_dxgi_swapchain() -> None:
+    profiles = YAMLProfileLoader().load_directory(EXAMPLES)
+    for profile_id in ("brawl-online-gsync", "brawl-online-gsync-hdr-capture"):
+        profile = profiles[profile_id].profile_class()
+        nvidia = profile.get_settings("NvidiaSettingsHandler")
+        windows = profile.get_settings("WindowsSettingsHandler")
+        assert nvidia["global_vrr_mode"] == "fullscreen_and_windowed"
+        assert nvidia["vulkan_present_method"] == "dxgi_swapchain"
+        assert windows["windowed_optimizations"] is True
+        assert windows["vrr_optimize"] is True

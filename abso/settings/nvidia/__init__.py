@@ -62,6 +62,7 @@ VERIFICATION_SETTING_IDS = {
     "threaded_optimization": 0x20C1221E,
     "shader_cache": 0x00198FFF,
     "triple_buffering": 0x20FDD1F9,
+    "vulkan_present_method": 0x20D690F8,
 }
 
 
@@ -169,6 +170,7 @@ class NvidiaSettingsHandler(SettingsHandler):
             "vrr_app_override",
             "vsync_tear_control",
             "vsync_vrr_control",
+            "vulkan_present_method",
         )
 
     def _extract_requested_settings(
@@ -973,6 +975,7 @@ class NvidiaSettingsHandler(SettingsHandler):
             "vrr_app_override",
             "vsync_tear_control",
             "vsync_vrr_control",
+            "vulkan_present_method",
         )
         if preset_name and preset_name in NVIDIA_PRESETS:
             preset = NVIDIA_PRESETS[preset_name]

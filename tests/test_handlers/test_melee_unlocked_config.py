@@ -150,3 +150,27 @@ def test_default_path_honours_install_dir_override(tmp_path: Path, monkeypatch) 
     monkeypatch.delenv(module.INSTALL_DIR_ENV)
     monkeypatch.setenv("SYSTEMDRIVE", "E:")
     assert module.default_settings_path() == Path("E:\\Games\\MeleeUnlocked\\port-settings.ini")
+
+
+def test_audit_flags_conservative_audio_buffer_and_non_d3d12_or_disabled_reflex(tmp_path: Path) -> None:
+    path = tmp_path / "port-settings.ini"
+    path.write_text(
+        "fps -1\r\nbackend vulkan\r\nreflex 0\r\naudio_buffer_ms 30\r\n",
+        encoding="utf-8",
+    )
+
+    issues = MeleeUnlockedConfigHandler(path).audit()
+    titles = [i.title.lower() for i in issues]
+    assert any("audio buffer" in t for t in titles)
+    assert any("direct3d 12" in t for t in titles)
+    assert any("reflex" in t for t in titles)
+
+
+def test_audit_quiet_when_d3d12_reflex_and_low_audio_buffer_configured(tmp_path: Path) -> None:
+    path = tmp_path / "port-settings.ini"
+    path.write_text(
+        "fps -1\r\nbackend d3d12\r\nreflex 2\r\naudio_buffer_ms 12\r\n",
+        encoding="utf-8",
+    )
+
+    assert MeleeUnlockedConfigHandler(path).audit() == []
