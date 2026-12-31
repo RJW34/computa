@@ -508,9 +508,39 @@ class NetworkSettingsHandler(SettingsHandler):
         if failures and succeeded == 0:
             raise failures[0]
 
+    @staticmethod
+    def _normalize_netsh_value(value: str) -> str:
+        """Normalize localized netsh boolean/enum values to English tokens."""
+        norm = value.strip().lower()
+        localized_map = {
+            "aktiviert": "enabled",
+            "activé": "enabled",
+            "active": "enabled",
+            "habilitado": "enabled",
+            "abilitato": "enabled",
+            "habilitada": "enabled",
+            "ativado": "enabled",
+            "有効": "enabled",
+            "已启用": "enabled",
+            "사용": "enabled",
+            "включено": "enabled",
+            "deaktiviert": "disabled",
+            "désactivé": "disabled",
+            "deshabilitado": "disabled",
+            "disabilitato": "disabled",
+            "desativado": "disabled",
+            "無効": "disabled",
+            "已禁用": "disabled",
+            "사용 안 함": "disabled",
+            "отключено": "disabled",
+            "eingeschränkt": "restricted",
+            "normal": "normal",
+        }
+        return localized_map.get(norm, norm)
+
     def _get_tcp_global_settings(self) -> dict[str, str]:
-        """Get TCP global settings via netsh."""
-        result = {}
+        """Get TCP global settings via netsh with locale-invariant PowerShell fallback."""
+        result: dict[str, str] = {}
 
         try:
             # Run netsh to get TCP global settings
@@ -530,7 +560,7 @@ class NetworkSettingsHandler(SettingsHandler):
                         if len(parts) == 2:
                             raw_key = parts[0].strip().lower()
                             key = raw_key.replace(" ", "").replace("-", "")
-                            value = parts[1].strip()
+                            value = self._normalize_netsh_value(parts[1])
 
                             # Map to our setting names
                             if (
@@ -538,16 +568,45 @@ class NetworkSettingsHandler(SettingsHandler):
                                 or "autotuning" in key
                                 or "autotuninglevel" in key
                             ):
-                                result["autotuninglevel"] = value.lower()
+                                result["autotuninglevel"] = value
                             elif "ecn" in key:
-                                result["ecncapability"] = value.lower()
+                                result["ecncapability"] = value
                             elif (
                                 "receivesidescalingstate" in key
                                 or ("rss" in key and "receive" in key)
                             ):
-                                result["rss"] = value.lower()
+                                result["rss"] = value
                             elif "timestamps" in key:
-                                result["timestamps"] = value.lower()
+                                result["timestamps"] = value
+
+            # On non-English Windows where netsh labels are localized, query
+            # PowerShell Get-NetTCPSetting which emits invariant English enum names.
+            if output.returncode == 0 and not result:
+                import json
+
+                ps = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        "Get-NetTCPSetting -SettingName Internet | "
+                        "Select-Object AutoTuningLevelLocal,EcnCapability,Timestamps | "
+                        "ConvertTo-Json -Compress",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    creationflags=no_window_creationflags(),
+                )
+                if ps.returncode == 0 and ps.stdout.strip():
+                    parsed = json.loads(ps.stdout)
+                    if isinstance(parsed, dict):
+                        if parsed.get("AutoTuningLevelLocal"):
+                            result["autotuninglevel"] = str(parsed["AutoTuningLevelLocal"]).lower()
+                        if parsed.get("EcnCapability"):
+                            result["ecncapability"] = str(parsed["EcnCapability"]).lower()
+                        if parsed.get("Timestamps"):
+                            result["timestamps"] = str(parsed["Timestamps"]).lower()
 
         except subprocess.TimeoutExpired:
             logger.warning("Timeout getting TCP global settings")

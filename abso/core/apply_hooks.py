@@ -278,18 +278,26 @@ def run_post_apply_display_reset(
 
 
 def enforce_running_process_priority(profile: Any) -> dict[str, Any] | None:
-    """Re-assert IFEO process priority on running game instances."""
+    """Re-assert IFEO process priority on running game instances.
+
+    No-ops when the profile does not explicitly declare ProcessPriorityHandler
+    settings (e.g. browser WebGL profiles like PokemonAutoChess) so browsers
+    and unrelated tools are never boosted to High priority by accident.
+    """
     try:
         executables = list(getattr(profile, "executable_hints", []) or [])
         if not executables:
             return None
 
+        priority_settings = profile.get_settings("ProcessPriorityHandler") or {}
+        if not priority_settings or "cpu_priority" not in priority_settings:
+            return None
+
         from abso.settings.process_priority import ProcessPriorityHandler
 
-        priority_settings = profile.get_settings("ProcessPriorityHandler") or {}
-        cpu_priority = priority_settings.get(
-            "cpu_priority", ProcessPriorityHandler.CPU_PRIORITY_HIGH
-        )
+        cpu_priority = priority_settings["cpu_priority"]
+        if cpu_priority is None:
+            return None
 
         handler = ProcessPriorityHandler(executables)
         handler._set_running_processes_priority(cpu_priority)

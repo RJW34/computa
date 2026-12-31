@@ -163,14 +163,15 @@ class TestTasksBackupRestore:
         mock_set_enabled.return_value = {"success": True}
 
         handler = TasksSettingsHandler()
+        task = next(iter(TasksSettingsHandler.GAMING_TASKS))
         result = handler.restore({
             "tasks": {
-                r"\Microsoft\Windows\Test\Task": {"exists": True, "state": "Ready"}
+                task: {"exists": True, "state": "Ready"}
             }
         })
 
         assert result is True
-        mock_set_enabled.assert_called()
+        mock_set_enabled.assert_called_once_with(task, True)
 
     @patch.object(TasksSettingsHandler, "_set_task_enabled")
     def test_restore_keeps_disabled_task_disabled(self, mock_set_enabled):
@@ -182,7 +183,7 @@ class TestTasksBackupRestore:
         """
         mock_set_enabled.return_value = {"success": True}
         handler = TasksSettingsHandler()
-        task = r"\Microsoft\Windows\Test\DisabledTask"
+        task = next(iter(TasksSettingsHandler.GAMING_TASKS))
         handler.restore({
             "tasks": {
                 task: {

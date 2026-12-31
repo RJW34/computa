@@ -625,8 +625,10 @@ class BackupManager:
                 return self.backup_dir / backup["id"]
 
         # No pre_apply snapshot exists; fall back to the newest other one.
+        # Both pre_reapply and pre_switch capture an already-applied or
+        # about-to-switch state and must never be restored as a clean baseline.
         for backup in backups:
-            if backup.get("backup_type") != "pre_reapply":
+            if backup.get("backup_type") not in ("pre_reapply", "pre_switch"):
                 return self.backup_dir / backup["id"]
         return None
 

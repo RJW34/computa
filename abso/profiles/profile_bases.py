@@ -43,6 +43,10 @@ def preserve_baseline_system_policy(
         result["InterruptModeHandler"] = {"enable_msi": False}
     if "NicDriverHandler" in result:
         result["NicDriverHandler"] = {"nic_tuning": False}
+    if "AudioEngineHandler" in result:
+        result["AudioEngineHandler"] = {"disable_enhancements": False}
+    if "GameDvrHandler" in result:
+        result["GameDvrHandler"] = {"hard_disable": False}
     return result
 
 
@@ -631,12 +635,10 @@ class EmulatorLatencyBaseProfile(BaseProfile):
                 "disable_usb_suspend": True,
                 "disable_pcie_power_saving": True,
                 "processor_max_performance": True,
-                # Experimental power policy: high minimum processor state and
-                # unparked cores can increase heat/power and may reduce thermal
-                # headroom. No local frame-time benefit is established; compare
-                # against a Balanced baseline before claiming an improvement.
-                "processor_min_state": 100,
-                "disable_core_parking": True,
+                # Do not force processor_min_state=100 or disable_core_parking=True
+                # by default: AMD dual-CCD X3D Game Mode depends on core parking
+                # to keep games on the V-Cache CCD, and hybrid/laptop CPUs lose
+                # thermal boost headroom. Users may opt in via abso.yaml overrides.
             },
             "RegistrySettingsHandler": {
                 "win32_priority_separation": WIN32_PRIORITY_GAMING_ONLINE,
@@ -829,15 +831,13 @@ class ReflexShooterBaseProfile(BaseProfile):
         # tweaks remain opt-in.
         settings: dict[str, dict[str, Any]] = {
             # --- Latency-stack handlers (strict online Reflex shooters) ---
-            # Game DVR hard-off at the registry source (the janitor only stops
-            # the processes; this disarms the setting so they stay down).
-            "GameDvrHandler": {"hard_disable": True},
-            # GPU MSI interrupt mode (reboot-gated; one-time per machine).
-            "InterruptModeHandler": {"enable_msi": True},
-            # Disable the Windows audio enhancement (APO) DPC chain.
-            "AudioEngineHandler": {"disable_enhancements": True},
-            # NIC driver tuning for competitive online play (per-NIC; restorable).
-            "NicDriverHandler": {"nic_tuning": True},
+            # Keep audio-APO stripping, Game DVR hard-off, GPU MSI reboot triggers,
+            # and NIC adapter restarts opt-in by default so applying a profile does
+            # not break Dolby Atmos/Equalizer APO/Game Bar or drop active calls.
+            "GameDvrHandler": {"hard_disable": False},
+            "InterruptModeHandler": {"enable_msi": False},
+            "AudioEngineHandler": {"disable_enhancements": False},
+            "NicDriverHandler": {"nic_tuning": False},
             "WindowsSettingsHandler": {
                 "game_mode": True,
                 "game_bar": False,
@@ -857,12 +857,10 @@ class ReflexShooterBaseProfile(BaseProfile):
                 "disable_usb_suspend": True,
                 "disable_pcie_power_saving": True,
                 "processor_max_performance": True,
-                # Experimental power policy: high minimum processor state and
-                # unparked cores can increase heat/power and may reduce thermal
-                # headroom. No local frame-time benefit is established; compare
-                # against a Balanced baseline before claiming an improvement.
-                "processor_min_state": 100,
-                "disable_core_parking": True,
+                # Do not force processor_min_state=100 or disable_core_parking=True
+                # by default: AMD dual-CCD X3D Game Mode depends on core parking
+                # to keep games on the V-Cache CCD, and hybrid/laptop CPUs lose
+                # thermal boost headroom. Users may opt in via abso.yaml overrides.
             },
             "RegistrySettingsHandler": {
                 "win32_priority_separation": WIN32_PRIORITY_GAMING_ONLINE,

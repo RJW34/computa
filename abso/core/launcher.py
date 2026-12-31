@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
+import logging
 import subprocess
+import sys
 from collections.abc import Callable
+from ctypes import wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,6 +20,203 @@ from abso.core.game_detector import (
 )
 from abso.core.transaction import ProfileTransactionManager, TransactionResult
 from abso.profiles.catalog import get_profile_instances, resolve_profile_id
+
+logger = logging.getLogger(__name__)
+
+
+class _Win32ProcessAdapter:
+    """Minimal Popen-like adapter wrapping a Win32 process handle."""
+
+    def __init__(self, handle: int, pid: int) -> None:
+        self._handle = handle
+        self.pid = pid
+
+    def wait(self) -> int:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        infinite = 0xFFFFFFFF
+        try:
+            kernel32.WaitForSingleObject(self._handle, infinite)
+            code = wintypes.DWORD(0)
+            if kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+                return int(code.value)
+            return 0
+        finally:
+            if self._handle:
+                kernel32.CloseHandle(self._handle)
+                self._handle = 0
+
+    def __del__(self) -> None:
+        if getattr(self, "_handle", 0):
+            try:
+                kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+                kernel32.CloseHandle.restype = wintypes.BOOL
+                kernel32.CloseHandle(self._handle)
+            except Exception:
+                pass
+            self._handle = 0
+
+
+class _STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class _PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
+def _spawn_process_de_elevated_if_admin(args: list[str], *, cwd: str) -> Any:
+    """Spawn *args* at standard medium integrity when computa itself is elevated.
+
+    Prevents launched games, mods, and overlays from inheriting Administrator
+    privileges (and avoids breaking Discord/OBS capture from medium-integrity apps).
+    Falls back cleanly to ``subprocess.Popen`` if non-admin or if the desktop shell
+    token cannot be duplicated (e.g. headless CI session).
+    """
+    if sys.platform != "win32":
+        return subprocess.Popen(args, cwd=cwd)
+
+    try:
+        from abso.utils.admin import is_admin
+
+        if not is_admin():
+            return subprocess.Popen(args, cwd=cwd)
+    except Exception:
+        return subprocess.Popen(args, cwd=cwd)
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    user32.GetShellWindow.argtypes = []
+    user32.GetShellWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.DuplicateTokenEx.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.DuplicateTokenEx.restype = wintypes.BOOL
+    advapi32.CreateProcessWithTokenW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_STARTUPINFOW),
+        ctypes.POINTER(_PROCESS_INFORMATION),
+    ]
+    advapi32.CreateProcessWithTokenW.restype = wintypes.BOOL
+
+    shell_hwnd = user32.GetShellWindow()
+    if not shell_hwnd:
+        return subprocess.Popen(args, cwd=cwd)
+
+    shell_pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(shell_hwnd, ctypes.byref(shell_pid))
+    if not shell_pid.value:
+        return subprocess.Popen(args, cwd=cwd)
+
+    shell_proc = kernel32.OpenProcess(0x0400, False, shell_pid.value)  # PROCESS_QUERY_INFORMATION
+    if not shell_proc:
+        return subprocess.Popen(args, cwd=cwd)
+
+    shell_token = wintypes.HANDLE()
+    dup_token = wintypes.HANDLE()
+    try:
+        # TOKEN_DUPLICATE | TOKEN_QUERY
+        if not advapi32.OpenProcessToken(shell_proc, 0x0002 | 0x0008, ctypes.byref(shell_token)):
+            return subprocess.Popen(args, cwd=cwd)
+
+        # TOKEN_ALL_ACCESS_ASSIGN = TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_QUERY|TOKEN_ADJUST_DEFAULT|TOKEN_ADJUST_SESSIONID
+        desired_access = 0x0001 | 0x0002 | 0x0008 | 0x0080 | 0x0100
+        # SecurityImpersonation=2, TokenPrimary=1
+        if not advapi32.DuplicateTokenEx(
+            shell_token, desired_access, None, 2, 1, ctypes.byref(dup_token)
+        ):
+            return subprocess.Popen(args, cwd=cwd)
+
+        cmdline = subprocess.list2cmdline(args)
+        cmdline_buf = ctypes.create_unicode_buffer(cmdline)
+        si = _STARTUPINFOW()
+        si.cb = ctypes.sizeof(_STARTUPINFOW)
+        pi = _PROCESS_INFORMATION()
+        # LOGON_WITH_PROFILE = 0x00000001
+        ok = advapi32.CreateProcessWithTokenW(
+            dup_token,
+            0x00000001,
+            args[0],
+            cmdline_buf,
+            0,
+            None,
+            cwd,
+            ctypes.byref(si),
+            ctypes.byref(pi),
+        )
+        if not ok:
+            logger.debug(
+                "CreateProcessWithTokenW failed (winerr=%d); falling back to subprocess.Popen",
+                ctypes.get_last_error(),
+            )
+            return subprocess.Popen(args, cwd=cwd)
+
+        if pi.hThread:
+            kernel32.CloseHandle(pi.hThread)
+        return _Win32ProcessAdapter(int(pi.hProcess), int(pi.dwProcessId))
+    finally:
+        if dup_token.value:
+            kernel32.CloseHandle(dup_token)
+        if shell_token.value:
+            kernel32.CloseHandle(shell_token)
+        kernel32.CloseHandle(shell_proc)
 
 
 @dataclass
@@ -275,10 +476,16 @@ def launch_profile(
 
     args = [str(target.executable_path), *(launch_args or [])]
     try:
-        process = popen_factory(
-            args,
-            cwd=str(target.executable_path.parent),
-        )
+        if popen_factory is subprocess.Popen:
+            process = _spawn_process_de_elevated_if_admin(
+                args,
+                cwd=str(target.executable_path.parent),
+            )
+        else:
+            process = popen_factory(
+                args,
+                cwd=str(target.executable_path.parent),
+            )
     except OSError as e:
         result.error = f"Launch failed: {e}"
         if restore_on_exit and tx.backup_id:
@@ -351,10 +558,16 @@ def launch_profile_without_apply(
 
     args = [str(target.executable_path), *(launch_args or [])]
     try:
-        process = popen_factory(
-            args,
-            cwd=str(target.executable_path.parent),
-        )
+        if popen_factory is subprocess.Popen:
+            process = _spawn_process_de_elevated_if_admin(
+                args,
+                cwd=str(target.executable_path.parent),
+            )
+        else:
+            process = popen_factory(
+                args,
+                cwd=str(target.executable_path.parent),
+            )
     except OSError as e:
         result.error = f"Launch failed: {e}"
         return result

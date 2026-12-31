@@ -69,16 +69,20 @@ def shrink_mask(
 def _detect_background_core_mask() -> int | None:
     """Best-effort topology mask for E-cores / non-V-Cache CCD1."""
     try:
-        from abso.core.cpu_sets import compute_partition_masks, detect_topology
+        from abso.core.cpu_sets import classify_partition, get_system_cpu_sets
 
-        topo = detect_topology()
-        if topo is None:
+        entries = get_system_cpu_sets()
+        if not entries:
             return None
-        _game_ids, bg_ids = compute_partition_masks(topo)
+        partition = classify_partition(entries)
+        if not partition.background_ids:
+            return None
+        id_to_logical = {entry.id: entry.logical_index for entry in entries}
         mask = 0
-        for cpu_id in bg_ids:
-            if 0 <= cpu_id < 64:
-                mask |= 1 << cpu_id
+        for cpu_set_id in partition.background_ids:
+            logical_idx = id_to_logical.get(cpu_set_id)
+            if logical_idx is not None and 0 <= logical_idx < 64:
+                mask |= 1 << logical_idx
         return mask or None
     except Exception:  # noqa: BLE001 - fall back to highest-indexed bits
         return None

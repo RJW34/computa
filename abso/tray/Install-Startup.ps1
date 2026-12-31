@@ -10,7 +10,8 @@ param(
     [switch]$Uninstall,
     [switch]$Status,
     [switch]$Json,
-    [string]$OutputFile = ""
+    [string]$OutputFile = "",
+    [switch]$AllowUserWritablePath
 )
 
 $StartupFolder = [Environment]::GetFolderPath("Startup")
@@ -277,7 +278,51 @@ function Create-Shortcut {
     }
 }
 
+function Test-DirectorySafeForElevatedTask {
+    param([string]$DirectoryPath)
+    if ([string]::IsNullOrWhiteSpace($DirectoryPath) -or -not (Test-Path -LiteralPath $DirectoryPath)) {
+        return $false
+    }
+    try {
+        $resolved = [System.IO.Path]::GetFullPath($DirectoryPath)
+        $localAppData = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            [System.IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') + '\'
+        } else { "" }
+        if ($localAppData -and $resolved.StartsWith($localAppData, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+        $acl = Get-Acl -LiteralPath $resolved -ErrorAction Stop
+        $writeMask = [System.Security.AccessControl.FileSystemRights]::Write `
+            -bor [System.Security.AccessControl.FileSystemRights]::Modify `
+            -bor [System.Security.AccessControl.FileSystemRights]::FullControl `
+            -bor [System.Security.AccessControl.FileSystemRights]::TakeOwnership `
+            -bor [System.Security.AccessControl.FileSystemRights]::ChangePermissions
+        foreach ($rule in $acl.Access) {
+            if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+                continue
+            }
+            if (($rule.FileSystemRights -band $writeMask) -eq 0) {
+                continue
+            }
+            $id = "$($rule.IdentityReference)"
+            $isAdminOrSystem = (
+                $id -match '(?i)^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators|NT SERVICE\\TrustedInstaller|CREATOR OWNER)$'
+            )
+            if (-not $isAdminOrSystem) {
+                return $false
+            }
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Register-StartupTask {
+    if (-not $AllowUserWritablePath -and -not (Test-DirectorySafeForElevatedTask -DirectoryPath $PSScriptRoot)) {
+        throw "Refusing to register RunLevel Highest startup task targeting user-writable directory '$PSScriptRoot'. Install computa to %ProgramFiles%\computa (via computa-setup.exe) or pass -AllowUserWritablePath explicitly."
+    }
     $entryPoint = Get-StartupEntryPoint
     $taskAction = New-ScheduledTaskAction `
         -Execute $entryPoint.Execute `

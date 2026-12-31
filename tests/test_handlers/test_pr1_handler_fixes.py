@@ -672,12 +672,13 @@ def test_standby_list_contract_and_monitor_threshold_alias() -> None:
 
 def test_tasks_restore_propagates_failure() -> None:
     handler = TasksSettingsHandler()
+    task = next(iter(TasksSettingsHandler.GAMING_TASKS))
     with patch.object(
         handler, "_set_task_enabled", return_value={"success": False, "error": "denied"}
     ):
         assert (
             handler.restore(
-                {"tasks": {r"\Task": {"exists": True, "scheduled_task_state": "Enabled"}}}
+                {"tasks": {task: {"exists": True, "scheduled_task_state": "Enabled"}}}
             )
             is False
         )

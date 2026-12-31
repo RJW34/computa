@@ -211,7 +211,11 @@ def test_transaction_commits_reboot_gated_written_verify_gap(tmp_path: Path) -> 
         tx = manager.execute("test-profile", create_backup=True)
 
     rollback_manager.restore_backup.assert_not_called()
-    applier.verify_profile.assert_called_once_with("test-profile", reboot_pending=True)
+    applier.verify_profile.assert_called_once_with(
+        "test-profile",
+        reboot_pending=True,
+        reboot_reasons=["GraphicsSettingsHandler"],
+    )
     assert tx.success is True
     assert tx.state == "committed"
     assert tx.error is None

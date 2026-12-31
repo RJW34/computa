@@ -473,20 +473,36 @@ class StandbyListMonitor:
             self._thread = None
 
     def _poll_loop(self) -> None:
-        """Main poll loop: check memory stats, purge if threshold hit."""
+        """Main poll loop: check memory stats, purge with cooldown if threshold hit.
+
+        Note: ``ullAvailPhys`` from ``GlobalMemoryStatusEx`` is Free + Standby
+        combined, so purging standby moves pages to Free without increasing
+        ``available_mb``. A minimum cooldown prevents an infinite 1 Hz purge
+        loop when available memory remains below threshold.
+        """
+        import time
+
+        min_cooldown_s = max(30.0, self._poll_interval * 10.0)
+        last_purge_ts = 0.0
         while not self._stop_event.is_set():
             try:
                 stats = self._handler.detect()
                 available_mb: int = stats.get("available_mb", 0)
+                now = time.monotonic()
 
-                if available_mb > 0 and available_mb < self._free_threshold_mb:
+                if (
+                    available_mb > 0
+                    and available_mb < self._free_threshold_mb
+                    and (last_purge_ts == 0.0 or (now - last_purge_ts) >= min_cooldown_s)
+                ):
                     logger.debug(
-                        "Available memory %d MB < threshold %d MB — purging standby list",
+                        "Available memory %d MB < threshold %d MB - purging standby list",
                         available_mb,
                         self._free_threshold_mb,
                     )
                     if self._handler.clear_standby_list():
                         self._purge_count += 1
+                        last_purge_ts = now
             except Exception as e:
                 logger.error("StandbyListMonitor poll error: %s", e)
 

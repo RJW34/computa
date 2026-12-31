@@ -1156,6 +1156,7 @@ class ProfileApplier:
         profile_name: str,
         *,
         reboot_pending: bool | None = None,
+        reboot_reasons: list[str] | None = None,
     ) -> dict[str, Any]:
         """Verify that a profile's verifiable settings are active.
 
@@ -1201,12 +1202,13 @@ class ProfileApplier:
         if network_scope_result is not None and network_scope_result.changes_made:
             results["network_scope_changes"] = list(network_scope_result.changes_made)
 
-        # Thread the system-wide reboot_pending bit into per-handler verify so
-        # reboot-gated settings (e.g. MPO via DisableOverlays) can distinguish
-        # "registry target written and live" from "registry written but waiting
-        # on a reboot for DWM to commit it". Without this, the verify call
-        # would report MPO active even when the user has not rebooted yet.
-        if reboot_pending is None:
+        # Thread the system-wide reboot_pending bit and reboot_reasons into
+        # per-handler verify so reboot-gated settings (e.g. MPO, HAGS, MSI)
+        # can distinguish "registry target written and live" from "registry
+        # written but waiting on a reboot". Without _reboot_reasons, unrelated
+        # reboot triggers would falsely flag already-active HAGS or MSI mode.
+        resolved_reboot_reasons: list[str] = []
+        if reboot_pending is None or (bool(reboot_pending) and reboot_reasons is None):
             try:
                 from abso.core.app_paths import app_state_file
                 from abso.core.state_reconcile import state_file_write_targets
@@ -1221,13 +1223,18 @@ class ProfileApplier:
                 targets = state_file_write_targets(primary, package_root=package_root)
                 snapshot = read_state_snapshot(targets)
                 active_profile = resolve_profile_id(snapshot.get("current_profile"))
-                reboot_pending = bool(
-                    active_profile == profile_name and snapshot.get("reboot_pending", False)
-                )
+                same_active = active_profile == profile_name
+                if reboot_pending is None:
+                    reboot_pending = bool(same_active and snapshot.get("reboot_pending", False))
+                if reboot_reasons is None and same_active:
+                    raw_reasons = snapshot.get("reboot_reasons") or []
+                    resolved_reboot_reasons = [str(r) for r in raw_reasons if r]
             except Exception:  # noqa: BLE001 — verify must never fail because of state IO
-                reboot_pending = False
-        else:
-            reboot_pending = bool(reboot_pending)
+                if reboot_pending is None:
+                    reboot_pending = False
+        if reboot_reasons is not None:
+            resolved_reboot_reasons = [str(r) for r in reboot_reasons if r]
+        reboot_pending = bool(reboot_pending)
 
         # Check handlers that have reboot-requiring settings
         for handler in profile.get_handlers():
@@ -1251,6 +1258,7 @@ class ProfileApplier:
                 # for MPO). Handlers that don't read this key are unaffected.
                 verify_settings = dict(settings)
                 verify_settings["_reboot_pending"] = reboot_pending
+                verify_settings["_reboot_reasons"] = list(resolved_reboot_reasons)
                 handler_result = handler.verify_active(verify_settings)
                 results["handlers"][handler_name] = handler_result
 

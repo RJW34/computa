@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import logging
-import subprocess
+import sys
 import winreg
+from ctypes import wintypes
 from typing import Any
 
+from abso.core import proc_actions
 from abso.core.exceptions import RegistryWriteError
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
-from abso.utils.proc import no_window_creationflags
 from abso.utils.validation import (
     validate_executable_name,
     validate_priority_value,
@@ -166,12 +168,20 @@ class ProcessPriorityHandler(SettingsHandler):
         """
         errors: list[str] = []
         cpu_priority = settings.get("cpu_priority", self.CPU_PRIORITY_HIGH)
+        valid_running_targets: list[tuple[str, int]] = []
 
         if "processes" in settings:
             # Apply per-process settings
             for exe, exe_settings in settings["processes"].items():
                 try:
                     self._set_process_settings(exe, exe_settings)
+                    exe_prio = (
+                        exe_settings.get("cpu_priority", cpu_priority)
+                        if isinstance(exe_settings, dict)
+                        else cpu_priority
+                    )
+                    if exe_prio is not None:
+                        valid_running_targets.append((exe, exe_prio))
                 except PermissionError as e:
                     errors.append(f"{exe}: Permission denied (requires admin): {e}")
                 except Exception as e:
@@ -181,24 +191,18 @@ class ProcessPriorityHandler(SettingsHandler):
             for exe in self.executables:
                 try:
                     self._set_process_settings(exe, settings)
+                    if cpu_priority is not None:
+                        valid_running_targets.append((exe, cpu_priority))
                 except PermissionError as e:
                     errors.append(f"{exe}: Permission denied (requires admin): {e}")
                 except Exception as e:
                     errors.append(f"{exe}: {e}")
 
-        # Also set priority on running processes (IFEO may not work with Steam/UE5)
+        # Also set priority on running processes (IFEO may not work with Steam/UE5),
+        # strictly limited to executables that passed validation above.
         try:
-            if "processes" in settings and isinstance(settings["processes"], dict):
-                for exe, exe_settings in settings["processes"].items():
-                    exe_prio = (
-                        exe_settings.get("cpu_priority", cpu_priority)
-                        if isinstance(exe_settings, dict)
-                        else cpu_priority
-                    )
-                    if exe_prio is not None:
-                        self._set_running_processes_priority(exe_prio, executables=[exe])
-            else:
-                self._set_running_processes_priority(cpu_priority)
+            for exe, exe_prio in valid_running_targets:
+                self._set_running_processes_priority(exe_prio, executables=[exe])
         except Exception as e:
             errors.append(f"Running process priority: {e}")
 
@@ -249,6 +253,33 @@ class ProcessPriorityHandler(SettingsHandler):
 
         return discovered
 
+    def _discover_managed_executables(self) -> list[str]:
+        """Return IFEO executables whose PerfOptions subkey carries the ABSO marker."""
+        managed: list[str] = []
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE, self.IFEO_KEY, 0, winreg.KEY_READ
+            ) as ifeo_key:
+                i = 0
+                while True:
+                    try:
+                        subkey_name = winreg.EnumKey(ifeo_key, i)
+                        i += 1
+                    except OSError:
+                        break
+                    try:
+                        with winreg.OpenKey(
+                            ifeo_key, f"{subkey_name}\\PerfOptions", 0, winreg.KEY_READ
+                        ) as perf_key:
+                            marker, _ = winreg.QueryValueEx(perf_key, "AbsoManaged")
+                            if int(marker) == 1:
+                                managed.append(subkey_name)
+                    except (FileNotFoundError, PermissionError, OSError, ValueError, TypeError):
+                        pass
+        except Exception as e:
+            logger.debug(f"Failed to discover ABSO-managed IFEO executables: {e}")
+        return managed
+
     def backup(self) -> dict[str, Any]:
         """Backup current per-process priority settings."""
         if not self.executables:
@@ -256,15 +287,22 @@ class ProcessPriorityHandler(SettingsHandler):
         return self.detect()
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore per-process priority settings from backup."""
+        """Restore per-process priority settings from backup and remove newly created IFEO keys."""
         try:
             processes = data.get("processes", {})
+            backed_up_lower = {str(name).lower() for name in processes}
             for exe, exe_settings in processes.items():
                 if any(value is not None for value in exe_settings.values()):
                     self._set_process_settings(exe, exe_settings)
                 else:
                     # Remove settings if they were not set before
                     self._remove_process_settings(exe)
+
+            # Clean up any ABSO-created IFEO PerfOptions keys that did not exist
+            # when the backup was captured.
+            for managed_exe in self._discover_managed_executables():
+                if managed_exe.lower() not in backed_up_lower:
+                    self._remove_process_settings(managed_exe)
             return True
         except Exception as e:
             logger.error(f"Failed to restore process priority settings: {e}")
@@ -468,6 +506,8 @@ class ProcessPriorityHandler(SettingsHandler):
                     if "page_priority" in settings and settings["page_priority"] is not None:
                         winreg.SetValueEx(perf_key, "PagePriority", 0, winreg.REG_DWORD, settings["page_priority"])
 
+                    winreg.SetValueEx(perf_key, "AbsoManaged", 0, winreg.REG_DWORD, 1)
+
                 finally:
                     winreg.CloseKey(perf_key)
             finally:
@@ -532,49 +572,65 @@ class ProcessPriorityHandler(SettingsHandler):
     ) -> None:
         """Set priority on currently running processes matching managed executables.
 
-        This is needed because IFEO registry settings may be overridden by
-        Steam, UE5, or other launchers that set their own process priority.
+        Uses Win32 ``OpenProcess`` + ``SetPriorityClass`` directly instead of
+        spawning ``powershell.exe``, eliminating both shell-quoting injection
+        and mid-game PowerShell process overhead.
 
         Args:
             cpu_priority: CPU priority class (1=Idle, 2=Normal, 3=High, 4=Realtime)
         """
-        # Map our priority constants to PowerShell priority class names
-        priority_map = {
-            self.CPU_PRIORITY_IDLE: "Idle",
-            self.CPU_PRIORITY_NORMAL: "Normal",
-            self.CPU_PRIORITY_HIGH: "High",
-            self.CPU_PRIORITY_REALTIME: "RealTime",
+        if sys.platform != "win32":
+            return
+
+        priority_flags = {
+            self.CPU_PRIORITY_IDLE: 0x00000040,      # IDLE_PRIORITY_CLASS
+            self.CPU_PRIORITY_NORMAL: 0x00000020,    # NORMAL_PRIORITY_CLASS
+            self.CPU_PRIORITY_HIGH: 0x00000080,      # HIGH_PRIORITY_CLASS
+            self.CPU_PRIORITY_REALTIME: 0x00000100,  # REALTIME_PRIORITY_CLASS
         }
-        priority_name = priority_map.get(cpu_priority, "High")
+        win32_priority = priority_flags.get(cpu_priority, 0x00000080)
 
         target_executables = executables if executables is not None else self.executables
+        normalized_targets: set[str] = set()
         for exe in target_executables:
-            # Remove .exe extension for process name matching
-            process_name = exe.replace(".exe", "").replace(".EXE", "")
-            # Escape single quotes to prevent PowerShell injection
-            process_name = process_name.replace("'", "''")
-
-            # Use PowerShell to find and set priority on matching processes
-            # This handles cases where IFEO doesn't work (Steam/UE5 override)
-            ps_script = f"""
-                $procs = Get-Process -Name '{process_name}' -ErrorAction SilentlyContinue
-                foreach ($proc in $procs) {{
-                    try {{
-                        $proc.PriorityClass = '{priority_name}'
-                    }} catch {{
-                        # Process may have exited or access denied
-                    }}
-                }}
-            """
             try:
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", ps_script],
-                    capture_output=True,
-                    timeout=5,
-                    creationflags=no_window_creationflags(),
+                validate_executable_name(exe)
+            except Exception:
+                logger.warning("Skipping invalid executable name for live priority: %r", exe)
+                continue
+            normalized_targets.add(exe.lower())
+
+        if not normalized_targets:
+            return
+
+        snapshot = proc_actions.snapshot_running_processes()
+        if not snapshot:
+            return
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.SetPriorityClass.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        process_set_information = 0x0200
+        for pid, _ppid, image_name in snapshot:
+            if image_name.lower() not in normalized_targets:
+                continue
+            handle = kernel32.OpenProcess(process_set_information, False, int(pid))
+            if not handle:
+                continue
+            try:
+                kernel32.SetPriorityClass(handle, win32_priority)
+                logger.debug(
+                    "Set Win32 priority 0x%X on running process %s (pid=%d)",
+                    win32_priority,
+                    image_name,
+                    pid,
                 )
-                logger.debug(f"Set {priority_name} priority on running {exe} processes")
-            except subprocess.TimeoutExpired:
-                logger.warning(f"Timeout setting priority for {exe}")
             except Exception as e:
-                logger.debug(f"Could not set priority for {exe}: {e}")
+                logger.debug("Could not set priority for %s (pid=%d): %s", image_name, pid, e)
+            finally:
+                kernel32.CloseHandle(handle)

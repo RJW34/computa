@@ -195,11 +195,18 @@ class ServicesSettingsHandler(SettingsHandler):
         return self.detect()
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore service settings from backup."""
+        """Restore service settings from backup (catalog-allowlisted)."""
         try:
             all_ok = True
+            allowed_services = {name.lower() for name in self.GAMING_SERVICES}
             services = data.get("services", {})
             for service_name, service_info in services.items():
+                if str(service_name).lower() not in allowed_services:
+                    logger.warning(
+                        "Refusing to restore unknown service outside catalog: %s",
+                        service_name,
+                    )
+                    continue
                 if not service_info.get("exists"):
                     continue
                 start_type = service_info.get("start_type")

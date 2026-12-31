@@ -31,18 +31,19 @@ _CONTENT_CHARS = 2000
 
 
 def webhook_url() -> str | None:
-    """The configured webhook: the copy built into the app, else the user's own file."""
-    candidates = (
-        Path(__file__).resolve().parent.parent / "data" / WEBHOOK_FILE_NAME,
-        Path.home() / ".abso" / WEBHOOK_FILE_NAME,
-    )
-    for path in candidates:
-        if not path.is_file():
-            continue
-        url = path.read_text(encoding="utf-8-sig").strip()
-        if url.startswith(_WEBHOOK_PREFIXES):
-            return url
-        logger.warning("Ignoring %s: it does not hold a Discord webhook address", path)
+    """Return the user's locally configured webhook address, if any.
+
+    Plaintext Discord webhook secrets are never bundled into public release
+    artifacts. Only a local user-configured file (``~/.abso/feedback-webhook.txt``)
+    is honored.
+    """
+    path = Path.home() / ".abso" / WEBHOOK_FILE_NAME
+    if not path.is_file() or path.is_symlink():
+        return None
+    url = path.read_text(encoding="utf-8-sig").strip()
+    if url.startswith(_WEBHOOK_PREFIXES):
+        return url
+    logger.warning("Ignoring %s: it does not hold a Discord webhook address", path)
     return None
 
 
@@ -99,7 +100,10 @@ def build_report() -> str:
 
     log_path = Path(tempfile.gettempdir()) / "abso_tray.log"
     try:
-        log = log_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        if log_path.is_symlink() or not log_path.is_file():
+            log = ["(no tray log)"]
+        else:
+            log = log_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except OSError:
         log = ["(no tray log)"]
     errors = [line for line in log if "[ERROR]" in line][-5:]
@@ -141,9 +145,10 @@ def send_feedback(message: str) -> dict[str, object]:
     Returns:
         ``{"sent": True}``, or ``{"sent": False, "reason": ..., "saved_to": ...}``.
     """
+    scrubbed_message = scrub(message)
     report = build_report()
     gpu = next((line for line in report.splitlines() if line.startswith("GPU: ")), "GPU: unknown")
-    content = f"**computa {__version__}** | {gpu}\n{message}"[:_CONTENT_CHARS]
+    content = f"**computa {__version__}** | {gpu}\n{scrubbed_message}"[:_CONTENT_CHARS]
 
     url = webhook_url()
     if url is None:
@@ -160,5 +165,5 @@ def send_feedback(message: str) -> dict[str, object]:
     folder = app_data_dir(create=True) / "reports"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"report-{datetime.now():%Y%m%d-%H%M%S}.txt"
-    path.write_text(f"{message}\n\n{report}\n", encoding="utf-8")
+    path.write_text(f"{scrubbed_message}\n\n{report}\n", encoding="utf-8")
     return {"sent": False, "reason": reason, "saved_to": str(path)}

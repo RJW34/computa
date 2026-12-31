@@ -562,11 +562,34 @@ class ProcessJanitor:
             return image_name.lower() in snapshot
         return self._query_process_running(image_name) is True
 
+    # Capture/recording apps must receive a graceful close (no /F) first so
+    # active MP4/MKV recordings can flush cleanly instead of corrupting files.
+    _GRACEFUL_CLOSE_FIRST: frozenset[str] = frozenset(
+        name.lower() for name in ("obs64.exe", "obs32.exe", "Medal.exe", "MedalEncoder.exe")
+    )
+
     def _stop_process_image(self, image_name: str) -> bool:
         try:
             # No /T: /IM already stops every process with this image name, and
             # tree-killing (/T) could reach a NEVER_KILL child (anti-cheat, the
             # game, a protected editor) parented under a swept image.
+            if image_name.lower() in self._GRACEFUL_CLOSE_FIRST:
+                graceful = subprocess.run(
+                    ["taskkill", "/IM", image_name],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    creationflags=no_window_creationflags(),
+                )
+                if graceful.returncode == 0:
+                    logger.info("Gracefully closed capture process image: %s", image_name)
+                    return True
+                logger.info(
+                    "Graceful close declined for capture app %s; leaving running to avoid corrupting recordings",
+                    image_name,
+                )
+                return False
+
             completed = subprocess.run(
                 ["taskkill", "/F", "/IM", image_name],
                 capture_output=True,

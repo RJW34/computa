@@ -100,7 +100,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -114,7 +114,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": false
@@ -274,7 +274,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -288,7 +288,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": false
@@ -449,7 +449,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -463,7 +463,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": false
@@ -624,7 +624,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -639,7 +639,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -803,7 +803,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -818,7 +818,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -976,7 +976,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -991,7 +991,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -1142,7 +1142,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -1156,13 +1156,13 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MouseSettingsHandler": {
         "disable_acceleration": true,
@@ -1173,7 +1173,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "global_vrr_mode": "off",
@@ -1187,12 +1187,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -1317,7 +1315,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -1331,13 +1329,13 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MouseSettingsHandler": {
         "disable_acceleration": true,
@@ -1348,7 +1346,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "auto_vrr_fps_cap": true,
@@ -1363,12 +1361,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -1493,7 +1489,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -1508,14 +1504,14 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MouseSettingsHandler": {
         "disable_acceleration": true,
@@ -1526,7 +1522,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "auto_vrr_fps_cap": true,
@@ -1541,12 +1537,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -1673,7 +1667,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -1688,14 +1682,14 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MouseSettingsHandler": {
         "disable_acceleration": true,
@@ -1706,7 +1700,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "global_vrr_mode": "off",
@@ -1720,12 +1714,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -1889,12 +1881,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -2047,12 +2037,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -2189,7 +2177,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -2209,7 +2197,7 @@
         "vsync": false
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": false
@@ -2413,7 +2401,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -2434,7 +2422,7 @@
         "vsync": true
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": false
@@ -2599,7 +2587,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -2621,7 +2609,7 @@
         "vsync": false
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -2831,7 +2819,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -2853,7 +2841,7 @@
         "vsync": true
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -3021,7 +3009,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -3042,7 +3030,7 @@
         "vsync": false
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -3477,7 +3465,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -3492,14 +3480,14 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MarvelRivalsConfigHandler": {
         "auto_vrr_fps_cap": true,
@@ -3521,7 +3509,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "auto_vrr_fps_cap": true,
@@ -3531,12 +3519,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -3682,7 +3668,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -3696,13 +3682,13 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": true
       },
       "InterruptModeHandler": {
-        "enable_msi": true
+        "enable_msi": false
       },
       "MarvelRivalsConfigHandler": {
         "auto_vrr_fps_cap": true,
@@ -3724,7 +3710,7 @@
         "preset": "default"
       },
       "NicDriverHandler": {
-        "nic_tuning": true
+        "nic_tuning": false
       },
       "NvidiaSettingsHandler": {
         "auto_vrr_fps_cap": true,
@@ -3734,12 +3720,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -3877,7 +3861,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -3891,7 +3875,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_global_fso": true
@@ -4075,7 +4059,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -4089,7 +4073,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -4276,7 +4260,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -4290,7 +4274,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -4489,7 +4473,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -4504,7 +4488,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -4705,7 +4689,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -4720,7 +4704,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -4921,7 +4905,7 @@
         "radeon_chill": false
       },
       "AudioEngineHandler": {
-        "disable_enhancements": true
+        "disable_enhancements": false
       },
       "ColorProfileSettingsHandler": {
         "digital_vibrance": 50,
@@ -4936,7 +4920,7 @@
         "dynamic_range": "full"
       },
       "GameDvrHandler": {
-        "hard_disable": true
+        "hard_disable": false
       },
       "GraphicsSettingsHandler": {
         "disable_auto_color_management": true,
@@ -7792,12 +7776,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -8132,12 +8114,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -8477,12 +8457,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -8666,12 +8644,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -8881,12 +8857,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -9243,12 +9217,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -9603,12 +9575,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -9989,12 +9959,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -10377,12 +10345,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -10750,12 +10716,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -11123,12 +11087,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 2,
@@ -11470,12 +11432,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,
@@ -11841,12 +11801,10 @@
       },
       "PowerSettingsHandler": {
         "active_plan": "ultimate_performance",
-        "disable_core_parking": true,
         "disable_pcie_power_saving": true,
         "disable_usb_suspend": true,
         "ensure_ultimate_performance": true,
-        "processor_max_performance": true,
-        "processor_min_state": 100
+        "processor_max_performance": true
       },
       "ProcessPriorityHandler": {
         "cpu_priority": 3,

@@ -33,7 +33,26 @@ CONFIG_ENV_VAR = "ABSO_CONFIG"
 
 
 def resolve_default_config_path(cwd: Path | None = None) -> Path:
-    """Return the default config path for source and installed runtimes."""
+    """Return the default config path for source and installed runtimes.
+
+    When running elevated inside a frozen/installed build, ignore untrusted
+    ``ABSO_CONFIG`` environment overrides and arbitrary CWD ``abso.yaml`` files
+    so an unprivileged process cannot redirect backup paths or kill/protect lists.
+    """
+    import sys
+
+    elevated_frozen = False
+    if getattr(sys, "frozen", False):
+        try:
+            from abso.utils.admin import is_admin
+
+            elevated_frozen = is_admin()
+        except Exception:
+            elevated_frozen = False
+
+    if elevated_frozen:
+        return app_data_dir() / DEFAULT_CONFIG_NAME
+
     configured = os.environ.get(CONFIG_ENV_VAR)
     if configured:
         return Path(configured).expanduser()

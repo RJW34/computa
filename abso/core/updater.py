@@ -22,6 +22,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import subprocess
@@ -35,6 +36,8 @@ from typing import Any
 
 from abso.__version__ import __version__
 from abso.core.app_paths import app_data_dir, app_install_dir
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_UPDATE_REPO = "RJW34/computa"
 UPDATE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -78,13 +81,41 @@ def is_newer_version(candidate: str, current: str) -> bool:
     return curr_pre and not cand_pre
 
 
+_REAL_URLOPEN = urllib.request.urlopen
+
+
+class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP redirect target against TRUSTED_DOWNLOAD_HOSTS before connecting."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not is_trusted_download_url(str(newurl)):
+            raise ValueError(f"Refusing untrusted redirect URL: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_TRUSTED_OPENER = urllib.request.build_opener(_TrustedRedirectHandler())
+
+
+def _open_trusted_url(request: urllib.request.Request, *, timeout: float) -> Any:
+    """Open *request* with pre-connect redirect validation unless urlopen is patched in tests."""
+    if urllib.request.urlopen is _REAL_URLOPEN:
+        return _TRUSTED_OPENER.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
 def resolve_update_repo(repo_override: str | None = None) -> str:
-    """Validate and return the GitHub ``owner/repo`` target."""
-    repo = (
-        repo_override
-        if repo_override is not None
-        else os.environ.get("ABSO_UPDATE_REPO", DEFAULT_UPDATE_REPO)
-    ).strip()
+    """Validate and return the GitHub ``owner/repo`` target.
+
+    Installed/frozen runtimes ignore the ``ABSO_UPDATE_REPO`` environment
+    variable so an unprivileged process cannot redirect the elevated auto-updater
+    to an attacker-controlled GitHub repository via ``HKCU\\Environment``.
+    """
+    if repo_override is not None:
+        repo = repo_override.strip()
+    elif getattr(sys, "frozen", False) or is_installed_runtime():
+        repo = DEFAULT_UPDATE_REPO
+    else:
+        repo = os.environ.get("ABSO_UPDATE_REPO", DEFAULT_UPDATE_REPO).strip()
     if not UPDATE_REPO_RE.match(repo) or ".." in repo:
         raise ValueError(f"Invalid ABSO_UPDATE_REPO value: {repo!r} (expected 'owner/repo')")
     return repo
@@ -193,7 +224,7 @@ def fetch_latest_release(
             "User-Agent": f"computa/{installed}",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _open_trusted_url(request, timeout=timeout) as response:
         payload = json.loads(response.read().decode("utf-8"))
 
     latest_tag = str(payload.get("tag_name") or "").strip()
@@ -220,7 +251,7 @@ def _download_bytes_trusted(url: str, *, max_bytes: int, timeout: float = 30.0) 
     if not is_trusted_download_url(url):
         raise ValueError(f"Refusing untrusted download URL: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": f"computa/{__version__}"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _open_trusted_url(request, timeout=timeout) as response:
         final_url = getattr(response, "url", None) or url
         if not is_trusted_download_url(final_url):
             raise ValueError(f"Refusing untrusted redirect URL: {final_url}")
@@ -263,7 +294,7 @@ def _download_file_verified(
     hasher = hashlib.sha256()
     total = 0
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _open_trusted_url(request, timeout=timeout) as response:
             final_url = getattr(response, "url", None) or url
             if not is_trusted_download_url(final_url):
                 raise ValueError(f"Refusing untrusted installer redirect URL: {final_url}")
@@ -310,6 +341,55 @@ def is_installed_runtime(executable_path: Path | None = None) -> bool:
     except Exception:
         pass
     return False
+
+
+def default_updates_dir() -> Path:
+    """Return the staging directory for verified update installers.
+
+    When running elevated in an installed runtime, stage inside an admin-only
+    ``%ProgramData%\\computa\\updates`` directory so non-admin processes cannot
+    swap the installer between verification and silent execution.
+    """
+    if sys.platform == "win32" and (getattr(sys, "frozen", False) or is_installed_runtime()):
+        try:
+            from abso.utils.admin import is_admin
+
+            if is_admin():
+                program_data = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+                updates_root = Path(program_data) / "computa" / "updates"
+                updates_root.mkdir(parents=True, exist_ok=True)
+                _harden_admin_dir_acl(updates_root)
+                return updates_root
+        except Exception as exc:
+            logger.debug("Could not initialize ProgramData updates dir: %s", exc)
+    return app_data_dir(create=True) / "updates"
+
+
+def _harden_admin_dir_acl(directory: Path) -> None:
+    """Restrict write permissions on *directory* to Administrators and SYSTEM."""
+    if sys.platform != "win32":
+        return
+    try:
+        from abso.utils.proc import no_window_creationflags
+
+        icacls = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "icacls.exe"
+        subprocess.run(
+            [
+                str(icacls),
+                str(directory),
+                "/inheritance:r",
+                "/grant:r",
+                "SYSTEM:(OI)(CI)F",
+                "Administrators:(OI)(CI)F",
+                "Users:(OI)(CI)RX",
+            ],
+            capture_output=True,
+            timeout=10,
+            check=False,
+            creationflags=no_window_creationflags(),
+        )
+    except Exception as exc:
+        logger.debug("Could not harden ACL on %s: %s", directory, exc)
 
 
 def stage_update(
@@ -405,7 +485,7 @@ def stage_update(
             raise ValueError(f"{CHECKSUMS_ASSET_NAME} has no entry for {INSTALLER_ASSET_NAME}")
 
         version_slug = re.sub(r"[^0-9A-Za-z._-]", "_", str(release["latest_version"]))
-        base_updates = updates_dir or (app_data_dir(create=True) / "updates")
+        base_updates = updates_dir or default_updates_dir()
         installer_path = base_updates / version_slug / INSTALLER_ASSET_NAME
         verified_sha256 = _download_file_verified(
             installer_url,
@@ -437,12 +517,32 @@ def stage_update(
 def launch_silent_installer(
     installer_path: Path,
     *,
+    expected_sha256: str | None = None,
+    allowed_root: Path | None = None,
     relaunch_tray: bool = True,
 ) -> subprocess.Popen[Any]:
-    """Launch a verified Inno Setup installer silently without blocking."""
-    resolved = Path(installer_path).resolve()
+    """Launch a verified Inno Setup installer silently after re-checking integrity."""
+    raw_path = Path(installer_path)
+    if raw_path.is_symlink():
+        raise ValueError(f"Refusing to launch symlinked installer path: {raw_path}")
+    resolved = raw_path.resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Verified installer not found: {resolved}")
+    if allowed_root is not None:
+        root_resolved = Path(allowed_root).resolve()
+        if not resolved.is_relative_to(root_resolved):
+            raise ValueError(
+                f"Refusing to launch installer outside trusted staging root {root_resolved}: {resolved}"
+            )
+    if expected_sha256 is not None:
+        if not _SHA256_RE.match(expected_sha256):
+            raise ValueError("Invalid expected SHA-256 digest for installer launch")
+        actual_sha256 = compute_file_sha256(resolved)
+        if not hmac.compare_digest(actual_sha256, expected_sha256.lower()):
+            raise ValueError(
+                f"Installer SHA-256 changed before launch: expected {expected_sha256.lower()}, "
+                f"got {actual_sha256}"
+            )
     cmd = [
         str(resolved),
         "/VERYSILENT",

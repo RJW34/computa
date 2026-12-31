@@ -295,8 +295,12 @@ fn find_sidecar_path(app_handle: Option<&tauri::AppHandle>) -> Option<PathBuf> {
     if let Ok(pf) = std::env::var("PROGRAMFILES") {
         extra_dirs.push(PathBuf::from(pf).join("computa"));
     }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        extra_dirs.push(PathBuf::from(local).join("AdaptiveBattleStationOptimizer"));
+    // Never resolve an elevated backend binary from user-writable %LOCALAPPDATA%:
+    // a medium-integrity process could plant computa.exe there to hijack elevation.
+    if !is_admin() {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            extra_dirs.push(PathBuf::from(local).join("AdaptiveBattleStationOptimizer"));
+        }
     }
     resolve_sidecar_path_with_roots(
         exe.as_deref().and_then(Path::parent),
@@ -333,6 +337,9 @@ async fn run_abso_command(
 ) -> Result<String, String> {
     if !is_allowed_subcommand(&command) {
         return Err(format!("Disallowed CLI subcommand: {}", command));
+    }
+    if args.len() > 64 || args.iter().any(|arg| arg.contains('\0')) {
+        return Err("Invalid CLI arguments".to_string());
     }
 
     let use_python = should_use_python(Some(&app_handle));

@@ -72,10 +72,10 @@ def _tray_theme_data_files():
     return files
 
 
-# Where `computa feedback` posts bug reports. The address lives outside the
-# repository (it is public) and is copied into the bundle when present.
-_WEBHOOK_FILE = Path.home() / '.abso' / 'feedback-webhook.txt'
-FEEDBACK_DATA_FILES = [(str(_WEBHOOK_FILE), 'abso\\data')] if _WEBHOOK_FILE.is_file() else []
+# Never bundle plaintext Discord webhook secrets into public release artifacts.
+# Users/developers who want webhook delivery configure ~/.abso/feedback-webhook.txt
+# or a stateless server-side feedback proxy URL locally.
+FEEDBACK_DATA_FILES = []
 
 TRAY_DATA_FILES = _tray_data_files()
 TRAY_THEME_DATA_FILES = _tray_theme_data_files()

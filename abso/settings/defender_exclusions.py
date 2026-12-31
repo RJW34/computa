@@ -178,7 +178,7 @@ class DefenderExclusionsHandler(SettingsHandler):
             if self._normalize_path(path) in existing:
                 continue
             try:
-                result = self._run_ps(f"Add-MpPreference -ExclusionPath '{self._escape(path)}'")
+                result = self._run_mp_preference_path("Add-MpPreference", path)
                 if result.returncode == 0:
                     added.append(path)
                 else:
@@ -228,9 +228,7 @@ class DefenderExclusionsHandler(SettingsHandler):
             ok = True
             for path in to_remove:
                 try:
-                    result = self._run_ps(
-                        f"Remove-MpPreference -ExclusionPath '{self._escape(path)}'"
-                    )
+                    result = self._run_mp_preference_path("Remove-MpPreference", path)
                     if result.returncode != 0:
                         ok = False
                         logger.warning("Failed to remove Defender exclusion %s", path)
@@ -257,7 +255,24 @@ class DefenderExclusionsHandler(SettingsHandler):
                 results["all_active"] = False
         return results
 
+    def _run_mp_preference_path(self, cmdlet: str, path: str) -> subprocess.CompletedProcess[str]:
+        """Invoke Add/Remove-MpPreference with *path* passed via Base64-JSON (no quote interpolation)."""
+        import base64
+        import json as _json
+
+        if cmdlet not in ("Add-MpPreference", "Remove-MpPreference"):
+            raise ValueError(f"Unsupported Defender cmdlet: {cmdlet}")
+        encoded = base64.b64encode(_json.dumps(path).encode("utf-8")).decode("ascii")
+        script = (
+            f"$p = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')) | ConvertFrom-Json; "
+            f"{cmdlet} -ExclusionPath $p"
+        )
+        return self._run_ps(script)
+
     @staticmethod
     def _escape(path: str) -> str:
-        """Escape single quotes for a PowerShell single-quoted string literal."""
-        return path.replace("'", "''")
+        """Escape single quotes (ASCII and PowerShell Unicode smart quotes)."""
+        escaped = path
+        for q in ("'", "\u2018", "\u2019", "\u201a", "\u201b"):
+            escaped = escaped.replace(q, q + q)
+        return escaped

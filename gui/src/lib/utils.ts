@@ -73,15 +73,16 @@ export function getSeverityIcon(severity: 'critical' | 'warning' | 'info') {
  * Shows: GPU @ RefreshHz · CPU · RAM · VRR type (if available)
  */
 export function formatHardwareSummary(hardware: {
-  gpu: { name: string };
-  cpu: { name: string };
-  ram_gb: number;
-  monitors: { refresh_rate: number; vrr_type: string | null; is_primary?: boolean }[];
+  gpu?: { name?: string | null } | null;
+  cpu?: { name?: string | null } | null;
+  ram_gb?: number | null;
+  ram?: { total_gb?: number | null } | null;
+  monitors?: { refresh_rate: number; vrr_type: string | null; is_primary?: boolean }[] | null;
 }): string {
-  const gpuShort = hardware.gpu.name
+  const gpuShort = (hardware.gpu?.name || 'Unknown GPU')
     .replace('NVIDIA GeForce ', '')
     .replace('AMD Radeon ', '');
-  const cpuShort = hardware.cpu.name
+  const cpuShort = (hardware.cpu?.name || 'Unknown CPU')
     .replace('Intel(R) Core(TM) ', '')
     .replace('AMD Ryzen ', 'Ryzen ')
     .replace(' Processor', '')
@@ -89,12 +90,15 @@ export function formatHardwareSummary(hardware: {
     .trim();
 
   // Use the PRIMARY monitor for Hz display (not just first in list)
-  const primaryMonitor = hardware.monitors.find((m: { is_primary?: boolean }) => m.is_primary) || hardware.monitors[0];
+  const monitors = Array.isArray(hardware.monitors) ? hardware.monitors : [];
+  const primaryMonitor = monitors.find((m: { is_primary?: boolean }) => m.is_primary) || monitors[0];
   const refreshHz = primaryMonitor?.refresh_rate ? `@ ${primaryMonitor.refresh_rate}Hz` : '';
   const vrrType = primaryMonitor?.vrr_type || '';
+  const ramGb = hardware.ram_gb ?? hardware.ram?.total_gb;
+  const ramText = typeof ramGb === 'number' && Number.isFinite(ramGb) ? `${ramGb}GB` : 'RAM unknown';
 
   // Format: GPU @ Hz · CPU · RAM · VRR
-  let summary = `${gpuShort} ${refreshHz} · ${cpuShort} · ${hardware.ram_gb}GB`;
+  let summary = `${gpuShort} ${refreshHz} · ${cpuShort} · ${ramText}`;
   if (vrrType) {
     summary += ` · ${vrrType}`;
   }

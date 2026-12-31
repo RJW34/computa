@@ -108,16 +108,40 @@ class UpdatesSettingsHandler(SettingsHandler):
         """Backup current Windows Update settings."""
         return self.detect()
 
-    def restore(self, data: dict[str, Any]) -> bool:
-        """Restore Windows Update settings from backup."""
+    def _delete_reg_value(self, subkey: str, value_name: str) -> None:
+        """Delete a Windows Update registry value if it exists."""
         try:
-            do_settings = data.get("delivery_optimization") or {}
-            if do_settings.get("download_mode") is not None:
-                self._set_delivery_optimization_mode(do_settings["download_mode"])
+            with (
+                winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, subkey, 0, winreg.KEY_SET_VALUE
+                ) as key,
+                contextlib.suppress(FileNotFoundError),
+            ):
+                winreg.DeleteValue(key, value_name)
+        except FileNotFoundError:
+            pass
 
-            active_hours = data.get("active_hours") or {}
-            if active_hours.get("start") is not None and active_hours.get("end") is not None:
-                self._set_active_hours(active_hours["start"], active_hours["end"])
+    def restore(self, data: dict[str, Any]) -> bool:
+        """Restore Windows Update settings from backup, removing absent-before values."""
+        try:
+            do_settings = data.get("delivery_optimization")
+            if isinstance(do_settings, dict) and "download_mode" in do_settings:
+                if do_settings["download_mode"] is not None:
+                    self._set_delivery_optimization_mode(do_settings["download_mode"])
+                else:
+                    self._delete_reg_value(self.DELIVERY_OPT_KEY, "DODownloadMode")
+
+            active_hours = data.get("active_hours")
+            if isinstance(active_hours, dict):
+                start = active_hours.get("start")
+                end = active_hours.get("end")
+                if start is not None and end is not None:
+                    self._set_active_hours(start, end)
+                else:
+                    if "start" in active_hours and start is None:
+                        self._delete_reg_value(self.WINDOWS_UPDATE_KEY, "ActiveHoursStart")
+                    if "end" in active_hours and end is None:
+                        self._delete_reg_value(self.WINDOWS_UPDATE_KEY, "ActiveHoursEnd")
 
             return True
         except Exception as e:

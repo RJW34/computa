@@ -164,11 +164,18 @@ class TasksSettingsHandler(SettingsHandler):
         return self.detect()
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore scheduled task settings from backup."""
+        """Restore scheduled task settings from backup (catalog-allowlisted)."""
         try:
             all_ok = True
+            allowed_tasks = {path.lower() for path in self.GAMING_TASKS}
             tasks = data.get("tasks", {})
             for task_path, task_info in tasks.items():
+                if str(task_path).lower() not in allowed_tasks:
+                    logger.warning(
+                        "Refusing to restore unknown scheduled task outside catalog: %s",
+                        task_path,
+                    )
+                    continue
                 if task_info.get("exists"):
                     was_enabled = self._was_task_enabled(task_info)
                     res = self._set_task_enabled(task_path, was_enabled)
@@ -234,9 +241,12 @@ class TasksSettingsHandler(SettingsHandler):
                     elif line.startswith("Last Run Time:"):
                         result["last_run"] = line.split(":", 1)[1].strip()
 
-                # Locale-invariant fallback: if Windows UI language is non-English,
-                # /FO LIST labels are localized. Query /XML for <Enabled>true|false</Enabled>.
-                if result["scheduled_task_state"] is None and result["state"] is None:
+                # Locale-invariant fallback: on non-English Windows (including German,
+                # Dutch, and Nordic builds where "Status:" still matches but returns
+                # localized values like "Bereit"), "Scheduled Task State:" is absent.
+                # Always query /XML for authoritative <Enabled>true|false</Enabled>
+                # whenever scheduled_task_state was not parsed.
+                if result["scheduled_task_state"] is None:
                     xml_result = subprocess.run(
                         ["schtasks", "/Query", "/TN", task_path, "/XML"],
                         capture_output=True,

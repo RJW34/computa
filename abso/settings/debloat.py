@@ -60,11 +60,20 @@ _BLOCKED_HKLM_SUBSTRINGS: tuple[str, ...] = (
     "\\Services\\",
     r"Schedule\TaskCache",
     r"Policies\Microsoft\Windows\System\Scripts",
+    r"Policies\System",
+    r"Command Processor",
+    r"SOFTWARE\Classes",
+    r"\Control\Lsa",
+    r"AppInit_DLLs",
+    r"Windows Defender",
+    r"SafeBoot",
 )
 
 _BLOCKED_HKCU_SUBSTRINGS: tuple[str, ...] = (
     r"\Run",
     r"\RunOnce",
+    r"Command Processor",
+    r"Software\Classes",
 )
 
 
@@ -78,6 +87,18 @@ def _is_blocked_hkcu_path(key: str) -> bool:
     """True if `key` matches a persistence autorun pattern under HKCU."""
     norm = key.replace("/", "\\")
     return any(pattern.lower() in norm.lower() for pattern in _BLOCKED_HKCU_SUBSTRINGS)
+
+
+def _is_blocked_registry_target(hive: str, key: str) -> bool:
+    """True if writing or deleting *hive*\\*key* is disallowed."""
+    hive_upper = str(hive or "").upper()
+    if hive_upper == "HKCR":
+        return True
+    if hive_upper == "HKLM":
+        return _is_blocked_hklm_path(key)
+    if hive_upper == "HKCU":
+        return _is_blocked_hkcu_path(key)
+    return True
 
 
 def _validate_appx_package_name(package_name: str) -> str:
@@ -210,8 +231,10 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 def load_debloat_tweaks(user_yaml: Path | None = None) -> DebloatTweaks:
     """Load tweaks from bundled YAML, then merge with user overrides.
 
-    User YAML entries are appended (not replaced) so users can add custom
-    tweaks without losing the bundled defaults.
+    When running elevated inside a frozen/installed build, user-writable
+    ``~/.abso/debloat_tweaks.yaml`` is skipped by default so an unprivileged
+    process cannot inject arbitrary registry/service/Appx actions into an
+    elevated run.
 
     Args:
         user_yaml: Path to user override YAML. Defaults to ~/.abso/debloat_tweaks.yaml.
@@ -219,8 +242,19 @@ def load_debloat_tweaks(user_yaml: Path | None = None) -> DebloatTweaks:
     Returns:
         Fully parsed DebloatTweaks container.
     """
+    import sys
+
     bundled = _load_yaml(_BUNDLED_YAML)
-    user = _load_yaml(user_yaml or _USER_YAML)
+    load_user = True
+    if user_yaml is None and getattr(sys, "frozen", False):
+        try:
+            from abso.utils.admin import is_admin
+
+            if is_admin():
+                load_user = False
+        except Exception:
+            pass
+    user = _load_yaml(user_yaml or _USER_YAML) if load_user else {}
 
     registry_raw = bundled.get("registry_tweaks", []) + user.get("registry_tweaks", [])
     service_raw = bundled.get("service_tweaks", []) + user.get("service_tweaks", [])
@@ -315,15 +349,10 @@ class DebloatHandler(SettingsHandler):
         if hive_int is None:
             raise ValueError(f"Unknown hive {tweak.hive!r}")
 
-        if tweak.hive == "HKLM" and _is_blocked_hklm_path(tweak.key):
+        if _is_blocked_registry_target(tweak.hive, tweak.key):
             raise ValueError(
                 f"Refusing to write debloat tweak {tweak.name!r} to "
-                f"persistence-sensitive HKLM path: {tweak.key}"
-            )
-        if tweak.hive == "HKCU" and _is_blocked_hkcu_path(tweak.key):
-            raise ValueError(
-                f"Refusing to write debloat tweak {tweak.name!r} to "
-                f"persistence-sensitive HKCU path: {tweak.key}"
+                f"persistence-sensitive {tweak.hive} path: {tweak.key}"
             )
 
         with winreg.CreateKeyEx(hive_int, tweak.key, 0, winreg.KEY_SET_VALUE) as key:
@@ -717,18 +746,46 @@ class DebloatHandler(SettingsHandler):
         """
         success = True
 
-        # Restore registry values
+        # Restore registry values (strictly allowlisted against bundled catalog + blocklist)
+        bundled = _load_yaml(_BUNDLED_YAML)
+        allowed_reg_targets = {
+            (
+                str(t.hive).upper(),
+                str(t.key).replace("/", "\\").lower(),
+                str(t.value).lower(),
+            )
+            for t in _parse_registry_tweaks(bundled.get("registry_tweaks", []))
+        }
+        allowed_services = {
+            str(s.service).lower()
+            for s in _parse_service_tweaks(bundled.get("service_tweaks", []))
+        }
+
         for tweak_name, info in data.get("registry", {}).items():
+            hive_str = str(info.get("hive", "")).upper()
+            key_str = str(info.get("key", ""))
+            value_name = str(info.get("value_name", ""))
+            target_tuple = (hive_str, key_str.replace("/", "\\").lower(), value_name.lower())
+            if _is_blocked_registry_target(hive_str, key_str) or target_tuple not in allowed_reg_targets:
+                logger.warning(
+                    "Refusing to restore non-catalog or blocked debloat registry entry %s (%s\\%s\\%s)",
+                    tweak_name,
+                    hive_str,
+                    key_str,
+                    value_name,
+                )
+                continue
+
             restore_val = info.get("current")
             if restore_val is None:
-                # Value didn't exist before — attempt to delete it
-                hive_int = HIVE_MAP.get(info.get("hive", ""), 0)
+                # Value didn't exist before — attempt to delete it safely
+                hive_int = HIVE_MAP.get(hive_str, 0)
                 if hive_int:
                     with (
                         contextlib.suppress(OSError),
-                        winreg.OpenKey(hive_int, info["key"], 0, winreg.KEY_SET_VALUE) as key,
+                        winreg.OpenKey(hive_int, key_str, 0, winreg.KEY_SET_VALUE) as key,
                     ):
-                        winreg.DeleteValue(key, info["value_name"])
+                        winreg.DeleteValue(key, value_name)
                 continue
 
             # Reconstruct a lightweight tweak for _write_registry_value
@@ -737,9 +794,9 @@ class DebloatHandler(SettingsHandler):
                     name=tweak_name,
                     tier=info.get("tier", 1),
                     description="",
-                    hive=info["hive"],
-                    key=info["key"],
-                    value=info["value_name"],
+                    hive=hive_str,
+                    key=key_str,
+                    value=value_name,
                     reg_type=info.get("reg_type", "DWORD"),
                     desired=restore_val,
                     default=info.get("default", 0),
@@ -750,15 +807,22 @@ class DebloatHandler(SettingsHandler):
                 logger.error("Failed to restore registry tweak %s: %s", tweak_name, exc)
                 success = False
 
-        # Restore service start types
+        # Restore service start types (strictly allowlisted against bundled catalog)
         for _tweak_name, info in data.get("services", {}).items():
+            svc_name = str(info.get("service", ""))
+            if svc_name.lower() not in allowed_services:
+                logger.warning(
+                    "Refusing to restore unknown debloat service outside catalog: %s",
+                    svc_name,
+                )
+                continue
             cur_start = info.get("current_start")
             if cur_start is not None:
-                ok = self._set_service_start_type(info["service"], cur_start)
+                ok = self._set_service_start_type(svc_name, cur_start)
                 if ok:
-                    logger.info("Restored service %s to start=%d", info["service"], cur_start)
+                    logger.info("Restored service %s to start=%d", svc_name, cur_start)
                 else:
-                    logger.error("Failed to restore service %s", info["service"])
+                    logger.error("Failed to restore service %s", svc_name)
                     success = False
 
         # Warn about appx packages — cannot auto-reinstall

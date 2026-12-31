@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+import winreg
 from typing import Any
 
 from abso.core.models import Issue
@@ -46,17 +47,60 @@ class PowerSettingsHandler(SettingsHandler):
     # /setacvalueindex, exactly like the min/max-state values above.
     PROCESSOR_CORE_PARKING_MIN = "0cc5b647-c1df-4637-891a-dec35c318583"
 
+    # Localized Ultimate Performance display names across major Windows UI locales.
+    _ULTIMATE_PERFORMANCE_NAMES: tuple[str, ...] = (
+        "ultimate performance",
+        "ultimative leistung",
+        "performances optimales",
+        "máximo rendimiento",
+        "maximo rendimiento",
+        "prestazioni eccellenti",
+        "desempenho máximo",
+        "desempenho maximo",
+        "究極のパフォーマンス",
+        "卓越性能",
+        "최고의 성능",
+        "максимальная производительность",
+        "najwyższa wydajność",
+        "ultieme prestaties",
+    )
+    _POWER_SCHEMES_REG_KEY = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes"
+
+    @classmethod
+    def _is_ultimate_performance_plan(cls, guid: str, name: str) -> bool:
+        """Return True if *guid*/*name* identifies an Ultimate Performance scheme on any locale."""
+        guid_norm = str(guid or "").strip().lower()
+        name_norm = str(name or "").strip().lower()
+        if guid_norm == cls.ULTIMATE_PERFORMANCE_TEMPLATE_GUID.lower():
+            return True
+        if any(marker in name_norm for marker in cls._ULTIMATE_PERFORMANCE_NAMES):
+            return True
+        if guid_norm and cls._GUID_RE.fullmatch(guid_norm):
+            try:
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE,
+                    f"{cls._POWER_SCHEMES_REG_KEY}\\{guid_norm}",
+                    0,
+                    winreg.KEY_READ,
+                ) as key:
+                    friendly, _ = winreg.QueryValueEx(key, "FriendlyName")
+                    if "powrprof.dll,-19" in str(friendly).lower():
+                        return True
+            except OSError:
+                pass
+        return False
+
     def detect(self) -> dict[str, Any]:
         """Detect current power settings."""
         # One /list answers both the plan inventory and the Ultimate
-        # Performance presence check (same name match as
-        # _find_ultimate_performance_guid).
+        # Performance presence check (same match as _find_ultimate_performance_guid).
         plans = self._list_plans()
         return {
             "active_plan": self._get_active_plan(),
             "available_plans": plans,
             "has_ultimate_performance": any(
-                "ultimate performance" in plan["name"].lower() for plan in plans
+                self._is_ultimate_performance_plan(plan["guid"], plan["name"])
+                for plan in plans
             ),
         }
 
@@ -491,14 +535,10 @@ class PowerSettingsHandler(SettingsHandler):
         return self._find_ultimate_performance_guid() is not None
 
     def _find_ultimate_performance_guid(self) -> str | None:
-        """Find the GUID of Ultimate Performance plan by name.
-
-        The template GUID is hidden and when duplicated creates a new GUID,
-        so we must search by name instead of relying on a fixed GUID.
-        """
+        """Find the GUID of an Ultimate Performance plan across any Windows locale."""
         plans = self._list_plans()
         for p in plans:
-            if "ultimate performance" in p["name"].lower():
+            if self._is_ultimate_performance_plan(p["guid"], p["name"]):
                 return p["guid"]
         return None
 
@@ -506,6 +546,9 @@ class PowerSettingsHandler(SettingsHandler):
         """Check if a plan is a performance-oriented plan."""
         name = plan.get("name", "").lower()
         guid = plan.get("guid", "").lower()
+
+        if self._is_ultimate_performance_plan(guid, name):
+            return True
 
         # Check by name
         if "performance" in name:
@@ -583,14 +626,19 @@ class PowerSettingsHandler(SettingsHandler):
             result = self._run_powercfg("/qh", "SCHEME_CURRENT", subgroup, setting)
             if result.returncode == 0:
                 # Prefer explicit English AC label when present; fall back to
-                # the first 8-digit hex setting index line (AC always precedes DC
-                # in powercfg /qh output on every Windows locale).
+                # the second-to-last 8-digit hex value because powercfg /qh
+                # prints Minimum/Maximum/Increment (0x00000000, 0x00000064, ...)
+                # BEFORE Current AC Power Setting Index and Current DC Power
+                # Setting Index on every Windows locale. Using index [0] would
+                # capture Minimum Possible Setting (0) and throttle the CPU!
                 match = re.search(
                     r"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)", result.stdout
                 )
                 if match:
                     return int(match.group(1), 16)
                 hex_indices = re.findall(r":\s*0x([0-9a-fA-F]{8})\b", result.stdout)
+                if len(hex_indices) >= 2:
+                    return int(hex_indices[-2], 16)
                 if hex_indices:
                     return int(hex_indices[0], 16)
         except Exception as e:
@@ -607,7 +655,7 @@ class PowerSettingsHandler(SettingsHandler):
             return False
 
         if target == "ultimate_performance":
-            return "ultimate performance" in active_name
+            return self._is_ultimate_performance_plan(active_guid, active_name)
         if target == "high_performance":
             return (
                 active_guid == self.HIGH_PERFORMANCE_GUID.lower()

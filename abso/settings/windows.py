@@ -735,6 +735,8 @@ class WindowsSettingsHandler(SettingsHandler):
                     "current": current_val if current_val is not None else "undetectable",
                     "active": False,
                     "reboot_required": True,
+                    "reboot_gated": True,
+                    "registry_target_written": True,
                 }
                 results["all_active"] = False
                 results.setdefault("pending_reboot_gated_settings", []).append("hags")
@@ -1403,16 +1405,19 @@ class WindowsSettingsHandler(SettingsHandler):
             "hdr_active_count", result["hdr_enabled_count"]
         )
 
-        if (
-            live_before.get("available")
-            and live_before.get("hdr_capable_count", 0) > 0
-            and bool(live_before.get("any_active")) == enabled
-        ):
-            logger.debug(
-                "HDR active mode already %s on the live display path; skipping SET",
-                "on" if enabled else "off",
-            )
-            return result
+        if live_before.get("available"):
+            capable_count = live_before.get("hdr_capable_count", 0)
+            if not enabled and (capable_count == 0 or not bool(live_before.get("any_active"))):
+                logger.debug(
+                    "HDR already inactive or unsupported on active display path; skipping SET"
+                )
+                return result
+            if capable_count > 0 and bool(live_before.get("any_active")) == enabled:
+                logger.debug(
+                    "HDR active mode already %s on the live display path; skipping SET",
+                    "on" if enabled else "off",
+                )
+                return result
 
         # Step 2: SET_HDR_STATE per active target. We don't short-circuit on
         # registry state here — MonitorDataStore contains inactive historical
@@ -2404,10 +2409,16 @@ class WindowsSettingsHandler(SettingsHandler):
         flag_name: str,
         enabled: bool,
     ) -> str:
-        """Return DirectXUserGlobalSettings with normalized ABSO-owned flags."""
+        """Return DirectXUserGlobalSettings with normalized ABSO-owned flags.
+
+        Only tracked flags already present in ``current`` plus ``flag_name`` are
+        emitted so writing one flag (e.g. ``AutoHDREnable=0``) never fabricates
+        explicit ``0`` overrides for absent Windows 11 defaults such as
+        ``SwapEffectUpgradeEnable`` or ``VRROptimizeEnable``.
+        """
         val = "1" if enabled else "0"
         tracked_names = set(cls.DIRECTX_FLAG_NAMES.values())
-        tracked_values = dict.fromkeys(cls.DIRECTX_FLAG_NAMES.values(), "0")
+        tracked_values: dict[str, str] = {}
         unknown_tokens: list[str] = []
 
         if current is not None:
@@ -2423,7 +2434,11 @@ class WindowsSettingsHandler(SettingsHandler):
                 unknown_tokens.append(token)
 
         tracked_values[flag_name] = val
-        tracked_tokens = [f"{name}={tracked_values[name]}" for name in cls.DIRECTX_FLAG_NAMES.values()]
+        tracked_tokens = [
+            f"{name}={tracked_values[name]}"
+            for name in cls.DIRECTX_FLAG_NAMES.values()
+            if name in tracked_values
+        ]
         return ";".join([*unknown_tokens, *tracked_tokens])
 
     def _set_directx_flag(self, flag_name: str, enabled: bool, display_name: str) -> dict[str, Any]:
