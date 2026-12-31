@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import winreg
 from dataclasses import dataclass, field
 from datetime import date
@@ -49,6 +50,34 @@ SECURE_BOOT_CERT_EXPIRY_DATE = date(2026, 6, 1)
 # If the current speed matches one of these, XMP/EXPO is likely not active.
 _DDR4_JEDEC_SPEEDS: set[int] = {2133, 2400, 2666, 2933, 3200}
 _DDR5_JEDEC_SPEEDS: set[int] = {4800, 5200, 5600, 6400}
+
+# Conservative memory kit part-number speed patterns used only when SMBIOS
+# Speed == ConfiguredClockSpeed at a JEDEC base rate (common on kits where
+# SMBIOS Speed reports the JEDEC SPD profile instead of the XMP rating).
+_PART_DDR_PREFIX_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9])(?:DDR|UD|F|D)(?P<gen>[45])[-_]?(?P<speed>[2-9]\d{3})(?=[A-Za-z]|[^0-9]|$)",
+    re.IGNORECASE,
+)
+_PART_CORSAIR_RE = re.compile(
+    r"CM[A-Z]\d+GX(?P<gen>[45])M\d+[A-Z](?P<speed>[2-9]\d{3})C\d+",
+    re.IGNORECASE,
+)
+_PART_KINGSTON_RE = re.compile(
+    r"KF(?P<gen>[45])(?P<speed_prefix>\d{2})C\d+",
+    re.IGNORECASE,
+)
+_DDR4_VALID_NON_HUNDRED_SPEEDS: frozenset[int] = frozenset(
+    {2666, 2933, 3333, 3466, 3733, 3866, 4133, 4266, 4533, 4666, 5066, 5333}
+)
+
+# Intel 13th/14th-gen Raptor Lake desktop/HX CPU microcode tracking. Model 183
+# only: mobile (186) and the Alder Lake-derived parts (191) number their microcode
+# differently (0x41xx and 0x3x), so 0x12F means nothing there.
+_CENTRAL_PROCESSOR_0_KEY = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+_RAPTOR_LAKE_AFFECTED_MODEL = 183
+_RAPTOR_LAKE_BASELINE_MICROCODE_REV = 0x129
+_RAPTOR_LAKE_SAFE_MICROCODE_REV = 0x12F
+_CPU_FAMILY_MODEL_RE = re.compile(r"Family\s+(\d+)\s+Model\s+(\d+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -122,6 +151,11 @@ class BiosFirmwareInfo:
     # TPM
     tpm_present: bool = False
     tpm_version: str | None = None
+
+    # CPU microcode (Intel 13th/14th-gen Raptor Lake Vmin-shift tracking)
+    cpu_microcode_revision: int | None = None
+    cpu_model_name: str | None = None
+    cpu_microcode_status: Literal["current", "outdated", "unknown"] = "unknown"
 
     # Raw recommendations (populated by BiosDetector.get_recommendations)
     recommendations: list[BiosRecommendation] = field(default_factory=list)
@@ -351,11 +385,18 @@ class BiosDetector:
             with contextlib.suppress(ValueError, TypeError):
                 current_speed = int(raw_configured)
 
-        if rated_speed is None or current_speed is None:
+        if current_speed is None:
             return ("unknown", rated_speed, current_speed)
 
         # Determine DDR generation from speed ranges
         jedec_speeds = _DDR4_JEDEC_SPEEDS | _DDR5_JEDEC_SPEEDS
+        part_number = getattr(stick, "PartNumber", None)
+
+        if rated_speed is None:
+            part_speed = self._parse_part_number_rated_speed_mhz(part_number, current_speed)
+            if part_speed is not None and current_speed in jedec_speeds and part_speed > current_speed:
+                return ("xmp_disabled_likely", part_speed, current_speed)
+            return ("unknown", rated_speed, current_speed)
 
         # If current speed exceeds rated, it is overclocked (XMP/EXPO active)
         if current_speed > rated_speed:
@@ -369,12 +410,130 @@ class BiosDetector:
         if current_speed in jedec_speeds and rated_speed > current_speed:
             return ("xmp_disabled_likely", rated_speed, current_speed)
 
-        # Current matches rated and is a JEDEC speed — ambiguous but normal
+        # Current matches rated and is a JEDEC speed — many DDR5/DDR4 kits report
+        # their JEDEC SPD base as SMBIOS Speed when XMP is disabled. Check the
+        # DIMM PartNumber (e.g. UD5-5600, F5-6000J..., CMK32GX5M2B6000C30) for an
+        # explicit higher kit rating before giving up.
         if current_speed == rated_speed and current_speed in jedec_speeds:
+            part_speed = self._parse_part_number_rated_speed_mhz(part_number, current_speed)
+            if part_speed is not None and part_speed > current_speed:
+                return ("xmp_disabled_likely", part_speed, current_speed)
             # Could be a non-XMP kit running at rated JEDEC speed
             return ("unknown", rated_speed, current_speed)
 
         return ("unknown", rated_speed, current_speed)
+
+    @staticmethod
+    def _parse_part_number_rated_speed_mhz(
+        part_number: object | None,
+        current_speed_mhz: int,
+    ) -> int | None:
+        """Extract an explicit kit MT/s rating from a DIMM PartNumber when unambiguous."""
+        text = str(part_number or "").strip()
+        if not text:
+            return None
+
+        gen: int | None = None
+        speed: int | None = None
+
+        for pattern in (_PART_DDR_PREFIX_RE, _PART_CORSAIR_RE):
+            match = pattern.search(text)
+            if match:
+                gen = int(match.group("gen"))
+                speed = int(match.group("speed"))
+                break
+
+        if gen is None or speed is None:
+            kingston = _PART_KINGSTON_RE.search(text)
+            if kingston:
+                gen = int(kingston.group("gen"))
+                speed = int(kingston.group("speed_prefix")) * 100
+
+        if gen is None or speed is None or speed <= current_speed_mhz:
+            return None
+
+        if gen == 5:
+            if current_speed_mhz < 4000:
+                return None
+            if 4800 < speed <= 9600 and speed % 200 == 0:
+                return speed
+            return None
+
+        if gen == 4:
+            if not (1600 <= current_speed_mhz <= 3600):
+                return None
+            if 2133 < speed <= 5333 and (
+                speed % 100 == 0 or speed in _DDR4_VALID_NON_HUNDRED_SPEEDS
+            ):
+                return speed
+            return None
+
+        return None
+
+    @staticmethod
+    def _parse_microcode_revision(raw_value: object | None) -> int | None:
+        """Parse Windows CentralProcessor\\0 Update Revision bytes into an integer."""
+        if raw_value is None or isinstance(raw_value, bool):
+            return None
+        if isinstance(raw_value, int):
+            return raw_value if raw_value > 0 else None
+        if isinstance(raw_value, bytes | bytearray):
+            raw_bytes = bytes(raw_value)
+            if len(raw_bytes) >= 8:
+                lo = int.from_bytes(raw_bytes[:4], "little", signed=False)
+                hi = int.from_bytes(raw_bytes[4:8], "little", signed=False)
+                rev = hi if lo == 0 and hi > 0 else lo
+                return rev if rev > 0 else None
+            if len(raw_bytes) >= 4:
+                rev = int.from_bytes(raw_bytes[:4], "little", signed=False)
+                return rev if rev > 0 else None
+        return None
+
+    def detect_cpu_microcode(
+        self,
+    ) -> tuple[Literal["current", "outdated", "unknown"], int | None, str | None]:
+        """Detect Intel 13th/14th-gen Raptor Lake CPU microcode revision.
+
+        Reads ``Update Revision``, ``Identifier``, and ``ProcessorNameString``
+        from ``HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0``.
+        Only Intel Family 6 Model 183 is classified against the ``0x12F``
+        Vmin-shift mitigation threshold.
+        """
+        raw_rev = self._read_reg_value(
+            winreg.HKEY_LOCAL_MACHINE,
+            _CENTRAL_PROCESSOR_0_KEY,
+            "Update Revision",
+        )
+        identifier = str(
+            self._read_reg_value(
+                winreg.HKEY_LOCAL_MACHINE,
+                _CENTRAL_PROCESSOR_0_KEY,
+                "Identifier",
+            )
+            or ""
+        ).strip()
+        raw_model_name = self._read_reg_value(
+            winreg.HKEY_LOCAL_MACHINE,
+            _CENTRAL_PROCESSOR_0_KEY,
+            "ProcessorNameString",
+        )
+        model_name = str(raw_model_name).strip() if raw_model_name else None
+        revision = self._parse_microcode_revision(raw_rev)
+
+        is_intel = "intel" in identifier.lower() or "intel" in (model_name or "").lower()
+        match = _CPU_FAMILY_MODEL_RE.search(identifier)
+        if not is_intel or not match:
+            return ("unknown", revision, model_name)
+
+        family = int(match.group(1))
+        model = int(match.group(2))
+        if family != 6 or model != _RAPTOR_LAKE_AFFECTED_MODEL or revision is None:
+            return ("unknown", revision, model_name)
+
+        status: Literal["current", "outdated"] = (
+            "current" if revision >= _RAPTOR_LAKE_SAFE_MICROCODE_REV else "outdated"
+        )
+        return (status, revision, model_name)
 
     def detect_vbs(self) -> tuple[Literal["enabled", "disabled"], Literal["enabled", "disabled"]]:
         """Detect Virtualization-Based Security and Memory Integrity (HVCI).
@@ -562,6 +721,8 @@ class BiosDetector:
 
         tpm_present, tpm_version = self.detect_tpm()
 
+        microcode_status, microcode_rev, cpu_model_name = self.detect_cpu_microcode()
+
         self._info = BiosFirmwareInfo(
             rebar_status=rebar_status,
             memory_profile=memory_profile,
@@ -573,6 +734,9 @@ class BiosDetector:
             secure_boot_cert=secure_boot_cert,
             tpm_present=tpm_present,
             tpm_version=tpm_version,
+            cpu_microcode_revision=microcode_rev,
+            cpu_model_name=cpu_model_name,
+            cpu_microcode_status=microcode_status,
         )
 
         return self._info
@@ -678,6 +842,29 @@ class BiosDetector:
         cert_rec = self._secure_boot_cert_recommendation(info.secure_boot_cert)
         if cert_rec is not None:
             recommendations.append(cert_rec)
+
+        # Intel 13th/14th-gen Raptor Lake microcode (0x12F Vmin-shift fix)
+        if info.cpu_microcode_status == "outdated" and info.cpu_microcode_revision is not None:
+            rev = info.cpu_microcode_revision
+            cpu_label = info.cpu_model_name or "Intel 13th/14th-gen CPU"
+            impact: Literal["high", "medium", "low"] = (
+                "high" if rev < _RAPTOR_LAKE_BASELINE_MICROCODE_REV else "medium"
+            )
+            recommendations.append(
+                BiosRecommendation(
+                    title="Update motherboard BIOS for Intel microcode 0x12F",
+                    explanation=(
+                        f"{cpu_label} is running microcode 0x{rev:X}, which predates Intel's "
+                        "0x12F Vmin-shift stability and degradation mitigation for 13th/14th-gen "
+                        "Raptor Lake processors (including light-load and idle voltage edge cases). "
+                        "Install the latest motherboard BIOS carrying microcode 0x12F or newer."
+                    ),
+                    impact=impact,
+                    evidence_tier=EvidenceTier.VERIFIED,
+                    current_value=f"0x{rev:X}",
+                    recommended_value="0x12F or newer (via motherboard BIOS update)",
+                )
+            )
 
         # Sort by impact: high > medium > low
         impact_order = {"high": 0, "medium": 1, "low": 2}

@@ -342,3 +342,38 @@ class TestMouseVerify:
 
         assert result["all_active"] is False
         assert result["settings"]["set_linear_curve"]["active"] is False
+
+    @patch.object(MouseSettingsHandler, "detect")
+    def test_audit_flags_non_default_pointer_speed(self, mock_detect):
+        mock_detect.return_value = {
+            "mouse_speed": 0,
+            "mouse_sensitivity": 11,
+            "mouse_threshold1": 0,
+            "mouse_threshold2": 0,
+            "enhanced_pointer_precision": False,
+            "smooth_mouse_x_curve": MouseSettingsHandler.LINEAR_X_CURVE,
+            "smooth_mouse_y_curve": MouseSettingsHandler.LINEAR_Y_CURVE,
+            "is_acceleration_disabled": True,
+        }
+
+        issues = MouseSettingsHandler().audit()
+        pointer_issues = [i for i in issues if "pointer speed" in i.title.lower()]
+        assert len(pointer_issues) == 1
+        assert pointer_issues[0].severity == "info"
+        assert "11/20" in str(pointer_issues[0].current_value)
+
+    @patch.object(MouseSettingsHandler, "detect")
+    def test_audit_allows_default_6_11_pointer_speed(self, mock_detect):
+        mock_detect.return_value = {
+            "mouse_speed": 0,
+            "mouse_sensitivity": 10,
+            "mouse_threshold1": 0,
+            "mouse_threshold2": 0,
+            "enhanced_pointer_precision": False,
+            "smooth_mouse_x_curve": MouseSettingsHandler.LINEAR_X_CURVE,
+            "smooth_mouse_y_curve": MouseSettingsHandler.LINEAR_Y_CURVE,
+            "is_acceleration_disabled": True,
+        }
+
+        issues = MouseSettingsHandler().audit()
+        assert not any("pointer speed" in i.title.lower() for i in issues)

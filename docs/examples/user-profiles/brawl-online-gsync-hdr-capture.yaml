@@ -58,6 +58,7 @@ settings:
     threaded_optimization: "off"
     max_frame_rate: "off"
     triple_buffering: "off"
+    vulkan_present_method: "dxgi_swapchain"
   GraphicsSettingsHandler:
     disable_global_fso: false
     disable_auto_color_management: true
@@ -95,8 +96,12 @@ sync_mode: "on"
 in_game_settings:
   - category: "Emissary > F10 > Graphics"
     setting: "Frame rate / Frame interpolation / V-Sync"
-    value: "240 FPS / Predict / Auto (set in game, not by computa)"
-    reason: "240 stays under the 300 Hz G-SYNC ceiling; the game itself still runs at 60"
+    value: "180 or 240 FPS / Predict / Auto (set in game, not by computa)"
+    reason: "Both 180 (3x60) and 240 (4x60) stay cleanly under the 300 Hz G-SYNC ceiling; the game itself still runs at 60"
+  - category: "Capture / Overlays"
+    setting: "Vulkan overlay hooks (Medal / OBS)"
+    value: "Disable Vulkan hooks when not actively clipping"
+    reason: "Emissary runs on Vulkan; Vulkan hook DLLs can interfere with DXGI swapchain promotion and add occasional frame-time spikes"
   - category: "Dolphin Graphics > General"
     setting: "V-Sync"
     value: "Off (written by computa)"

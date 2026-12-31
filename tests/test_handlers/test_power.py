@@ -519,3 +519,61 @@ class TestPowerCoreParking:
 
         assert value == 100
         assert mock_run.call_args[0][0] == "/qh"
+
+
+
+class TestPowerUsbSelectiveSuspendAudit:
+    """Tests for USB selective suspend auditing in PowerSettingsHandler.audit()."""
+
+    @patch.object(PowerSettingsHandler, "detect")
+    def test_audit_flags_usb_selective_suspend_when_enabled(self, mock_detect):
+        mock_detect.return_value = {
+            "active_plan": {
+                "guid": PowerSettingsHandler.HIGH_PERFORMANCE_GUID,
+                "name": "High performance",
+            },
+            "available_plans": [],
+            "has_ultimate_performance": True,
+            "usb_selective_suspend": 1,
+        }
+
+        issues = PowerSettingsHandler().audit()
+        usb_issues = [i for i in issues if "usb selective suspend" in i.title.lower()]
+        assert len(usb_issues) == 1
+        assert usb_issues[0].severity == "warning"
+
+    @patch.object(PowerSettingsHandler, "_get_usb_selective_suspend", return_value=1)
+    @patch.object(PowerSettingsHandler, "detect")
+    def test_audit_queries_usb_suspend_when_plans_present(self, mock_detect, mock_usb):
+        mock_detect.return_value = {
+            "active_plan": {
+                "guid": PowerSettingsHandler.HIGH_PERFORMANCE_GUID,
+                "name": "High performance",
+            },
+            "available_plans": [
+                {
+                    "guid": PowerSettingsHandler.HIGH_PERFORMANCE_GUID,
+                    "name": "High performance",
+                }
+            ],
+            "has_ultimate_performance": True,
+        }
+
+        issues = PowerSettingsHandler().audit()
+        mock_usb.assert_called_once()
+        assert any("usb selective suspend" in i.title.lower() for i in issues)
+
+    @patch.object(PowerSettingsHandler, "detect")
+    def test_audit_no_usb_warning_when_disabled(self, mock_detect):
+        mock_detect.return_value = {
+            "active_plan": {
+                "guid": PowerSettingsHandler.HIGH_PERFORMANCE_GUID,
+                "name": "High performance",
+            },
+            "available_plans": [],
+            "has_ultimate_performance": True,
+            "usb_selective_suspend": 0,
+        }
+
+        issues = PowerSettingsHandler().audit()
+        assert not any("usb selective suspend" in i.title.lower() for i in issues)

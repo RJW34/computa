@@ -490,3 +490,45 @@ class TestStoragePrivateMethods:
 
         call_args = mock_run.call_args[0][0]
         assert "2" in call_args
+
+
+class TestStorageFreeSpaceAudit:
+    """Tests for low system-drive free-space auditing."""
+
+    @patch.object(StorageSettingsHandler, "detect")
+    def test_audit_warns_when_free_space_below_threshold(self, mock_detect):
+        mock_detect.return_value = {
+            "last_access_disabled": True,
+            "short_names_disabled": True,
+            "trim_enabled": True,
+            "system_drive_free_pct": 10.2,
+        }
+
+        issues = StorageSettingsHandler().audit()
+        space_issues = [i for i in issues if "free space" in i.title.lower()]
+        assert len(space_issues) == 1
+        assert space_issues[0].severity == "warning"
+        assert "10.2%" in str(space_issues[0].current_value)
+
+    @patch.object(StorageSettingsHandler, "detect")
+    def test_audit_ok_when_free_space_sufficient(self, mock_detect):
+        mock_detect.return_value = {
+            "last_access_disabled": True,
+            "short_names_disabled": True,
+            "trim_enabled": True,
+            "system_drive_free_pct": 22.5,
+        }
+
+        issues = StorageSettingsHandler().audit()
+        assert not any("free space" in i.title.lower() for i in issues)
+
+    @patch("abso.settings.storage.shutil.disk_usage")
+    def test_get_system_drive_free_percent_calculates_percentage(self, mock_usage):
+        from types import SimpleNamespace
+
+        mock_usage.return_value = SimpleNamespace(total=1000, used=898, free=102)
+        assert StorageSettingsHandler._get_system_drive_free_percent() == 10.2
+
+    @patch("abso.settings.storage.shutil.disk_usage", side_effect=OSError("unavailable"))
+    def test_get_system_drive_free_percent_handles_oserror(self, _mock_usage):
+        assert StorageSettingsHandler._get_system_drive_free_percent() is None

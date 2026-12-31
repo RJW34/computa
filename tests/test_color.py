@@ -731,3 +731,36 @@ class TestProfileIntegration:
         settings = profile.get_settings("ColorProfileSettingsHandler")
         assert settings["icc_profile"] == "native"
         assert settings["game_type"] == "competitive_fps"
+
+
+
+class TestColorHandlerHdrCalibrationAudit:
+    @patch.object(
+        ColorProfileSettingsHandler,
+        "detect",
+        return_value={
+            "icc_profile": None,
+            "digital_vibrance": 50,
+            "hdr_active": True,
+        },
+    )
+    def test_audit_recommends_windows_hdr_calibration_when_hdr_active_without_profile(
+        self, _mock_detect
+    ):
+        issues = ColorProfileSettingsHandler().audit()
+        assert len(issues) == 1
+        assert "Windows HDR Calibration" in issues[0].title
+        assert issues[0].severity == "info"
+
+    @patch.object(
+        ColorProfileSettingsHandler,
+        "detect",
+        return_value={
+            "icc_profile": None,
+            "hdr_icc_profile": "HDR Calibrated Profile 1.icc",
+            "digital_vibrance": 50,
+            "hdr_active": True,
+        },
+    )
+    def test_audit_quiet_when_custom_hdr_calibration_profile_present(self, _mock_detect):
+        assert ColorProfileSettingsHandler().audit() == []

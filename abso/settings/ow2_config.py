@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +175,8 @@ class OW2ConfigHandler(SettingsHandler):
         "hdr",
     })
 
+    RECENT_TDR_DAYS = 30
+
     # Keys that must never be mutated by automation.
     PROTECTED_INI_KEYS: set[str] = {
         "MouseSensitivity",
@@ -209,6 +213,17 @@ class OW2ConfigHandler(SettingsHandler):
                 if profile_key is not None:
                     result[profile_key] = self._coerce_detected(raw_value)
 
+            # Read-only diagnostics (never in MUTABLE_SETTINGS).
+            if "PhysicsQuality" in render_values:
+                result["physics_quality"] = self._coerce_detected(
+                    render_values["PhysicsQuality"]
+                )
+            if "LastTDR" in render_values:
+                result["last_tdr"] = self._coerce_detected(render_values["LastTDR"])
+            if "MaxTonemapLuminance" in render_values:
+                result["max_tonemap_luminance"] = self._coerce_detected(
+                    render_values["MaxTonemapLuminance"]
+                )
             # ReflexMode is read-only (never in MUTABLE_SETTINGS), surfaced so the
             # manual in-game Reflex toggle can be confirmed.
             if self.REFLEX_MODE_INI_KEY in render_values:
@@ -242,6 +257,41 @@ class OW2ConfigHandler(SettingsHandler):
                 explanation=(
                     "ABSO profiles disable this extra buffering option; its latency effect "
                     "depends on the active synchronization and presentation path."
+                ),
+                category="game_config",
+            ))
+
+        physics = current.get("physics_quality")
+        gfx_preset = current.get("gfx_preset")
+        if (
+            isinstance(physics, int)
+            and physics >= 3
+            and (gfx_preset is None or (isinstance(gfx_preset, int) and gfx_preset <= 1))
+        ):
+            issues.append(Issue(
+                title="OW2 Physics Quality is High on a Low graphics preset",
+                severity="info",
+                current_value=f"PhysicsQuality={physics}",
+                optimal_value="PhysicsQuality=1 (Low)",
+                explanation=(
+                    "Physics Quality is left at High while other render settings target Low. "
+                    "Lowering Physics Quality reduces CPU spikes during chaotic teamfights."
+                ),
+                category="game_config",
+            ))
+
+        last_tdr = current.get("last_tdr")
+        # A Unix timestamp the game never clears, so only a recent one is news.
+        if isinstance(last_tdr, int) and 0 <= time.time() - last_tdr < self.RECENT_TDR_DAYS * 86400:
+            issues.append(Issue(
+                title="OW2 recorded a previous GPU driver timeout (LastTDR)",
+                severity="info",
+                current_value=f"Last timeout {datetime.fromtimestamp(last_tdr):%Y-%m-%d}",
+                optimal_value="No recent GPU driver resets",
+                explanation=(
+                    "Settings_v0.ini records that Overwatch 2 recently "
+                    "experienced a GPU driver timeout/reset. If timeouts recur, "
+                    "check GPU driver stability, overclocks, or Insider display updates."
                 ),
                 category="game_config",
             ))

@@ -60,18 +60,26 @@ def test_core_families_present_in_both_lists():
 
 
 def test_profile_config_handlers_are_backup_only():
-    """Per-game config handlers are backed up but never audited generically."""
+    """Per-game handlers whose audit is profile-dependent are never audited generically."""
     audit_names = {type(h).__name__ for h in get_audit_handlers()}
     backup_names = {type(h).__name__ for h in get_backup_handlers()}
     for name in (
         "Diablo4ConfigHandler",
-        "OW2ConfigHandler",
         "Rivals2ConfigHandler",
         "FortniteConfigHandler",
         "MarvelRivalsConfigHandler",
     ):
         assert name in backup_names, f"{name} missing from backup set"
         assert name not in audit_names, f"{name} should be backup-only"
+
+
+def test_handlers_with_profile_neutral_checks_are_audited():
+    """Their audit() results are only visible when the registry says audit=True."""
+    audit_names = {type(h).__name__ for h in get_audit_handlers()}
+    assert {
+        "BrawlOnlineConfigHandler", "ColorProfileSettingsHandler",
+        "MeleeUnlockedConfigHandler", "OW2ConfigHandler",
+    } <= audit_names
 
 
 def test_native_game_config_scope_is_explicit_and_keeps_complete_backups():
@@ -96,6 +104,8 @@ def test_diagnostics_and_vbs_optin_are_audit_only():
     assert "DiagnosticsSettingsHandler" not in backup_names
     assert "VBSOptInHandler" in audit_names
     assert "VBSOptInHandler" not in backup_names
+    assert "CS2ConfigAuditHandler" in audit_names
+    assert "CS2ConfigAuditHandler" not in backup_names
 
 
 def test_compliance_critical_set_derived_from_registry():

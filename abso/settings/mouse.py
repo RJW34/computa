@@ -32,6 +32,7 @@ class MouseSettingsHandler(SettingsHandler):
 
     # Registry paths
     MOUSE_KEY = r"Control Panel\Mouse"
+    DEFAULT_POINTER_SPEED = 10  # Windows 6/11 slider notch (1:1 pointer scaling)
     SPI_SETMOUSE = 0x0004
     SPI_SETMOUSESPEED = 0x0071
     SPIF_UPDATEINIFILE = 0x01
@@ -129,6 +130,22 @@ class MouseSettingsHandler(SettingsHandler):
                 explanation=(
                     "Windows applies a curve to mouse input that can affect precision. "
                     "A linear curve ensures consistent 1:1 input translation."
+                ),
+                category="mouse",
+            ))
+
+        sensitivity = current.get("mouse_sensitivity")
+        if sensitivity is not None and sensitivity != self.DEFAULT_POINTER_SPEED:
+            issues.append(Issue(
+                title="Windows pointer speed is not 1:1 (6/11)",
+                severity="info",
+                current_value=f"{sensitivity}/20",
+                optimal_value=f"{self.DEFAULT_POINTER_SPEED}/20 (6/11 Windows default)",
+                explanation=(
+                    "Windows pointer speed values other than 10 (the 6/11 slider notch) "
+                    "apply software scaling or pixel skipping to desktop and menu cursor "
+                    "movement. Games using raw input bypass it, but 10 keeps desktop and "
+                    "non-raw-input cursors 1:1."
                 ),
                 category="mouse",
             ))

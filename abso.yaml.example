@@ -22,11 +22,23 @@
 
 # Processes the launch-time sweep must never touch on THIS machine. Add your
 # peripheral software here if your mouse/keyboard/RGB depends on it staying
-# alive (Logitech G HUB, Razer Synapse, iCUE, ...).
+# alive (Logitech G HUB, Razer Synapse/Central, iCUE, ...).
+# Note: keep Razer Cortex Game Booster disabled so it does not compete with
+# computa power plans or process priorities.
 # process_overrides:
 #   protect:
 #     - lghub.exe
 #     - lghub_agent.exe
+#     - RazerCentralService.exe
+#     - RazerExperienceService.exe
+#     - Razer Synapse 3.exe
+#     - RzSynapse.exe
+#   # Optional extra background daemons to stop during gaming sweeps (if you do
+#   # not stream via Parsec or use Razer Cortex while gaming):
+#   kill:
+#     - parsecd.exe
+#     - CortexLauncherService.exe
+#     - RazerCortex.exe
 
 # Per-profile setting overrides. These silently win over the profile on every
 # apply, so keep them rare, documented, and temporary — a stale override can

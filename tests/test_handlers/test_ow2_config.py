@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -910,3 +911,50 @@ def test_apply_reports_no_drift_when_write_holds(tmp_path: Path) -> None:
 
     assert result["success"] is True
     assert "notices" not in result or not result["notices"]
+
+
+
+def test_audit_flags_high_physics_on_low_preset_and_last_tdr(tmp_path: Path) -> None:
+    recent = int(time.time()) - 86400
+    ini_path = tmp_path / "Settings_v0.ini"
+    _write_settings_ini(
+        ini_path,
+        '[Render.13]\n'
+        'GFXPresetLevel = "1"\n'
+        'PhysicsQuality = "3"\n'
+        f'LastTDR = "{recent}"\n'
+        'MaxTonemapLuminance = "388.000000"\n',
+    )
+
+    with patch("abso.settings.ow2_config._get_ow2_settings_path", return_value=ini_path):
+        handler = OW2ConfigHandler()
+        detected = handler.detect()
+        issues = handler.audit()
+
+    assert detected["physics_quality"] == 3
+    assert detected["last_tdr"] == recent
+    assert detected["max_tonemap_luminance"] == "388.000000"
+    titles = [i.title for i in issues]
+    assert any("Physics Quality" in t for t in titles)
+    assert any("LastTDR" in t for t in titles)
+
+
+def test_audit_skips_physics_notice_when_preset_is_high(tmp_path: Path) -> None:
+    ini_path = tmp_path / "Settings_v0.ini"
+    _write_settings_ini(
+        ini_path,
+        '[Render.13]\nGFXPresetLevel = "3"\nPhysicsQuality = "3"\n',
+    )
+
+    with patch("abso.settings.ow2_config._get_ow2_settings_path", return_value=ini_path):
+        issues = OW2ConfigHandler().audit()
+
+    assert not any("Physics Quality" in i.title for i in issues)
+
+
+def test_audit_ignores_an_old_gpu_timeout(tmp_path: Path) -> None:
+    ini_path = tmp_path / "Settings_v0.ini"
+    _write_settings_ini(ini_path, '[Render.13]\nLastTDR = "1600000000"\n')
+
+    with patch("abso.settings.ow2_config._get_ow2_settings_path", return_value=ini_path):
+        assert not any("LastTDR" in i.title for i in OW2ConfigHandler().audit())

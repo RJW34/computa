@@ -4806,6 +4806,117 @@ def gui_init(json_output: bool, verify: bool) -> None:
     )
 
 
+@cli.command("cleanup-residue")
+@click.option(
+    "--apply",
+    "apply_changes",
+    is_flag=True,
+    help="Apply safe registry cleanups (default is dry-run scan only)",
+)
+@click.option(
+    "--reset-scheduler",
+    is_flag=True,
+    help="When combined with --apply, also reset Win32PrioritySeparation to Windows default 0x02",
+)
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+def cleanup_residue_cmd(
+    apply_changes: bool,
+    reset_scheduler: bool,
+    json_output: bool,
+) -> None:
+    """Scan or clean legacy registry residue (AppCompat affinity shims, stale IFEO, legacy tweaks)."""
+    from abso.core.residue_cleanup import run_residue_cleanup
+
+    current_profile_id = get_current_profile()
+    active_profile = (
+        get_profile_instances().get(current_profile_id) if current_profile_id else None
+    )
+    refusal = None
+    if apply_changes and not is_admin():
+        refusal = "Admin privileges required to clean registry residue"
+    elif apply_changes and current_profile_id and active_profile is None:
+        refusal = f"Active profile '{current_profile_id}' could not be loaded; nothing was changed"
+    if refusal:
+        if json_output:
+            json_error(refusal)
+        console.print(f"[red]Error: {refusal}[/red]")
+        sys.exit(1)
+
+    result = run_residue_cleanup(
+        apply=apply_changes,
+        active_profile=active_profile,
+        reset_win32_priority=reset_scheduler,
+    )
+
+    if json_output:
+        output_json(result)
+        return
+
+    mode = "APPLIED" if apply_changes else "DRY-RUN"
+    console.print(f"[bold]Legacy Residue Check ({mode})[/bold]")
+    console.print(f"  AppCompat affinity shims: {len(result['appcompat_shims'])}")
+    console.print(f"  Stale IFEO PerfOptions:   {len(result['stale_ifeo'])}")
+    console.print(f"  Legacy system tweaks:     {len(result['legacy_tweaks'])}")
+    console.print(f"  Conflicting daemons:      {len(result['background_daemons'])}")
+    if result["backup"]:
+        console.print(f"  Backup (.reg files):      {result['backup']}")
+    for change in result["changes"]:
+        console.print(f"  [green]•[/green] {change}")
+    for err in result["errors"]:
+        console.print(f"  [red]![/red] {err}")
+    if not apply_changes and (
+        result["appcompat_shims"] or result["stale_ifeo"] or result["legacy_tweaks"]
+    ):
+        console.print("Re-run with [bold]--apply[/bold] to clean detected registry residue.")
+
+
+@cli.command("sync-user-profiles")
+@click.option(
+    "--apply",
+    "apply_changes",
+    is_flag=True,
+    help="Back up and update outdated user YAML profiles from bundled examples",
+)
+@click.option(
+    "--include-all",
+    is_flag=True,
+    help="Also install bundled examples from groups not yet present in ~/.abso/profiles",
+)
+@click.option("--json", "json_output", is_flag=True, help="Output as JSON")
+def sync_user_profiles_cmd(
+    apply_changes: bool,
+    include_all: bool,
+    json_output: bool,
+) -> None:
+    """Detect or sync stale user YAML profiles against bundled docs/examples/user-profiles."""
+    from abso.profiles.user_profile_sync import sync_user_profile_examples
+
+    result = sync_user_profile_examples(apply=apply_changes, include_all=include_all)
+
+    if json_output:
+        output_json(result)
+        return
+
+    if not result.get("success"):
+        console.print(f"[red]{result.get('error')}[/red]")
+        sys.exit(1)
+
+    mode = "APPLIED" if apply_changes else "DRY-RUN"
+    console.print(f"[bold]User Profile Sync ({mode})[/bold]")
+    console.print(f"  Up to date:       {len(result['up_to_date'])}")
+    console.print(f"  Differs:          {len(result['outdated'])}")
+    console.print(f"  Missing siblings: {len(result['missing_siblings'])}")
+    for name in result["outdated"]:
+        console.print(f"  [yellow]~[/yellow] Differs from the shipped copy: {name}")
+    for name in result["missing_siblings"]:
+        console.print(f"  [cyan]+[/cyan] Missing sibling: {name}")
+    if apply_changes:
+        for bkp in result["backups"]:
+            console.print(f"  [dim]Backup saved: {bkp}[/dim]")
+    elif result["outdated"] or result["missing_siblings"]:
+        console.print("Re-run with [bold]--apply[/bold] to back up and sync these profiles.")
+
+
 def main() -> None:
     """Main entry point."""
     for stream in (sys.stdout, sys.stderr):

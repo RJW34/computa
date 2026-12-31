@@ -24,10 +24,13 @@ Differences from the Slippi handler it extends:
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 from abso.core import proc_actions
+from abso.core.config_safety import find_ini_section_bounds, read_config_text
+from abso.core.models import Issue
 from abso.settings.dolphin import DolphinConfigHandler
 
 logger = logging.getLogger(__name__)
@@ -118,3 +121,43 @@ class BrawlOnlineConfigHandler(DolphinConfigHandler):
 
     def _game_ini_paths(self) -> list[Path]:
         return []
+
+    def audit(self) -> list[Issue]:
+        """Surface read-only Dolphin configuration gaps without mutating user choices."""
+        issues: list[Issue] = []
+        if not self.dolphin_ini.is_file():
+            return issues
+        try:
+            content = read_config_text(self.dolphin_ini)
+        except OSError:
+            return issues
+
+        lines = content.splitlines(keepends=True)
+        bounds = find_ini_section_bounds(lines, "Core")
+        backend: str | None = None
+        if bounds is not None:
+            pattern = re.compile(r"^\s*GFXBackend\s*=\s*(.*)$", re.IGNORECASE)
+            for line in lines[bounds[0]:bounds[1]]:
+                match = pattern.match(line)
+                if match:
+                    backend = match.group(1).strip()
+                    break
+
+        if not backend:
+            issues.append(
+                Issue(
+                    title="Brawl Online Dolphin video backend is not explicitly set",
+                    severity="info",
+                    current_value="Default (unset in Dolphin.ini)",
+                    optimal_value="Vulkan or D3D12",
+                    explanation=(
+                        "Brawl Online's Dolphin.ini has no explicit [Core] GFXBackend key. "
+                        "If you launch legacy Dolphin instead of Emissary, pick Vulkan or "
+                        "Direct3D 12 explicitly in Graphics > General rather than relying on "
+                        "a fallback backend."
+                    ),
+                    category="game_config",
+                )
+            )
+
+        return issues

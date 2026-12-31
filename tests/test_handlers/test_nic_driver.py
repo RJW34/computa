@@ -541,3 +541,71 @@ class TestContract:
             "Adapter": adapter,
             "Properties": [{"Keyword": keyword, "Value": value}],
         }
+
+
+    def test_power_saving_nic_keywords_matched_without_false_positives(self):
+        for kw, expected_label in (
+            ("EnableGreenEthernet", "Green Ethernet"),
+            ("PowerSavingMode", "Power Saving Mode"),
+            ("GigaLite", "Gigabit Lite"),
+            ("*SelectiveSuspend", "NIC Selective Suspend"),
+            ("AdvancedEEE", "Energy Efficient Ethernet"),
+        ):
+            target = NicDriverHandler._target_for(kw)
+            assert target == (expected_label, "0")
+
+        # Related Realtek keywords that must NOT be matched by suffix rules.
+        assert NicDriverHandler._target_for("*SSIdleTimeout") is None
+        assert NicDriverHandler._target_for("EEEMaxSupportSpeed") is None
+
+    @patch.object(NicDriverHandler, "_run_ps")
+    def test_apply_disables_realtek_power_saving_properties(self, mock_run):
+        props = [
+            {
+                "RegistryKeyword": "EnableGreenEthernet",
+                "DisplayValue": "Enabled",
+                "RegistryValue": "1",
+            },
+            {
+                "RegistryKeyword": "PowerSavingMode",
+                "DisplayValue": "Enabled",
+                "RegistryValue": "1",
+            },
+            {
+                "RegistryKeyword": "GigaLite",
+                "DisplayValue": "Enabled",
+                "RegistryValue": "1",
+            },
+            {
+                "RegistryKeyword": "*SelectiveSuspend",
+                "DisplayValue": "Enabled",
+                "RegistryValue": "1",
+            },
+            {
+                "RegistryKeyword": "*SSIdleTimeout",
+                "DisplayValue": "50",
+                "RegistryValue": "50",
+            },
+        ]
+        mock_run.side_effect = [
+            _completed(_adapter_json("Ethernet 2")),
+            _completed(_props_json(props)),
+            _completed(
+                _batch_results(
+                    ("EnableGreenEthernet", True, None),
+                    ("PowerSavingMode", True, None),
+                    ("GigaLite", True, None),
+                    ("*SelectiveSuspend", True, None),
+                )
+            ),
+        ]
+
+        result = NicDriverHandler().apply({"nic_tuning": True})
+
+        assert result["success"] is True
+        assert set(result["changed_keys"]) == {
+            "EnableGreenEthernet",
+            "PowerSavingMode",
+            "GigaLite",
+            "*SelectiveSuspend",
+        }

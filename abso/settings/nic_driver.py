@@ -13,6 +13,10 @@ tunes the adapter's *driver advanced properties* toward a low-jitter profile:
   our transmit path, which otherwise injects multi-millisecond stalls.
 - ``*EEE`` (Energy Efficient Ethernet) -> Disabled - keeps the PHY out of
   low-power idle so the first packet after an idle gap is not delayed.
+- ``EnableGreenEthernet`` / ``PowerSavingMode`` / ``GigaLite`` /
+  ``*SelectiveSuspend`` -> Disabled - turns off vendor-specific NIC power-saving
+  states (common on Realtek 2.5GbE adapters) that can inject micro-jitter into
+  bursty UDP netplay packets.
 
 This is *per-NIC, opt-in* tuning. Advanced-property registry keywords vary by
 vendor (Intel, Realtek, Killer, Aquantia all spell them differently), so each
@@ -49,6 +53,10 @@ _TARGETS: dict[str, tuple[str, str]] = {
     "RSS": ("Receive Side Scaling", "1"),
     "FlowControl": ("Flow Control", "0"),
     "EEE": ("Energy Efficient Ethernet", "0"),
+    "GreenEthernet": ("Green Ethernet", "0"),
+    "PowerSavingMode": ("Power Saving Mode", "0"),
+    "GigaLite": ("Gigabit Lite", "0"),
+    "SelectiveSuspend": ("NIC Selective Suspend", "0"),
 }
 
 
@@ -105,12 +113,16 @@ class NicDriverHandler(SettingsHandler):
                     title="NIC driver latency properties are not tuned",
                     severity="info",
                     current_value=f"{adapter}: " + ", ".join(sorted(suboptimal)),
-                    optimal_value=("Interrupt Moderation off, RSS on, Flow Control off, EEE off"),
+                    optimal_value=(
+                        "Interrupt Moderation off, RSS on, Flow Control off, "
+                        "EEE and NIC power-saving off"
+                    ),
                     explanation=(
                         "Opt-in, per-NIC tuning: disabling interrupt moderation, flow "
-                        "control, and Energy Efficient Ethernet while enabling RSS lowers "
-                        "receive tail latency for online play. Applies only to the active "
-                        "adapter and may briefly reset the link."
+                        "control, Energy Efficient Ethernet, and vendor NIC power-saving "
+                        "modes (Green Ethernet, Power Saving Mode, Gigabit Lite, Selective "
+                        "Suspend) while enabling RSS lowers receive tail latency for online "
+                        "play. Applies only to the active adapter and may briefly reset the link."
                     ),
                     category="network",
                 )

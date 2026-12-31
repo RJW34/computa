@@ -290,6 +290,8 @@ class ColorProfileSettingsHandler(SettingsHandler):
             "digital_vibrance": self._get_digital_vibrance(),
             "color_depth_bits": color_info.get("bits_per_channel"),
             "color_encoding": color_info.get("encoding"),
+            "hdr_active": color_info.get("hdr_active"),
+            "hdr_icc_profile": self._get_hdr_icc_profile(monitor_info),
             "monitor_device": monitor_info.get("device_name") if monitor_info else None,
             "monitor_id": monitor_info.get("monitor_id") if monitor_info else None,
         }
@@ -317,7 +319,24 @@ class ColorProfileSettingsHandler(SettingsHandler):
             )
 
         icc = current.get("icc_profile")
-        if icc is None:
+        if current.get("hdr_active") is True:
+            if not current.get("hdr_icc_profile"):
+                issues.append(
+                    Issue(
+                        title="No Windows HDR Calibration profile detected",
+                        severity="info",
+                        current_value="None / default",
+                        optimal_value="Calibrated HDR ICC profile (Windows HDR Calibration app)",
+                        explanation=(
+                            "Windows HDR is active without a display-specific HDR calibration "
+                            "profile. Running Microsoft's Windows HDR Calibration app provides "
+                            "accurate black-floor and peak-luminance metadata to Windows and "
+                            "HDR games (such as Overwatch 2 and Melee Unlocked)."
+                        ),
+                        category="color",
+                    )
+                )
+        elif icc is None:
             issues.append(
                 Issue(
                     title="No ICC color profile detected",
@@ -595,6 +614,19 @@ class ColorProfileSettingsHandler(SettingsHandler):
         except Exception as e:
             logger.debug(f"Failed to read ICC profile from registry: {e}")
             return None
+
+    def _get_hdr_icc_profile(self, monitor_info: dict[str, Any] | None) -> str | None:
+        """Read the active HDR profile, which Windows keeps apart in ICMProfileAC."""
+        if not monitor_info:
+            return None
+        class_index = monitor_info.get("class_index", "0000")
+        reg_path = f"{ICM_ASSOC_BASE}\\{DISPLAY_CLASS_GUID}\\{class_index}"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ) as key:
+                value, _ = winreg.QueryValueEx(key, "ICMProfileAC")
+        except OSError:
+            return None
+        return value[0] if value else None
 
     def _get_icc_profile_list(self, monitor_info: dict[str, Any] | None = None) -> list[str] | None:
         """Read the full ICMProfile multi-string list from the registry.
@@ -1156,6 +1188,7 @@ class ColorProfileSettingsHandler(SettingsHandler):
         result: dict[str, Any] = {
             "bits_per_channel": None,
             "encoding": None,
+            "hdr_active": None,
         }
 
         try:
@@ -1184,6 +1217,9 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 result["encoding"] = COLOR_ENCODING_NAMES.get(
                     info.colorEncoding, f"Unknown({info.colorEncoding})"
                 )
+                # Bit 1 = advancedColorEnabled, bit 2 = wideColorEnforced. Both set
+                # means Auto Color Management on an SDR desktop, not HDR.
+                result["hdr_active"] = info.value & 0x6 == 0x2
 
         except Exception as e:
             logger.debug(f"CCD color info detection failed: {e}")
