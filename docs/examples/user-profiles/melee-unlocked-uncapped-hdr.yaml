@@ -94,3 +94,7 @@ in_game_settings:
     setting: "HDR output"
     value: "On"
     reason: "Native HDR10 at 200 nits paper white; needs Windows HDR on"
+  - category: "Audio (F1)"
+    setting: "Audio buffer"
+    value: "10-15 ms if glitch-free (default 30 ms in port-settings.ini)"
+    reason: "Under WASAPI Exclusive mode, trimming audio_buffer_ms reduces audio delay without affecting frame pacing"

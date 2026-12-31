@@ -1206,6 +1206,9 @@ class DRSProfileManager:
 
         # Triple buffering
         "triple_buffering": 0x20FDD1F9,     # OGL_TRIPLE_BUFFER_ID
+
+        # Vulkan/OpenGL present method (DXGI swapchain layering for borderless VRR/HDR)
+        "vulkan_present_method": 0x20D690F8,  # OGL_DX_PRESENT_DEBUG
     }
 
     # Setting value mappings
@@ -1349,6 +1352,15 @@ class DRSProfileManager:
         "off": 0x96861077,      # VSYNCTEARCONTROL_DISABLE
         "enable": 0x99941284,   # VSYNCTEARCONTROL_ENABLE
         "on": 0x99941284,       # VSYNCTEARCONTROL_ENABLE
+    }
+
+    VULKAN_PRESENT_METHOD_VALUES = {
+        # OGL_DX_PRESENT_DEBUG (0x20D690F8): Vulkan/OpenGL present method
+        "auto": 0x00000000,
+        "native": 0x00000001,
+        "prefer_native": 0x00000001,
+        "dxgi_swapchain": 0x00000002,
+        "prefer_layered_dxgi": 0x00000002,
     }
 
     def __init__(self):
@@ -2257,6 +2269,8 @@ class DRSProfileManager:
             "fps_cap": ("frame_rate_limiter_v3", {"off": 0, "disabled": 0}),
             "vsync_tear_control": ("vsync_tear_control", self.VSYNC_TEAR_CONTROL_VALUES),
             "vsync_vrr_control": ("vsync_vrr_control", {"disable": 0, "off": 0, "enable": 1, "on": 1}),
+            "vulkan_present_method": ("vulkan_present_method", self.VULKAN_PRESENT_METHOD_VALUES),
+            "vulkan_dxgi_present": ("vulkan_present_method", self.VULKAN_PRESENT_METHOD_VALUES),
         }
 
         if name_lower in setting_map:

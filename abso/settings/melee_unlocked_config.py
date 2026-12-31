@@ -163,9 +163,74 @@ class MeleeUnlockedConfigHandler(SettingsHandler):
                     result[key] = self._read_value(content, key)
         return result
 
+    CONSERVATIVE_AUDIO_BUFFER_MS = 25
+
     def audit(self) -> list[Issue]:
-        # The right frame-rate mode is the profile's choice; nothing to audit.
-        return []
+        """Surface read-only Melee Unlocked configuration opportunities."""
+        issues: list[Issue] = []
+        if not self.settings_path.is_file():
+            return issues
+        try:
+            content = read_config_text(self.settings_path)
+        except OSError:
+            return issues
+
+        raw_audio_buffer = self._read_value(content, "audio_buffer_ms")
+        if raw_audio_buffer is not None:
+            try:
+                audio_buffer_ms = int(raw_audio_buffer.strip())
+            except ValueError:
+                audio_buffer_ms = None
+            if audio_buffer_ms is not None and audio_buffer_ms >= self.CONSERVATIVE_AUDIO_BUFFER_MS:
+                issues.append(
+                    Issue(
+                        title="Melee Unlocked audio buffer is conservative",
+                        severity="info",
+                        current_value=f"{audio_buffer_ms} ms",
+                        optimal_value="10-15 ms (if crackle-free in WASAPI Exclusive)",
+                        explanation=(
+                            f"port-settings.ini sets audio_buffer_ms {audio_buffer_ms}, which "
+                            "adds avoidable audio delay under WASAPI Exclusive mode. Lowering "
+                            "it toward 10-15 ms trims audio latency if your audio device runs "
+                            "without crackling."
+                        ),
+                        category="game_config",
+                    )
+                )
+
+        backend = (self._read_value(content, "backend") or "").strip().lower()
+        if backend and backend != "d3d12":
+            issues.append(
+                Issue(
+                    title="Melee Unlocked is not using the Direct3D 12 backend",
+                    severity="info",
+                    current_value=backend,
+                    optimal_value="d3d12",
+                    explanation=(
+                        "Melee Unlocked's built-in NVIDIA Reflex pacing and native HDR10 "
+                        "output require the Direct3D 12 backend."
+                    ),
+                    category="game_config",
+                )
+            )
+
+        reflex = (self._read_value(content, "reflex") or "").strip()
+        if reflex == "0":
+            issues.append(
+                Issue(
+                    title="Melee Unlocked NVIDIA Reflex is disabled",
+                    severity="info",
+                    current_value="Off (reflex 0)",
+                    optimal_value="On (1) or On + Boost (2)",
+                    explanation=(
+                        "Enabling NVIDIA Reflex in Melee Unlocked reduces render queue "
+                        "latency and enables automatic G-SYNC frame pacing under D3D12."
+                    ),
+                    category="game_config",
+                )
+            )
+
+        return issues
 
     def preflight(self, settings: dict[str, Any]) -> dict[str, Any]:
         _targets, error = self._validate(settings)
