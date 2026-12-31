@@ -7,6 +7,7 @@ and HKCU AMD Software paths.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import winreg
 from typing import Any
@@ -599,17 +600,21 @@ class AmdSettingsHandler(SettingsHandler):
             "thermal_throttling": "PP_ThermalAutoThrottlingEnable",
         }
         for data_key, reg_name in driver_restore_map.items():
-            if data_key in data and data[data_key] is not None:
-                try:
+            if data_key not in data:
+                continue
+            try:
+                if data[data_key] is not None:
                     _write_reg_dword(
                         winreg.HKEY_LOCAL_MACHINE,
                         driver_key,
                         reg_name,
                         data[data_key],
                     )
-                except (PermissionError, OSError) as exc:
-                    logger.error("Failed to restore AMD driver %s: %s", reg_name, exc)
-                    success = False
+                else:
+                    self._delete_reg_value(winreg.HKEY_LOCAL_MACHINE, driver_key, reg_name)
+            except (PermissionError, OSError) as exc:
+                logger.error("Failed to restore AMD driver %s: %s", reg_name, exc)
+                success = False
 
         # Software settings (HKCU)
         software_restore_map: dict[str, tuple[str, str]] = {
@@ -621,19 +626,23 @@ class AmdSettingsHandler(SettingsHandler):
             "radeon_boost": (_AMD_CN_KEY, "BoostEnabled"),
         }
         for data_key, (subkey, reg_name) in software_restore_map.items():
-            if data_key in data and data[data_key] is not None:
-                try:
+            if data_key not in data:
+                continue
+            try:
+                if data[data_key] is not None:
                     _write_reg_dword(
                         winreg.HKEY_CURRENT_USER,
                         subkey,
                         reg_name,
                         data[data_key],
                     )
-                except (PermissionError, OSError) as exc:
-                    logger.error(
-                        "Failed to restore AMD software %s: %s", reg_name, exc
-                    )
-                    success = False
+                else:
+                    self._delete_reg_value(winreg.HKEY_CURRENT_USER, subkey, reg_name)
+            except (PermissionError, OSError) as exc:
+                logger.error(
+                    "Failed to restore AMD software %s: %s", reg_name, exc
+                )
+                success = False
 
         return success
 
@@ -695,6 +704,25 @@ class AmdSettingsHandler(SettingsHandler):
             ),
         }
 
+    @staticmethod
+    def _delete_reg_value(hive: int, subkey: str, reg_name: str) -> None:
+        """Delete a registry value if present (used when backup recorded None)."""
+        # Probe read-only first so absent values never trigger unnecessary
+        # KEY_SET_VALUE access (e.g. non-admin environments or untouched keys).
+        try:
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as rkey:
+                winreg.QueryValueEx(rkey, reg_name)
+        except (FileNotFoundError, PermissionError, OSError):
+            return
+        try:
+            with (
+                winreg.OpenKey(hive, subkey, 0, winreg.KEY_SET_VALUE) as key,
+                contextlib.suppress(FileNotFoundError),
+            ):
+                winreg.DeleteValue(key, reg_name)
+        except FileNotFoundError:
+            pass
+
     def _apply_driver_setting(
         self,
         reg_name: str,
@@ -706,9 +734,15 @@ class AmdSettingsHandler(SettingsHandler):
         driver_key: str | None = None,
         driver_applied: list[str] | None = None,
     ) -> None:
-        """Write a single AMD driver registry DWORD."""
+        """Write a single AMD driver registry DWORD (marking reboot only if changed)."""
         target_key = driver_key or self._resolve_driver_key()
         try:
+            current_val = _read_reg_dword(
+                winreg.HKEY_LOCAL_MACHINE, target_key, reg_name
+            )
+            if current_val == value:
+                logger.debug("AMD driver %s already %d; skipping write", reg_name, value)
+                return
             _write_reg_dword(
                 winreg.HKEY_LOCAL_MACHINE, target_key, reg_name, value
             )

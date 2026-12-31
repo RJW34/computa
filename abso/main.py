@@ -2193,6 +2193,14 @@ def reapply(json_output: bool) -> None:
                     requires_reboot=result.requires_reboot,
                     reboot_reasons=result.reboot_reasons,
                 )
+            applied_settings = list(result.applied_settings) if result else []
+            changed_settings = list(result.changed_settings) if result else []
+            requires_reboot = bool(result.requires_reboot) if result else False
+            reboot_reasons = list(result.reboot_reasons) if result else []
+            handler_applied_details = dict(result.handler_applied_details) if result else {}
+            monitor_adaptive_sync_state = (
+                result.monitor_adaptive_sync_state if result else None
+            )
             output_json(
                 {
                     "success": reapply_succeeded,
@@ -2201,6 +2209,14 @@ def reapply(json_output: bool) -> None:
                     "fallback_applied": fallback_applied,
                     "fallback_chain": fallback_chain,
                     "backup_id": tx.backup_id,
+                    "changed": bool(changed_settings),
+                    "changed_settings": changed_settings,
+                    "applied_settings": applied_settings,
+                    "handler_applied_details": handler_applied_details,
+                    "monitor_adaptive_sync_state": monitor_adaptive_sync_state,
+                    "requires_reboot": requires_reboot,
+                    "reboot_pending": requires_reboot,
+                    "reboot_reasons": reboot_reasons,
                     "warnings": warnings,
                     "notices": notices,
                     "post_apply_notes": post_apply_notes,
@@ -2278,6 +2294,16 @@ def verify(profile_name: str, json_output: bool) -> None:
     applier = ProfileApplier()
 
     try:
+        # Reconcile stale reboot_pending after a reboot before running verify
+        # so verify never disagrees with state/health/apply on post-boot status.
+        state_snapshot = _read_state_snapshot()
+        active_profile = resolve_profile_id(state_snapshot.get("current_profile"))
+        if active_profile == profile_name and state_snapshot.get("reboot_pending"):
+            from abso.core.state_reconcile import state_should_clear_reboot_pending
+
+            if state_should_clear_reboot_pending(state_snapshot):
+                _reconcile_reboot_pending_after_verified_boot(state_snapshot, {"all_active": True})
+
         result = applier.verify_profile(profile_name)
 
         if json_output:
@@ -2317,11 +2343,21 @@ def verify(profile_name: str, json_output: bool) -> None:
                 )
 
         for handler_name, handler_result in handlers.items():
-            if not handler_result.get("settings"):
+            settings_map = handler_result.get("settings")
+            global_failures = list(handler_result.get("global_failures") or [])
+            setting_failures = list(handler_result.get("setting_failures") or [])
+            handler_error = handler_result.get("error")
+            if not settings_map and not global_failures and not setting_failures and not handler_error:
                 continue
 
             console.print(f"\n[bold]{handler_name}:[/bold]")
-            for setting_name, setting_info in handler_result.get("settings", {}).items():
+            if handler_error:
+                console.print(f"  [red]Error: {handler_error}[/red]")
+            for failure in global_failures:
+                console.print(f"  [yellow]Global mismatch: {failure}[/yellow]")
+            for failure in setting_failures:
+                console.print(f"  [yellow]Mismatch: {failure}[/yellow]")
+            for setting_name, setting_info in (settings_map or {}).items():
                 status = (
                     "[green]Active[/green]"
                     if setting_info.get("active")
@@ -2460,15 +2496,20 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool, force: bo
     state = _read_state_snapshot()
     baseline_id = state.get("baseline_backup_id")
     if not baseline_id and not skip_restore:
-        # Fall back to the oldest recorded baseline-type backup: the one
-        # closest to the pre-ABSO system state.
+        # Fall back to the oldest recorded baseline-type backup, or oldest
+        # pre_apply backup if the user skipped `computa setup` and applied directly.
+        all_backups = list_backup_payloads(BACKUPS_DIR)
         baselines = [
-            item
-            for item in list_backup_payloads(BACKUPS_DIR)
-            if item.get("backup_type") == "baseline"
+            item for item in all_backups if item.get("backup_type") == "baseline"
         ]
         if baselines:
             baseline_id = sorted(item["id"] for item in baselines)[0]
+        else:
+            pre_applies = [
+                item for item in all_backups if item.get("backup_type") in ("pre_apply", None)
+            ]
+            if pre_applies:
+                baseline_id = sorted(item["id"] for item in pre_applies)[0]
 
     if not json_output:
         console.print(Panel("Uninstall computa", style="bold red"))
@@ -3889,8 +3930,16 @@ def memory_clear(json_output: bool) -> None:
     help="Debloat tier (1=safe, 2=moderate, 3=aggressive)",
 )
 @click.option("--dry-run", is_flag=True, help="Show what would be changed without applying")
+@click.option("--no-backup", is_flag=True, help="Skip pre-debloat backup (not recommended)")
+@click.option("--yes", "-y", is_flag=True, help="Skip interactive confirmation prompt")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON")
-def debloat(tier: int, dry_run: bool, json_output: bool) -> None:
+def debloat(
+    tier: int,
+    dry_run: bool,
+    no_backup: bool,
+    yes: bool,
+    json_output: bool,
+) -> None:
     """Apply Windows debloat and privacy tweaks.
 
     Tier 1: Safe telemetry/privacy tweaks (always reversible).
@@ -3904,6 +3953,7 @@ def debloat(tier: int, dry_run: bool, json_output: bool) -> None:
         sys.exit(1)
 
     try:
+        from abso.core.mutation_lock import acquire_mutation_lock
         from abso.settings.debloat import DebloatHandler
 
         handler = DebloatHandler(tier=tier)
@@ -3944,8 +3994,24 @@ def debloat(tier: int, dry_run: bool, json_output: bool) -> None:
                 console.print(
                     "[red]WARNING: Tier 3 removes appx packages. This is partially irreversible.[/red]"
                 )
+            if not yes and not click.confirm(
+                f"Apply Debloat Tier {tier} changes now?",
+                default=(tier < 3),
+            ):
+                console.print("[dim]Debloat cancelled.[/dim]")
+                return
 
-        result = handler.apply({"debloat_tier": tier})
+        with acquire_mutation_lock():
+            backup_id: str | None = None
+            if not no_backup:
+                BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+                backup_id = BackupManager(BACKUPS_DIR).create_backup(
+                    profile_id=f"debloat-tier-{tier}",
+                    backup_type="pre_debloat",
+                )
+            result = handler.apply({"debloat_tier": tier})
+            if backup_id:
+                result["backup_id"] = backup_id
 
         if json_output:
             output_json(result)
@@ -4096,11 +4162,12 @@ def cpu_balance(
         enable_cpu_sets or partition_kwargs["enable_cpu_sets"]
     )
 
-    # Keep the game's process priority asserted for the whole session. The
-    # tray skips its own five-minute backend launch while this governor runs.
+    # Keep the game's process priority asserted for offline/non-online sessions.
+    # Skip mid-match priority polling when --online is set so online competitive
+    # anti-cheat sessions do not receive repeated PROCESS_SET_INFORMATION calls.
     session_upkeep = None
     profile = get_profile_instances().get(resolve_profile_id(profile_id) or "")
-    if profile is not None:
+    if profile is not None and not online:
         from abso.core.apply_hooks import enforce_running_process_priority
 
         def session_upkeep() -> None:
@@ -4612,7 +4679,11 @@ def update_cmd(
             )
         if should_install:
             try:
-                launch_silent_installer(Path(result["installer_path"]), relaunch_tray=True)
+                launch_silent_installer(
+                    Path(result["installer_path"]),
+                    expected_sha256=result.get("sha256"),
+                    relaunch_tray=True,
+                )
                 result["status"] = "installing"
             except Exception as exc:
                 result["status"] = "install_launch_failed"
@@ -4687,6 +4758,10 @@ def gui_init(json_output: bool, verify: bool) -> None:
 
     try:
         hardware_data: dict[str, Any] | None = HardwareDetector().detect_all()
+        if isinstance(hardware_data, dict) and "ram_gb" not in hardware_data:
+            ram_info = hardware_data.get("ram")
+            if isinstance(ram_info, dict) and ram_info.get("total_gb") is not None:
+                hardware_data["ram_gb"] = ram_info["total_gb"]
     except Exception as exc:
         logger.debug("gui-init hardware detect skipped: %s", exc)
         hardware_data = None

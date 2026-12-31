@@ -531,14 +531,14 @@ class OBSSettingsHandler(SettingsHandler):
         Returns:
             True if restore succeeded, False otherwise.
         """
+        profiles_data = data.get("profiles", {})
+        if not profiles_data or data.get("obs_path") is None:
+            logger.debug("No OBS profile data in backup - nothing to restore")
+            return True  # Nothing to restore is not a failure
+
         if not self._profiles_path:
             logger.error("OBS profiles path not found")
             return False
-
-        profiles_data = data.get("profiles", {})
-        if not profiles_data:
-            logger.warning("No profile data in backup")
-            return True  # Nothing to restore is not a failure
 
         success = True
         for profile_name, profile_data in profiles_data.items():

@@ -450,6 +450,14 @@ class YAMLProfileLoader:
                 "executable_hints",
                 "a non-empty list of non-empty strings",
             )
+        _forbidden_chars = set("';\"`$|&<>()\\/\r\n\t\x00\u2018\u2019\u201a\u201b\u201c\u201d")
+        for item in executable_hints:
+            if any(ch in _forbidden_chars for ch in item):
+                raise _field_type_error(
+                    path,
+                    "executable_hints",
+                    "safe executable filenames without quotes, smart quotes, path separators, or shell characters",
+                )
 
         base_name = data.get("base", "balanced")
         if not isinstance(base_name, str):

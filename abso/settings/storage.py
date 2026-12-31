@@ -36,10 +36,17 @@ class StorageSettingsHandler(SettingsHandler):
 
     def detect(self) -> dict[str, Any]:
         """Detect current storage settings."""
+        short_names_raw = self._get_8dot3_raw()
+        short_names_disabled: bool | None = None
+        if short_names_raw == 1:
+            short_names_disabled = True
+        elif short_names_raw in (0, 2, 3):
+            short_names_disabled = False
         return {
             "last_access_disabled": self._get_last_access_disabled(),
             "last_access_raw": self._get_last_access_raw(),
-            "short_names_disabled": self._get_8dot3_disabled(),
+            "short_names_disabled": short_names_disabled,
+            "short_names_raw": short_names_raw,
             "trim_enabled": self._get_trim_enabled(),
         }
 
@@ -168,7 +175,12 @@ class StorageSettingsHandler(SettingsHandler):
                 res = self._set_last_access_disabled(bool(data["last_access_disabled"]))
                 if isinstance(res, dict) and not res.get("success", True):
                     all_ok = False
-            if data.get("short_names_disabled") is not None:
+            short_raw = data.get("short_names_raw")
+            if short_raw is not None:
+                res = self._set_8dot3_value(str(short_raw))
+                if isinstance(res, dict) and not res.get("success", True):
+                    all_ok = False
+            elif data.get("short_names_disabled") is not None:
                 res = self._set_8dot3_disabled(bool(data["short_names_disabled"]))
                 if isinstance(res, dict) and not res.get("success", True):
                     all_ok = False
@@ -264,8 +276,12 @@ class StorageSettingsHandler(SettingsHandler):
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    def _get_8dot3_disabled(self) -> bool | None:
-        """Check if 8.3 short filename creation is disabled."""
+    def _get_8dot3_raw(self) -> int | None:
+        """Return raw disable8dot3 value (0-3), or None if unknown.
+
+        Value 1 = disabled on all volumes; 0 = enabled on all volumes;
+        2 = per-volume (Win10/11 default); 3 = disabled except system volume.
+        """
         try:
             result = subprocess.run(
                 ["fsutil", "behavior", "query", "disable8dot3"],
@@ -274,37 +290,38 @@ class StorageSettingsHandler(SettingsHandler):
                 timeout=10,
                 creationflags=no_window_creationflags(),
             )
-
             if result.returncode == 0:
                 output = result.stdout.lower()
-                # Value 1 = disabled on all volumes; 0 = enabled on all volumes;
-                # 2 = per-volume (Win10/11 default); 3 = disabled except system volume.
                 match = re.search(r"(?:=|:\s*|set to\s*)\s*([0-3])\b", output)
                 if match:
-                    val = int(match.group(1))
-                    if val == 1:
-                        return True
-                    if val in (0, 2):
-                        return False
+                    return int(match.group(1))
                 reg_val = self._read_filesystem_dword("NtfsDisable8dot3NameCreation")
-                if reg_val == 1:
-                    return True
-                if reg_val in (0, 2):
-                    return False
-
+                if reg_val in (0, 1, 2, 3):
+                    return reg_val
         except subprocess.TimeoutExpired:
             logger.warning("Timeout querying disable8dot3")
         except Exception as e:
-            logger.debug(f"Failed to get disable8dot3: {e}")
+            logger.debug(f"Failed to get disable8dot3 raw value: {e}")
+        return None
 
+    def _get_8dot3_disabled(self) -> bool | None:
+        """Check if 8.3 short filename creation is disabled."""
+        raw = self._get_8dot3_raw()
+        if raw == 1:
+            return True
+        if raw in (0, 2, 3):
+            return False
         return None
 
     def _set_8dot3_disabled(self, disabled: bool) -> dict[str, Any]:
         """Enable or disable 8.3 short filename creation."""
+        return self._set_8dot3_value("1" if disabled else "0")
+
+    def _set_8dot3_value(self, value: str) -> dict[str, Any]:
+        """Set disable8dot3 to an explicit fsutil value (0-3)."""
         try:
-            value = "1" if disabled else "0"
             result = subprocess.run(
-                ["fsutil", "behavior", "set", "disable8dot3", value],
+                ["fsutil", "behavior", "set", "disable8dot3", str(value)],
                 capture_output=True,
                 text=True,
                 timeout=10,

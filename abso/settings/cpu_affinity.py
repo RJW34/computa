@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import logging
-import subprocess
 import winreg
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +18,6 @@ from typing import Any
 from abso.core.exceptions import RegistryWriteError
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
-from abso.utils.proc import no_window_creationflags
 from abso.utils.validation import validate_executable_name, validate_executable_path
 
 logger = logging.getLogger(__name__)
@@ -367,20 +365,18 @@ class CpuAffinityHandler(SettingsHandler):
         # hybrid topologies completely.
         classified_from_os = False
         try:
-            from abso.core.cpu_sets import get_partition
+            from abso.core.cpu_sets import classify_partition, get_system_cpu_sets
 
-            partition = get_partition()
-            if partition and partition.fast_ids and partition.background_ids:
-                # Map CpuSet logical indices if they match our detected cores.
+            entries = get_system_cpu_sets()
+            partition = classify_partition(entries) if entries else None
+            if partition and partition.game_ids and partition.background_ids:
+                game_set = set(partition.game_ids)
+                bg_set = set(partition.background_ids)
                 fast_indices = sorted(
-                    c.logical_index
-                    for c in getattr(partition, "all_cores", ())
-                    if c.cpu_set_id in set(partition.fast_ids)
+                    entry.logical_index for entry in entries if entry.id in game_set
                 )
                 bg_indices = sorted(
-                    c.logical_index
-                    for c in getattr(partition, "all_cores", ())
-                    if c.cpu_set_id in set(partition.background_ids)
+                    entry.logical_index for entry in entries if entry.id in bg_set
                 )
                 if fast_indices and bg_indices:
                     topology.p_cores = fast_indices
@@ -727,18 +723,14 @@ class CpuAffinityHandler(SettingsHandler):
             image_name = f"{image_name}.exe"
 
         try:
-            from abso.core.cpu_balancer import enumerate_processes
+            from abso.core.cpu_balancer import enumerate_processes, load_kernel32
 
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
-            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32 = load_kernel32()
             kernel32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
             kernel32.SetProcessAffinityMask.restype = ctypes.c_bool
-            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-            kernel32.CloseHandle.restype = ctypes.c_bool
 
             PROCESS_SET_INFORMATION = 0x0200
-            for pid, proc_image, _ppid in enumerate_processes():
+            for pid, proc_image, _ppid in enumerate_processes(kernel32):
                 if proc_image.lower() != image_name:
                     continue
                 handle = kernel32.OpenProcess(PROCESS_SET_INFORMATION, False, pid)
@@ -756,31 +748,4 @@ class CpuAffinityHandler(SettingsHandler):
                     kernel32.CloseHandle(handle)
             return
         except Exception as exc:
-            logger.debug("Win32 live affinity failed for %s (%s); falling back", exe_name, exc)
-
-        process_name = Path(exe_name).stem.replace("'", "''")
-        ps_script = (
-            f"$procs = Get-Process -Name '{process_name}' "
-            f"-ErrorAction SilentlyContinue; "
-            f"foreach ($p in $procs) {{ "
-            f"try {{ $p.ProcessorAffinity = [IntPtr][BitConverter]::ToInt64("
-            f"[BitConverter]::GetBytes([UInt64]{int(mask)}), 0) }} "
-            f"catch {{}} }}"
-        )
-
-        try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_script],
-                capture_output=True,
-                timeout=5,
-                creationflags=no_window_creationflags(),
-            )
-            logger.debug(
-                "Set live affinity for running %s to 0x%X", exe_name, mask
-            )
-        except subprocess.TimeoutExpired:
-            logger.warning("Timeout setting live affinity for %s", exe_name)
-        except Exception as exc:
-            logger.debug(
-                "Could not set live affinity for %s: %s", exe_name, exc
-            )
+            logger.debug("Win32 live affinity failed for %s (%s)", exe_name, exc)

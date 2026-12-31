@@ -235,12 +235,34 @@ function Repair-StartupActiveProfileState {
     $statePath = "$($Record.sync_state_path)"
     $appliedAt = if ($Record.timestamp) { "$($Record.timestamp)" } else { (Get-Date).ToString("o") }
 
-    $state = @{
+    # Preserve durable setup/baseline metadata from any existing state file so
+    # tray startup reconciliation never erases baseline_backup_id or setup_completed.
+    $existingState = $null
+    if (Test-Path -LiteralPath $statePath) {
+        try {
+            $existingRaw = [System.IO.File]::ReadAllText($statePath, [System.Text.Encoding]::UTF8)
+            if (-not [string]::IsNullOrWhiteSpace($existingRaw)) {
+                $existingState = $existingRaw | ConvertFrom-Json
+            }
+        }
+        catch {
+            $existingState = $null
+        }
+    }
+
+    $state = [ordered]@{
         current_profile = "$($Record.id)"
         applied_at = $appliedAt
         reboot_pending = $false
         reboot_reasons = @()
         source = "tray_startup_reconciliation"
+    }
+    if ($existingState) {
+        foreach ($preserveKey in @("baseline_backup_id", "setup_completed", "setup_completed_at")) {
+            if ($existingState.PSObject.Properties[$preserveKey] -and $null -ne $existingState.$preserveKey) {
+                $state[$preserveKey] = $existingState.$preserveKey
+            }
+        }
     }
 
     try {

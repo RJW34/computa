@@ -348,19 +348,33 @@ exit $p.ExitCode
                 root / "nvidiaProfileInspector.exe",
             ])
 
+        # Only search untrusted CWD / user-writable locations in non-frozen dev runs.
+        elevated_frozen = False
+        if getattr(sys, "frozen", False):
+            try:
+                from abso.utils.admin import is_admin
+
+                elevated_frozen = is_admin()
+            except Exception:
+                elevated_frozen = False
+
+        if not elevated_frozen:
+            common_paths += [
+                # Current directory
+                Path("nvidiaProfileInspector.exe"),
+                Path("tools/nvidiaProfileInspector.exe"),
+                Path("tools/npi/nvidiaProfileInspector.exe"),
+                # User's home directory
+                Path.home() / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
+                Path.home() / "Tools" / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
+                # Local AppData
+                Path(os.environ.get("LOCALAPPDATA", "")) / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
+            ]
+
         common_paths += [
-            # Current directory
-            Path("nvidiaProfileInspector.exe"),
-            Path("tools/nvidiaProfileInspector.exe"),
-            Path("tools/npi/nvidiaProfileInspector.exe"),
-            # User's home directory
-            Path.home() / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
-            Path.home() / "Tools" / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
-            # Program Files
+            # Program Files (trusted system locations)
             Path(os.environ.get("PROGRAMFILES", "C:\\Program Files")) / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
             Path(os.environ.get("PROGRAMFILES(X86)", "C:\\Program Files (x86)")) / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
-            # Local AppData
-            Path(os.environ.get("LOCALAPPDATA", "")) / "nvidiaProfileInspector" / "nvidiaProfileInspector.exe",
         ]
 
         for path in common_paths:

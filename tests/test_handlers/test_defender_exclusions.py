@@ -76,13 +76,22 @@ class TestRestore:
         return_value=[r"C:\Pre", r"C:\AddedByAbso"],
     )
     def test_restore_removes_only_delta(self, _current, mock_ps):
+        import base64
+        import json
+        import re
+
         mock_ps.return_value = _ps(returncode=0)
         ok = DefenderExclusionsHandler().restore({"exclusion_paths": [r"C:\Pre"]})
         assert ok is True
-        # Exactly one Remove-MpPreference, for the path added since the backup.
+        # Exactly one Remove-MpPreference, for the path added since the backup,
+        # passed via Base64-encoded JSON rather than single-quoted string interpolation.
         assert mock_ps.call_count == 1
-        assert "C:\\AddedByAbso" in mock_ps.call_args.args[0]
-        assert "Remove-MpPreference" in mock_ps.call_args.args[0]
+        ps_cmd = mock_ps.call_args.args[0]
+        assert "Remove-MpPreference" in ps_cmd
+        b64_match = re.search(r"FromBase64String\('([^']+)'\)", ps_cmd)
+        assert b64_match is not None
+        decoded_path = json.loads(base64.b64decode(b64_match.group(1)).decode("utf-8"))
+        assert decoded_path == r"C:\AddedByAbso"
 
     @patch.object(DefenderExclusionsHandler, "_run_ps")
     @patch.object(DefenderExclusionsHandler, "_current_exclusions", return_value=[r"C:\Pre"])

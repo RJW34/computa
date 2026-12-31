@@ -277,6 +277,23 @@ class NvidiaSettingsHandler(SettingsHandler):
             _UNVERIFIED_PROFILE_REUSE_STATES | _MANUAL_BINDING_STATES
         )
 
+    @staticmethod
+    def _is_missing_nvidia_driver_error(error_or_exc: Any) -> bool:
+        """Return True when NVAPI failed because no NVIDIA driver/GPU is present."""
+        from abso.settings.nvidia.nvapi_drs import NVAPIError, NvAPIStatus
+
+        if isinstance(error_or_exc, NVAPIError) and error_or_exc.status in (
+            NvAPIStatus.LIBRARY_NOT_FOUND,
+            NvAPIStatus.NVIDIA_DEVICE_NOT_FOUND,
+        ):
+            return True
+        text = str(error_or_exc or "").lower()
+        return (
+            "nvapi64.dll not found" in text
+            or "library_not_found" in text
+            or "nvidia_device_not_found" in text
+        )
+
     def preflight(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Validate strict NVIDIA profile prerequisites before apply."""
         requested = self._extract_requested_settings(settings)
@@ -306,6 +323,13 @@ class NvidiaSettingsHandler(SettingsHandler):
                 profile_aliases=list(requested["driver_profile_aliases"]),
             )
         except Exception as e:
+            if self._is_missing_nvidia_driver_error(e):
+                return {
+                    "success": True,
+                    "error": None,
+                    "warnings": [],
+                    "notices": ["No NVIDIA GPU/driver detected; NVIDIA settings will no-op."],
+                }
             return {
                 "success": False,
                 "error": f"Could not verify NVIDIA profile binding safely: {e}",
@@ -314,6 +338,13 @@ class NvidiaSettingsHandler(SettingsHandler):
             }
 
         binding_state = self._normalized_binding_state(probe)
+        if self._is_missing_nvidia_driver_error(probe.get("app_binding_note") or probe.get("error")):
+            return {
+                "success": True,
+                "error": None,
+                "warnings": [],
+                "notices": ["No NVIDIA GPU/driver detected; NVIDIA settings will no-op."],
+            }
         binding_ok = self._binding_probe_is_acceptable(
             probe,
             allow_unverified_existing_profile_reuse=allow_unverified_existing_profile_reuse,
@@ -719,6 +750,18 @@ class NvidiaSettingsHandler(SettingsHandler):
                 "note": "NVAPI module unavailable - settings NOT applied, manual application required",
             }
         except Exception as e:
+            if self._is_missing_nvidia_driver_error(e):
+                logger.info("No NVIDIA GPU/driver detected (%s); skipping NVIDIA settings apply", e)
+                return {
+                    "success": True,
+                    "error": None,
+                    "requires_reboot": False,
+                    "changed": False,
+                    "applied": [],
+                    "skipped": "No NVIDIA GPU/driver detected",
+                    "warnings": warnings,
+                    "notices": notices,
+                }
             logger.error(f"NVAPI DRS error: {e}")
             applied.append(f"NVIDIA settings for {game_name} (apply manually in NVCP):")
             for key, value in nvidia_settings.items():
@@ -960,6 +1003,16 @@ class NvidiaSettingsHandler(SettingsHandler):
             if global_settings:
                 global_verify = manager.get_app_settings()
                 if global_verify.get("_error"):
+                    if self._is_missing_nvidia_driver_error(global_verify["_error"]):
+                        return {
+                            "all_active": True,
+                            "skipped": "No NVIDIA GPU/driver detected",
+                            "scope": "not_applicable",
+                            "profile_name": result["profile_name"],
+                            "global_failures": [],
+                            "setting_failures": [],
+                            "notes": ["No NVIDIA GPU/driver detected; NVIDIA verification skipped."],
+                        }
                     result["global_failures"].append(str(global_verify["_error"]))
                 else:
                     result["global_failures"] = self._collect_verification_failures(
@@ -1014,6 +1067,16 @@ class NvidiaSettingsHandler(SettingsHandler):
                         profile_name=effective_profile_name,
                     )
                     if verify_result.get("_error"):
+                        if self._is_missing_nvidia_driver_error(verify_result["_error"]):
+                            return {
+                                "all_active": True,
+                                "skipped": "No NVIDIA GPU/driver detected",
+                                "scope": "not_applicable",
+                                "profile_name": result["profile_name"],
+                                "global_failures": [],
+                                "setting_failures": [],
+                                "notes": ["No NVIDIA GPU/driver detected; NVIDIA verification skipped."],
+                            }
                         result["setting_failures"].append(str(verify_result["_error"]))
                     else:
                         result["profile_name"] = effective_profile_name
@@ -1132,6 +1195,16 @@ class NvidiaSettingsHandler(SettingsHandler):
                     )
 
         except Exception as e:
+            if self._is_missing_nvidia_driver_error(e):
+                return {
+                    "all_active": True,
+                    "skipped": "No NVIDIA GPU/driver detected",
+                    "scope": "not_applicable",
+                    "profile_name": result["profile_name"],
+                    "global_failures": [],
+                    "setting_failures": [],
+                    "notes": ["No NVIDIA GPU/driver detected; NVIDIA verification skipped."],
+                }
             result["all_active"] = False
             result["error"] = str(e)
             return result

@@ -378,7 +378,22 @@ $script:Profiles = [ordered]@{}
 foreach ($id in $script:FallbackProfiles.Keys) {
     $script:Profiles[$id] = $script:FallbackProfiles[$id]
 }
-$script:ProfileCatalogCacheFile = Join-Path $script:ScriptDir "profile-catalog-cache.json"
+$script:ProfileCatalogSeedCacheFile = Join-Path $script:ScriptDir "profile-catalog-cache.json"
+$script:ProfileCatalogCacheFile = $script:ProfileCatalogSeedCacheFile
+if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles) -and -not [string]::IsNullOrWhiteSpace($script:ScriptDir)) {
+    try {
+        $pfPrefix = [System.IO.Path]::GetFullPath($env:ProgramFiles).TrimEnd('\') + '\'
+        $scriptFull = [System.IO.Path]::GetFullPath($script:ScriptDir)
+        if ($scriptFull.StartsWith($pfPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $localDataRoot = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+                Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer"
+            } else {
+                Join-Path $env:USERPROFILE "AppData\Local\AdaptiveBattleStationOptimizer"
+            }
+            $script:ProfileCatalogCacheFile = Join-Path $localDataRoot "profile-catalog-cache.json"
+        }
+    } catch {}
+}
 $script:ProfileCatalogLastSource = $null
 $script:ProfileCatalogLastCount = 0
 $script:ProfileCatalogUsedFallback = $false
@@ -473,6 +488,7 @@ function Convert-CatalogEntriesToProfileMap {
         else {
             ""
         }
+        $desc = Format-TrayDisplayCopy -Text $rawDesc
 
         $exeHints = @()
         foreach ($exe in @($entry.executables)) {
@@ -623,12 +639,18 @@ function Convert-CatalogEntriesToProfileMap {
 }
 
 function Read-ProfileCatalogCacheEntries {
-    if (-not $script:ProfileCatalogCacheFile -or -not (Test-Path $script:ProfileCatalogCacheFile)) {
-        return @()
+    $cachePath = $script:ProfileCatalogCacheFile
+    if (-not $cachePath -or -not (Test-Path $cachePath)) {
+        if ($script:ProfileCatalogSeedCacheFile -and (Test-Path $script:ProfileCatalogSeedCacheFile)) {
+            $cachePath = $script:ProfileCatalogSeedCacheFile
+        }
+        else {
+            return @()
+        }
     }
 
     try {
-        $cacheRaw = Get-Content $script:ProfileCatalogCacheFile -Raw -ErrorAction Stop
+        $cacheRaw = Get-Content $cachePath -Raw -ErrorAction Stop
         if (-not $cacheRaw) { return @() }
         $cachePayload = $cacheRaw | ConvertFrom-Json
         if ($cachePayload -and $cachePayload.profiles) {
@@ -644,12 +666,18 @@ function Read-ProfileCatalogCacheEntries {
 
 function Read-ProfileAliasMapFromCache {
     $aliases = @{}
-    if (-not $script:ProfileCatalogCacheFile -or -not (Test-Path $script:ProfileCatalogCacheFile)) {
-        return $aliases
+    $cachePath = $script:ProfileCatalogCacheFile
+    if (-not $cachePath -or -not (Test-Path $cachePath)) {
+        if ($script:ProfileCatalogSeedCacheFile -and (Test-Path $script:ProfileCatalogSeedCacheFile)) {
+            $cachePath = $script:ProfileCatalogSeedCacheFile
+        }
+        else {
+            return $aliases
+        }
     }
 
     try {
-        $cacheRaw = Get-Content $script:ProfileCatalogCacheFile -Raw -ErrorAction Stop
+        $cacheRaw = Get-Content $cachePath -Raw -ErrorAction Stop
         if (-not $cacheRaw) { return $aliases }
         $cachePayload = $cacheRaw | ConvertFrom-Json
         if ($cachePayload -and $cachePayload.aliases) {

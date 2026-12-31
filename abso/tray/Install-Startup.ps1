@@ -10,7 +10,8 @@ param(
     [switch]$Uninstall,
     [switch]$Status,
     [switch]$Json,
-    [string]$OutputFile = ""
+    [string]$OutputFile = "",
+    [switch]$AllowUserWritablePath
 )
 
 $StartupFolder = [Environment]::GetFolderPath("Startup")
@@ -277,7 +278,57 @@ function Create-Shortcut {
     }
 }
 
+function Test-DirectorySafeForElevatedTask {
+    param([string]$DirectoryPath)
+    if ([string]::IsNullOrWhiteSpace($DirectoryPath) -or -not (Test-Path -LiteralPath $DirectoryPath)) {
+        return $false
+    }
+    try {
+        $resolved = [System.IO.Path]::GetFullPath($DirectoryPath)
+        $localAppData = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            [System.IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\') + '\'
+        } else { "" }
+        if ($localAppData -and $resolved.StartsWith($localAppData, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+        # Raw .NET: Get-Acl does not load in the tray's hidden host.
+        $dirInfo = New-Object System.IO.DirectoryInfo($resolved)
+        $acl = if ($PSVersionTable.PSEdition -eq "Core") {
+            [System.IO.FileSystemAclExtensions]::GetAccessControl($dirInfo)
+        } else { $dirInfo.GetAccessControl() }
+        # Only the bits that can change content. Write/Modify/FullControl also
+        # contain read bits, which would flag the normal Users read access.
+        $writeMask = [int]([System.Security.AccessControl.FileSystemRights]"WriteData, AppendData, WriteAttributes, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership") `
+            -bor 0x40000000 -bor 0x10000000  # GENERIC_WRITE, GENERIC_ALL
+        # SIDs, not names: group names are translated on non-English Windows.
+        $trustedSids = @(
+            "S-1-5-18",      # SYSTEM
+            "S-1-5-32-544",  # Administrators
+            "S-1-3-0",       # CREATOR OWNER
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"  # TrustedInstaller
+        )
+        foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+            if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+                continue
+            }
+            if (([int]$rule.FileSystemRights -band $writeMask) -eq 0) {
+                continue
+            }
+            if ($trustedSids -notcontains $rule.IdentityReference.Value) {
+                return $false
+            }
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Register-StartupTask {
+    if (-not $AllowUserWritablePath -and -not (Test-DirectorySafeForElevatedTask -DirectoryPath $PSScriptRoot)) {
+        throw "Refusing to register RunLevel Highest startup task targeting user-writable directory '$PSScriptRoot'. Install computa to %ProgramFiles%\computa (via computa-setup.exe) or pass -AllowUserWritablePath explicitly."
+    }
     $entryPoint = Get-StartupEntryPoint
     $taskAction = New-ScheduledTaskAction `
         -Execute $entryPoint.Execute `

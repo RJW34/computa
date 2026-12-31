@@ -84,11 +84,15 @@ class MeleeUnlockedConfigHandler(SettingsHandler):
 
     @staticmethod
     def _validate(settings: dict[str, Any]) -> tuple[dict[str, str], str | None]:
-        unknown = sorted(set(settings) - MANAGED_KEYS)
+        # Ignore framework-injected private metadata (e.g. _reboot_pending, _reboot_reasons).
+        public_settings = {
+            key: value for key, value in settings.items() if not str(key).startswith("_")
+        }
+        unknown = sorted(set(public_settings) - MANAGED_KEYS)
         if unknown:
             return {}, f"unsupported Melee Unlocked setting(s): {', '.join(unknown)}"
         targets: dict[str, str] = {}
-        for key, value in settings.items():
+        for key, value in public_settings.items():
             if isinstance(value, bool) or not isinstance(value, int | str):
                 return {}, f"{key} must be an integer, got {value!r}"
             try:

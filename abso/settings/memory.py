@@ -168,6 +168,8 @@ class MemorySettingsHandler(SettingsHandler):
                     "current": current_val,
                     "active": False,
                     "reboot_required": True,
+                    "reboot_gated": True,
+                    "registry_target_written": True,
                 }
                 results["all_active"] = False
                 results.setdefault("pending_reboot_gated_settings", []).append("large_system_cache")
@@ -192,6 +194,8 @@ class MemorySettingsHandler(SettingsHandler):
                     "current": current_val,
                     "active": False,
                     "reboot_required": True,
+                    "reboot_gated": True,
+                    "registry_target_written": True,
                 }
                 results["all_active"] = False
                 results.setdefault("pending_reboot_gated_settings", []).append(

@@ -570,7 +570,7 @@ function Complete-AuditIfReady {
             $script:LastAction = "Audit failed: runtime status unreadable"
             return
         }
-        if (-not $json.success -or -not $json.data) {
+        if (-not $json.success -or $null -eq $json.data) {
             $auditError = if ($json.error) { "$($json.error)" } else { "runtime status unreadable" }
             Show-Notification -Title "computa Audit" -Message "Audit failed: $auditError" -Type "Error" -ActionName "Audit" -ActionColor $script:Colors.AccentBlue
             Set-IconState -State "Error"
@@ -787,6 +787,12 @@ function Open-ProfilesFolder {
 }
 
 function Get-InstalledAppRoot {
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $pfRoot = Join-Path $env:ProgramFiles "computa"
+        if (Test-Path -LiteralPath $pfRoot) {
+            return $pfRoot
+        }
+    }
     $localRoot = if ($env:LOCALAPPDATA) {
         $env:LOCALAPPDATA
     }

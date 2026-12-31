@@ -30,6 +30,9 @@ export function Home() {
   const {
     setPage,
     auditResults,
+    auditLoading,
+    auditError,
+    auditHasRun,
     runAudit,
     loadBackups,
     backups,
@@ -184,7 +187,15 @@ export function Home() {
               <div className="metric-chip">
                 <div className="metric-chip__label">Audit</div>
                 <div className="metric-chip__value">
-                  {totalIssues > 0 ? `${totalIssues} issue${totalIssues === 1 ? '' : 's'}` : 'Clean'}
+                  {auditLoading
+                    ? 'Checking...'
+                    : auditError
+                      ? 'Unavailable'
+                      : !auditHasRun
+                        ? 'Not run'
+                        : totalIssues > 0
+                          ? `${totalIssues} issue${totalIssues === 1 ? '' : 's'}`
+                          : 'Clean'}
                 </div>
               </div>
               <div className="metric-chip">
@@ -231,8 +242,20 @@ export function Home() {
                   <div className="relative flex items-start justify-between gap-4">
                     <GameMark groupId={group.id} size="lg" showName active={isActiveGroup} />
                     <div className="flex flex-col items-end gap-2">
-                      <Badge variant={isActiveGroup ? 'success' : 'outline'}>
-                        {isActiveGroup ? 'Live' : group.category}
+                      <Badge
+                        variant={
+                          isActiveGroup
+                            ? profileUiState.needsAttention
+                              ? 'warning'
+                              : 'success'
+                            : 'outline'
+                        }
+                      >
+                        {isActiveGroup
+                          ? profileUiState.needsAttention
+                            ? profileUiState.label
+                            : 'Live'
+                          : group.category}
                       </Badge>
                       <span className="text-xs text-muted-foreground">
                         {group.profiles.length} variant{group.profiles.length === 1 ? '' : 's'}

@@ -184,6 +184,30 @@ class ProfileTransactionManager:
         even when another one fails.
         """
         canonical_profile_id = resolve_profile_id(profile_id) or profile_id
+        from abso.core.mutation_lock import acquire_mutation_lock
+
+        with acquire_mutation_lock():
+            return self._execute_locked(
+                canonical_profile_id,
+                profile_id=profile_id,
+                create_backup=create_backup,
+                requested_profile_id=requested_profile_id,
+                fallback_chain=fallback_chain,
+                allow_capability_fallback=allow_capability_fallback,
+                snapshot_only=snapshot_only,
+            )
+
+    def _execute_locked(
+        self,
+        canonical_profile_id: str,
+        *,
+        profile_id: str,
+        create_backup: bool = True,
+        requested_profile_id: str | None = None,
+        fallback_chain: list[dict[str, str]] | None = None,
+        allow_capability_fallback: bool = True,
+        snapshot_only: bool = False,
+    ) -> TransactionResult:
         requested = requested_profile_id or canonical_profile_id
         chain = list(fallback_chain or [])
         tx = TransactionResult(
@@ -448,6 +472,7 @@ class ProfileTransactionManager:
             tx.verify_result = self.applier.verify_profile(
                 canonical_profile_id,
                 reboot_pending=bool(tx.apply_result.requires_reboot),
+                reboot_reasons=list(tx.apply_result.reboot_reasons),
             )
             if tx.verify_result.get("all_active", True):
                 tx.add_checkpoint("verify", "ok", "Verification completed")

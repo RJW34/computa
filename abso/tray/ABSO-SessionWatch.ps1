@@ -1448,13 +1448,63 @@ function Stop-BootAutoUpdateCheck {
 function Invoke-VerifiedInstallerHandoff {
     param(
         [string]$InstallerPath,
-        [string]$LatestVersion
+        [string]$LatestVersion,
+        [string]$ExpectedSha256 = ""
     )
-    if ([string]::IsNullOrWhiteSpace($InstallerPath) -or -not (Test-Path -LiteralPath $InstallerPath)) {
+    if ([string]::IsNullOrWhiteSpace($InstallerPath) -or -not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
         Write-TrayLog "AutoUpdate: verified installer path missing ($InstallerPath)" -Level "WARN"
         return $false
     }
-    Write-TrayLog "AutoUpdate: handing off to verified silent installer for v$LatestVersion ($InstallerPath)" -Level "INFO"
+    if ([string]::IsNullOrWhiteSpace($ExpectedSha256) -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+        Write-TrayLog "AutoUpdate: refusing installer handoff without valid SHA-256 digest" -Level "WARN"
+        return $false
+    }
+
+    try {
+        $item = Get-Item -LiteralPath $InstallerPath -Force -ErrorAction Stop
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Write-TrayLog "AutoUpdate: refusing symlink/reparse installer path ($InstallerPath)" -Level "WARN"
+            return $false
+        }
+        $resolvedPath = [System.IO.Path]::GetFullPath($item.FullName)
+        if (-not $resolvedPath.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-TrayLog "AutoUpdate: refusing non-executable installer path ($resolvedPath)" -Level "WARN"
+            return $false
+        }
+
+        $trustedRoots = @()
+        if (-not [string]::IsNullOrWhiteSpace($env:PROGRAMDATA)) {
+            $trustedRoots += ([System.IO.Path]::GetFullPath((Join-Path $env:PROGRAMDATA "computa\updates")).TrimEnd('\') + '\')
+        }
+        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            $trustedRoots += ([System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer\updates")).TrimEnd('\') + '\')
+        }
+        $inTrustedRoot = $false
+        foreach ($root in $trustedRoots) {
+            if ($resolvedPath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $inTrustedRoot = $true
+                break
+            }
+        }
+        if (-not $inTrustedRoot) {
+            Write-TrayLog "AutoUpdate: refusing installer outside trusted updates root ($resolvedPath)" -Level "WARN"
+            return $false
+        }
+
+        # Re-verify SHA-256 immediately before elevated launch to close TOCTOU window.
+        # Raw .NET hash: Get-FileHash does not load in the tray's hidden host.
+        $actualHash = Get-TrayFileSha256 -Path $resolvedPath
+        if (-not [string]::Equals($actualHash, $ExpectedSha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-TrayLog "AutoUpdate: SHA-256 mismatch at handoff (expected=$ExpectedSha256 actual=$actualHash); aborting" -Level "ERROR"
+            return $false
+        }
+    }
+    catch {
+        Write-TrayLog "AutoUpdate: pre-launch verification failed: $($_.Exception.Message)" -Level "WARN"
+        return $false
+    }
+
+    Write-TrayLog "AutoUpdate: handing off to verified silent installer for v$LatestVersion ($resolvedPath)" -Level "INFO"
     try {
         Show-Notification -Title "computa" -Message "Updating to v$LatestVersion..." -Type "Info"
     } catch {}
@@ -1469,7 +1519,7 @@ function Invoke-VerifiedInstallerHandoff {
 
     try {
         $installerArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCHTRAY")
-        Start-Process -FilePath $InstallerPath -ArgumentList $installerArgs -WindowStyle Hidden | Out-Null
+        Start-Process -FilePath $resolvedPath -ArgumentList $installerArgs -WindowStyle Hidden | Out-Null
         [System.Windows.Forms.Application]::Exit()
         return $true
     }
@@ -1480,6 +1530,9 @@ function Invoke-VerifiedInstallerHandoff {
 }
 
 function Complete-BootAutoUpdateStage {
+    param(
+        [string]$RawOutput = ""
+    )
     if (-not $script:AutoUpdateProcess) { return }
     try {
         if (-not $script:AutoUpdateProcess.HasExited) {
@@ -1490,19 +1543,15 @@ function Complete-BootAutoUpdateStage {
             return
         }
 
-        $rawOutput = ""
-        if ($script:AutoUpdateOutputFile -and (Test-Path -LiteralPath $script:AutoUpdateOutputFile)) {
-            $rawOutput = [System.IO.File]::ReadAllText($script:AutoUpdateOutputFile)
-        }
         Stop-BootAutoUpdateCheck
 
-        if ([string]::IsNullOrWhiteSpace($rawOutput)) {
+        if ([string]::IsNullOrWhiteSpace($RawOutput)) {
             Write-TrayLog "AutoUpdate: backend returned empty output" -Level "WARN"
             return
         }
 
         $parsed = $null
-        try { $parsed = $rawOutput | ConvertFrom-Json } catch {
+        try { $parsed = $RawOutput | ConvertFrom-Json } catch {
             Write-TrayLog "AutoUpdate: failed to parse JSON output" -Level "WARN"
             return
         }
@@ -1525,10 +1574,11 @@ function Complete-BootAutoUpdateStage {
             }
             "ready_to_install" {
                 $installerPath = [string]$payload.installer_path
+                $expectedSha256 = [string]$payload.sha256
                 $isInstalled = Test-TrayInstalledRuntime
                 $isBusy = Test-AutoUpdateMustWait
                 if ($isInstalled -and -not $isBusy) {
-                    $null = Invoke-VerifiedInstallerHandoff -InstallerPath $installerPath -LatestVersion $latestVer
+                    $null = Invoke-VerifiedInstallerHandoff -InstallerPath $installerPath -LatestVersion $latestVer -ExpectedSha256 $expectedSha256
                 }
                 else {
                     $reason = if (-not $isInstalled) { "non-installed runtime" } else { "game or profile change in progress" }
@@ -1582,7 +1632,6 @@ function Start-BootAutoUpdateStageProcess {
     Stop-BootAutoUpdateCheck -KillProcess
     try {
         $backendArgs = Get-AbsoBackendArgs -CommandArgs @("update", "--auto", "--stage", "--json")
-        $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ("computa-autoupdate-$PID-$([guid]::NewGuid().ToString('N').Substring(0,8)).json")
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $script:PythonExe
         $psi.Arguments = ($backendArgs | ForEach-Object {
@@ -1596,27 +1645,28 @@ function Start-BootAutoUpdateStageProcess {
         $proc = New-Object System.Diagnostics.Process
         $proc.StartInfo = $psi
         $null = $proc.Start()
-        # Drain stdout/stderr asynchronously to a file using a small non-blocking reader
+        # Drain stdout/stderr strictly in memory (never via user-writable %TEMP% files).
         $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
         $stderrTask = $proc.StandardError.ReadToEndAsync()
         $script:AutoUpdateProcess = $proc
-        $script:AutoUpdateOutputFile = $outFile
+        $script:AutoUpdateOutputFile = $null
         $script:AutoUpdateStartedAt = [DateTime]::UtcNow
 
         $script:AutoUpdatePollTimer = New-Object System.Windows.Forms.Timer
         $script:AutoUpdatePollTimer.Interval = 500
-        $script:AutoUpdatePollTimer.Tag = @{ StdoutTask = $stdoutTask; StderrTask = $stderrTask; OutFile = $outFile }
+        $script:AutoUpdatePollTimer.Tag = @{ StdoutTask = $stdoutTask; StderrTask = $stderrTask }
         $script:AutoUpdatePollTimer.Add_Tick({
             param($sender, $e)
             if ($script:AutoUpdateProcess -and $script:AutoUpdateProcess.HasExited) {
+                $capturedOutput = ""
                 try {
                     $meta = $sender.Tag
                     if ($meta -and $meta.StdoutTask) {
                         $null = $meta.StdoutTask.Wait(2000)
-                        [System.IO.File]::WriteAllText($meta.OutFile, [string]$meta.StdoutTask.Result, (New-Object System.Text.UTF8Encoding($false)))
+                        $capturedOutput = [string]$meta.StdoutTask.Result
                     }
                 } catch {}
-                Complete-BootAutoUpdateStage
+                Complete-BootAutoUpdateStage -RawOutput $capturedOutput
             }
             elseif ($script:AutoUpdateStartedAt -and (([DateTime]::UtcNow - $script:AutoUpdateStartedAt).TotalSeconds -ge 120)) {
                 Complete-BootAutoUpdateStage

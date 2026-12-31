@@ -337,17 +337,16 @@ class TestWindowsApplyDetection:
         mock_refresh.assert_not_called()
         mock_sdr.assert_not_called()
 
-    def test_directx_settings_with_flag_creates_each_default_flag_once(self):
+    def test_directx_settings_with_flag_creates_only_target_flag_when_absent(self):
         value = WindowsSettingsHandler._directx_settings_with_flag(
             None,
             "AutoHDREnable",
             True,
         )
 
-        assert value == "AutoHDREnable=1;SwapEffectUpgradeEnable=0;VRROptimizeEnable=0"
-        assert value.count("AutoHDREnable=") == 1
-        assert value.count("SwapEffectUpgradeEnable=") == 1
-        assert value.count("VRROptimizeEnable=") == 1
+        assert value == "AutoHDREnable=1"
+        assert "SwapEffectUpgradeEnable=" not in value
+        assert "VRROptimizeEnable=" not in value
 
     def test_directx_settings_with_flag_normalizes_tracked_flags(self):
         value = WindowsSettingsHandler._directx_settings_with_flag(
@@ -361,13 +360,10 @@ class TestWindowsApplyDetection:
             False,
         )
 
-        assert (
-            value
-            == "CustomFlag=7;AutoHDREnable=0;SwapEffectUpgradeEnable=0;VRROptimizeEnable=0"
-        )
+        assert value == "CustomFlag=7;AutoHDREnable=0;VRROptimizeEnable=0"
         assert value.count("AutoHDREnable=") == 1
-        assert value.count("SwapEffectUpgradeEnable=") == 1
         assert value.count("VRROptimizeEnable=") == 1
+        assert "SwapEffectUpgradeEnable=" not in value
 
     def test_parse_directx_flags_uses_exact_tracked_tokens(self):
         result = WindowsSettingsHandler._parse_directx_flags(
