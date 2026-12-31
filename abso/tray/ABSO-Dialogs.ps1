@@ -787,12 +787,8 @@ function Open-ProfilesFolder {
 }
 
 function Get-InstalledAppRoot {
-    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
-        $pfRoot = Join-Path $env:ProgramFiles "computa"
-        if (Test-Path -LiteralPath $pfRoot) {
-            return $pfRoot
-        }
-    }
+    # The DATA folder (state, backups, journals): always LocalAppData, also when
+    # the program itself is installed in Program Files.
     $localRoot = if ($env:LOCALAPPDATA) {
         $env:LOCALAPPDATA
     }
@@ -803,6 +799,12 @@ function Get-InstalledAppRoot {
 }
 
 function Get-InstalledTrayDir {
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $pfTray = Join-Path $env:ProgramFiles "computa\abso\tray"
+        if (Test-Path -LiteralPath $pfTray) {
+            return $pfTray
+        }
+    }
     return (Join-Path (Get-InstalledAppRoot) "abso\tray")
 }
 
