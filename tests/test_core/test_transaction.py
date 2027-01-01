@@ -254,7 +254,9 @@ def test_transaction_restores_baseline_before_apply(tmp_path: Path) -> None:
         manager = ProfileTransactionManager(tmp_path, applier=applier)
         tx = manager.execute("test-profile", create_backup=True)
 
-        restore_manager.restore_backup.assert_called_once_with("old-backup", native_config_handlers=set())
+        restore_manager.restore_backup.assert_called_once_with(
+            "old-backup", native_config_handlers=set(), current_backup_id="rollback-123"
+        )
         assert any(cp.phase == "baseline_restore" and cp.status == "ok" for cp in tx.checkpoints)
         assert tx.success is True
 
@@ -540,7 +542,9 @@ def test_transaction_uses_pre_switch_snapshot_as_rollback_target(tmp_path: Path)
         manager = ProfileTransactionManager(tmp_path, applier=applier)
         tx = manager.execute("test-profile", create_backup=True)
 
-        restore_manager.restore_backup.assert_called_once_with("baseline-clean", native_config_handlers=set())
+        restore_manager.restore_backup.assert_called_once_with(
+            "baseline-clean", native_config_handlers=set(), current_backup_id="rollback-live-state"
+        )
         backup_manager.create_backup.assert_called_once()
         rollback_manager.restore_backup.assert_called_once_with("rollback-live-state")
         assert tx.rollback_backup_id == "rollback-live-state"

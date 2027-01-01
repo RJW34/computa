@@ -28,6 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `computa launch` starts games without administrator rights.
 
 ### Fixed
+- Switching profiles keeps what you changed since the last one. A switch used to
+  restore the newest backup whole, undoing later changes to power plan, pointer
+  speed, network card, memory and game priorities. It now undoes only values the
+  last profile set that are still live. Backups from older versions have no such
+  record: a switch leaves them alone, and they can still be restored by hand.
+- Brawl Online profiles are blocked only by Brawl Online's own Dolphin, not by
+  any other Dolphin that is running.
 - Undo works on PCs without OBS, without an NVIDIA GPU, with SDR-only monitors
   and on non-English Windows.
 - A setting that only waits for a restart no longer triggers a rollback.

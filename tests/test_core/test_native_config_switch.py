@@ -64,6 +64,7 @@ def native_switch(tmp_path, monkeypatch):
     )
     write_native(1)
     system.value = "live-before-switch"
+    BackupManager(backups).record_applied_state(baseline_id)
     return SimpleNamespace(
         prefs=prefs, write_native=write_native, system=system, native=native,
         backups=backups, baseline_id=baseline_id,
