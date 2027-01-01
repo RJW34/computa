@@ -325,8 +325,8 @@ class ProfileTransactionManager:
         # === PHASE 0: Restore previous baseline ===
         # When switching profiles, stale settings from the previous profile
         # can leak through if the new profile doesn't explicitly override them.
-        # Restore shared system state and this game's native config from the
-        # prior baseline. Other games' files are independent: reverting them
+        # Undo what that profile set in shared system state and this game's
+        # native config, keeping whatever was changed since. Other games' files are independent: reverting them
         # here would replace their latest settings with an old snapshot.
         baseline_restore_started = False
         if create_backup:
@@ -345,6 +345,7 @@ class ProfileTransactionManager:
                     restore_summary = restore_manager.restore_backup(
                         baseline_path.name,
                         native_config_handlers=target_handlers,
+                        current_backup_id=rollback_backup_id,
                     )
                     if restore_summary.complete:
                         tx.add_checkpoint(
@@ -381,7 +382,9 @@ class ProfileTransactionManager:
                         )
                 else:
                     tx.add_checkpoint(
-                        "baseline_restore", "skipped", "No previous backup - first application"
+                        "baseline_restore",
+                        "skipped",
+                        "No record of what an earlier profile changed; current settings kept",
                     )
             except BackupNotFoundError:
                 tx.add_checkpoint(
@@ -550,6 +553,13 @@ class ProfileTransactionManager:
             tx.success = True
             tx.state = "committed"
             tx.add_checkpoint("commit", "ok", "Transaction committed")
+
+            if create_backup and backup_manager is not None and tx.backup_id:
+                try:
+                    backup_manager.record_applied_state(tx.backup_id)
+                except Exception as e:  # noqa: BLE001 - the profile is applied; only the next cleanup suffers
+                    logger.warning("Could not record the applied settings: %s", e)
+                    tx.add_checkpoint("applied_state", "warn", f"Could not record the applied settings: {e}")
 
             # Auto-prune old backups only AFTER commit so rollback snapshots
             # cannot be deleted before they might be needed (non-fatal).

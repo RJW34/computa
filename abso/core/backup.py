@@ -27,6 +27,29 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_BACKUPS = 20
 
+# Saved inside a pre_apply backup once its profile is in place: every handler's
+# values right after the apply. Comparing them with the live values tells what
+# was changed since, by the user or another program.
+APPLIED_STATE_FILE = "applied-state.json"
+_ABSENT = object()
+
+
+def _undo_profile_values(before: Any, applied: Any, current: Any) -> Any:
+    """Return *before* where the profile's value is still live, else *current*.
+
+    Dicts are compared key by key; any other value (lists, file contents) as a
+    whole. A key missing from one side counts as a value of its own.
+    """
+    if isinstance(before, dict) and isinstance(applied, dict) and isinstance(current, dict):
+        merged = {
+            key: _undo_profile_values(
+                before.get(key, _ABSENT), applied.get(key, _ABSENT), current.get(key, _ABSENT)
+            )
+            for key in {**before, **current}
+        }
+        return {key: value for key, value in merged.items() if value is not _ABSENT}
+    return before if applied == current else current
+
 # Handler backup() scans are independent read-only state exports dominated by
 # subprocess/IO waits, so they overlap safely. Override with
 # ABSO_BACKUP_SCAN_WORKERS (1 forces the sequential in-thread path).
@@ -354,6 +377,17 @@ class BackupManager:
         logger.info(f"Backup created: {final_path.name}")
         return final_path.name
 
+    def record_applied_state(self, backup_id: str) -> None:
+        """Save the live values beside *backup_id*, right after its profile was applied."""
+        handlers = list(self.handlers)
+        records = _run_backup_scan(handlers, _resolve_scan_workers(len(handlers)))
+        state = {
+            type(handler).__name__: record["data"]
+            for handler, record in zip(handlers, records, strict=True)
+            if record["status"] == "ok"
+        }
+        atomic_write_json(self._validate_backup_id(backup_id) / APPLIED_STATE_FILE, state, indent=2)
+
     def _validate_backup_id(self, backup_id: str) -> Path:
         """Validate *backup_id* as a single path segment contained in backup_dir."""
         if (
@@ -379,6 +413,7 @@ class BackupManager:
         backup_id: str,
         *,
         native_config_handlers: set[str] | None = None,
+        current_backup_id: str | None = None,
     ) -> BackupRestoreSummary:
         """Restore settings from a backup.
 
@@ -389,6 +424,9 @@ class BackupManager:
                 and NVIDIA driver settings.
                 Shared system handlers are still restored. None retains full
                 restore behavior for explicit restore, uninstall, and rollback.
+            current_backup_id: A snapshot of the live values, for a profile
+                switch. Only values the last profile set and nobody changed
+                since are restored; everything else keeps its live value.
 
         Raises:
             BackupNotFoundError: If backup not found.
@@ -433,6 +471,12 @@ class BackupManager:
             preserve_native = (
                 get_native_game_config_handler_names() - native_config_handlers
             ) | {"NvidiaSettingsHandler"}
+
+        applied_state: dict[str, Any] = {}
+        current_path: Path | None = None
+        if current_backup_id is not None:
+            applied_state = json.loads((backup_path / APPLIED_STATE_FILE).read_text(encoding="utf-8"))
+            current_path = self._validate_backup_id(current_backup_id)
 
         # Restore each component
         for handler_name, component_info in manifest["components"].items():
@@ -498,6 +542,18 @@ class BackupManager:
                     )
                     continue
                 data = json.loads(component_path.read_text(encoding="utf-8"))
+
+                if current_path is not None:
+                    current_file = current_path / component_file
+                    if handler_name not in applied_state or not current_file.exists():
+                        # Nothing shows what the profile changed here, so leave it.
+                        restore_summary.preserved_components.append(handler_name)
+                        continue
+                    current = json.loads(current_file.read_text(encoding="utf-8"))
+                    data = _undo_profile_values(data, applied_state[handler_name], current)
+                    if data == current:
+                        restore_summary.preserved_components.append(handler_name)
+                        continue
 
                 restore_ok = handler.restore(data)
                 if restore_ok:
@@ -611,31 +667,20 @@ class BackupManager:
         return backups
 
     def get_baseline_backup(self) -> Path | None:
-        """Get the most recent pre-apply backup for baseline restoration.
+        """Get the newest backup a profile switch may undo the last profile from.
 
-        Scans backups newest-first and returns the first with backup_type
-        "pre_apply" or None (old backups without metadata). Falls back to
-        the newest other backup if none exists. A "pre_reapply" snapshot holds
-        a profile's applied state and is never returned.
+        Only a pre-apply backup with a record of what its profile left behind
+        qualifies. Without that record (a failed apply, or a backup from an
+        older version) the user's own later changes cannot be told apart from
+        the profile's, and restoring it would undo them.
 
         Returns:
             Path to baseline backup or None if no usable backup exists.
         """
-        backups = self.list_backups()
-        if not backups:
-            return None
-
-        for backup in backups:
-            backup_type = backup.get("backup_type")
-            if backup_type in ("pre_apply", None):
-                return self.backup_dir / backup["id"]
-
-        # No pre_apply snapshot exists; fall back to the newest other one.
-        # Both pre_reapply and pre_switch capture an already-applied or
-        # about-to-switch state and must never be restored as a clean baseline.
-        for backup in backups:
-            if backup.get("backup_type") not in ("pre_reapply", "pre_switch"):
-                return self.backup_dir / backup["id"]
+        for backup in self.list_backups():
+            path = self.backup_dir / backup["id"]
+            if backup.get("backup_type") == "pre_apply" and (path / APPLIED_STATE_FILE).exists():
+                return path
         return None
 
     def _get_latest_backup(self) -> Path | None:
@@ -673,6 +718,9 @@ class BackupManager:
             raise ValueError(f"max_backups must be at least 1, got {max_backups!r}")
 
         protected = set(protected_ids or ())
+        baseline = self.get_baseline_backup()
+        if baseline is not None:
+            protected.add(baseline.name)  # the next switch needs it
         backups = [b for b in self.list_backups() if b.get("backup_type") != "baseline"]
         if len(backups) <= max_backups:
             return []

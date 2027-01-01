@@ -146,19 +146,21 @@ def test_c1_tray_installer_handoff_rejects_bad_hash_and_uses_no_temp_json(tmp_pa
 
 
 def test_c2_baseline_selection_never_returns_pre_switch(tmp_path: Path) -> None:
-    def write_manifest(backup_id: str, backup_type: str) -> None:
+    def write_manifest(backup_id: str, backup_type: str, *, recorded: bool = False) -> None:
         folder = tmp_path / backup_id
         folder.mkdir()
         (folder / "manifest.json").write_text(
             json.dumps({"timestamp": backup_id, "backup_type": backup_type, "components": {}}),
             encoding="utf-8",
         )
+        if recorded:
+            (folder / "applied-state.json").write_text("{}", encoding="utf-8")
 
     manager = BackupManager(tmp_path)
     write_manifest("2026-12-30_100001", "pre_switch")
     assert manager.get_baseline_backup() is None
 
-    write_manifest("2026-12-30_100000", "baseline")
+    write_manifest("2026-12-30_100000", "pre_apply", recorded=True)
     assert manager.get_baseline_backup() == tmp_path / "2026-12-30_100000"
 
 

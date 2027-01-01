@@ -710,7 +710,8 @@ def test_baseline_selection_never_returns_a_reapply_snapshot(tmp_path):
     assert manager.get_baseline_backup() is None  # nothing usable to fall back to
 
     write("2026-01-02_000000", "manual")
-    assert manager.get_baseline_backup() == tmp_path / "2026-01-02_000000"
-
     write("2026-01-01_000000", "pre_apply")
+    assert manager.get_baseline_backup() is None  # no record of what its profile set
+
+    (tmp_path / "2026-01-01_000000" / "applied-state.json").write_text("{}", encoding="utf-8")
     assert manager.get_baseline_backup() == tmp_path / "2026-01-01_000000"
