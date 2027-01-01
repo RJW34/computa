@@ -2041,3 +2041,17 @@ $steps | ConvertTo-Json -Compress
         "written": ["by-exe.png", "by-name.png", "steam-url.png"],
         "unchangedIsNotReadAgain": 0,
     }
+
+
+def test_recent_hover_lists_last_five_existing_profiles(tmp_path: Path) -> None:
+    result = _run_functions(
+        tmp_path,
+        ["Get-RecentHoverProfileIds"],
+        r"""
+$script:Profiles = [ordered]@{ a = 1; b = 1; c = 1; d = 1; e = 1; f = 1 }
+$script:TrayConfig = @{ recentProfiles = @('a', 'gone', 'b', 'a', 'c', 'd', 'e', 'f' | ForEach-Object { @{ id = $_ } }) }
+@{ ids = (Get-RecentHoverProfileIds) -join ',' } | ConvertTo-Json -Compress
+""",
+        module=TRAY_SCRIPT.with_name("ABSO-QuickPanel.ps1"),
+    )
+    assert result["ids"] == "a,b,c,d,e"

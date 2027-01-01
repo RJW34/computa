@@ -530,6 +530,14 @@ function Invoke-TrayPreviewCapture {
         Close-QuickPanel
     }
 
+    Invoke-PreviewStep "recent hover" {
+        Show-RecentHover -Anchor (New-Object System.Drawing.Point(1200, 900))
+        $script:RecentHoverIndex = 1
+        & $pump
+        Save-PreviewControlImage -Control $script:RecentHoverDropDown -Name "04-recent-hover"
+        Close-RecentHover
+    }
+
     Invoke-PreviewStep "toasts" {
         $script:EnableBalloonNotifications = $true
         $samples = @(

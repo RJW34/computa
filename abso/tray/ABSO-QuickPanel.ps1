@@ -1340,3 +1340,207 @@ function Update-QuickPanel {
         Show-QuickPanel -Favorites $Favorites -Profiles $Profiles -ActiveProfile $ActiveProfile -ActivePendingApplyText $ActivePendingApplyText -ActiveWindowsRestartText $ActiveWindowsRestartText -ActiveVerificationText $ActiveVerificationText -ActiveManualStepText $ActiveManualStepText -EmptyMessage $EmptyMessage -EmptyProfileId $EmptyProfileId -AutoHideMs $remainingAutoHideMs -OnApply $OnApply
     }
 }
+
+# ============================================================================
+# RECENT PROFILES ON HOVER
+# ============================================================================
+# Resting the pointer on the tray icon opens a small window with the last five
+# profiles used. It is a ToolStripDropDown because that never takes focus, so
+# the taskbar's hidden-icons flyout stays open under it.
+
+$script:RecentHoverDropDown = $null
+$script:RecentHoverRows = @()
+$script:RecentHoverIndex = -1
+$script:RecentHoverIconPoint = [System.Drawing.Point]::Empty
+$script:RecentHoverOutsideTicks = 0
+$script:RecentHoverTimer = $null
+$script:RecentHoverTooltip = $null
+$script:RecentHoverRowHeight = 50
+$script:RecentHoverHeaderHeight = 32
+
+function Get-RecentHoverProfileIds {
+    <#
+    .SYNOPSIS
+    The last five different profiles used, newest first, that still exist.
+    #>
+    $ids = @()
+    foreach ($entry in @($script:TrayConfig.recentProfiles)) {
+        $id = "$($entry.id)"
+        if (-not $id -or $ids -contains $id -or -not $script:Profiles.Contains($id)) { continue }
+        $ids += $id
+        if ($ids.Count -ge 5) { break }
+    }
+    return $ids
+}
+
+function Get-RecentHoverRowIndex {
+    param([int]$Y)
+    $index = [int][Math]::Floor(($Y - $script:RecentHoverHeaderHeight) / $script:RecentHoverRowHeight)
+    if ($index -lt 0 -or $index -ge @($script:RecentHoverRows).Count) { return -1 }
+    return $index
+}
+
+function Close-RecentHover {
+    if ($script:RecentHoverTimer) {
+        $script:RecentHoverTimer.Stop()
+    }
+    if ($script:RecentHoverDropDown) {
+        $dropDown = $script:RecentHoverDropDown
+        $script:RecentHoverDropDown = $null
+        $dropDown.Close()
+        $dropDown.Dispose()
+        foreach ($row in @($script:RecentHoverRows)) { $row.Image.Dispose() }
+        $script:RecentHoverRows = @()
+        # Put the icon's own tooltip back unless a newer status replaced it.
+        if ($script:notifyIcon -and -not $script:notifyIcon.Text) {
+            $script:notifyIcon.Text = "$($script:RecentHoverTooltip)"
+        }
+    }
+}
+
+function Show-RecentHover {
+    param([System.Drawing.Point]$Anchor)
+
+    Close-RecentHover
+    $ids = @(Get-RecentHoverProfileIds)
+    if ($ids.Count -eq 0) { return }
+    _QP-Ensure-Fonts
+
+    $script:RecentHoverRows = @(foreach ($id in $ids) {
+        $entry = $script:Profiles[$id]
+        $group = Get-QuickPanelGameGroup -ProfileId $id -Profile $entry
+        $color = Get-GameAccentColor -GameGroup $group -FallbackColor (Get-CategoryColor -Category $entry.Cat -Fallback $script:QPPalette.Lagoon)
+        $split = $entry.GroupName -and $entry.Variant
+        @{
+            Id     = $id
+            Title  = Format-QuickPanelDisplayCopy -Text $(if ($split) { "$($entry.GroupName)" } else { "$($entry.Name)" })
+            Sub    = Format-QuickPanelDisplayCopy -Text $(if ($split) { "$($entry.Variant)" } else { "$($entry.Sub)" })
+            Active = ($id -eq $script:activeProfile)
+            Image  = New-QuickPanelCardArtwork -GameGroup $group -Color $color -Category $entry.Cat
+        }
+    })
+    $script:RecentHoverIndex = -1
+
+    $panel = New-Object System.Windows.Forms.Panel
+    $panel.Size = New-Object System.Drawing.Size(300, ($script:RecentHoverHeaderHeight + $ids.Count * $script:RecentHoverRowHeight + 6))
+    $panel.BackColor = [System.Drawing.Color]::FromArgb(255, 11, 22, 27)
+    Enable-QuickPanelDoubleBuffer -Control $panel
+
+    $panel.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $primary = [System.Drawing.Color]::FromArgb(255, 236, 245, 243)
+        $muted = [System.Drawing.Color]::FromArgb(255, 146, 173, 174)
+        $flags = [System.Windows.Forms.TextFormatFlags]"Left, VerticalCenter, EndEllipsis, NoPrefix, SingleLine"
+        [System.Windows.Forms.TextRenderer]::DrawText($g, "Recent Profiles", $script:QPFont_Eyebrow, (New-Object System.Drawing.Rectangle(12, 6, 276, 22)), $muted, $flags)
+        for ($i = 0; $i -lt @($script:RecentHoverRows).Count; $i++) {
+            $row = $script:RecentHoverRows[$i]
+            $top = $script:RecentHoverHeaderHeight + $i * $script:RecentHoverRowHeight
+            if ($i -eq $script:RecentHoverIndex -and -not $row.Active) {
+                $path = New-QuickPanelRoundedPath -X 6 -Y ($top + 1) -Width ($s.Width - 12) -Height ($script:RecentHoverRowHeight - 2) -Radius 8
+                $brush = New-Object System.Drawing.SolidBrush -ArgumentList ([System.Drawing.Color]::FromArgb(255, 25, 50, 61))
+                $g.FillPath($brush, $path)
+                $brush.Dispose()
+                $path.Dispose()
+            }
+            $g.DrawImage($row.Image, 12, ($top + 6), 38, 38)
+            $textWidth = if ($row.Active) { 172 } else { 228 }
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $row.Title, $script:QPFont_Title, (New-Object System.Drawing.Rectangle(58, ($top + 5), $textWidth, 21)), $primary, $flags)
+            [System.Windows.Forms.TextRenderer]::DrawText($g, $row.Sub, $script:QPFont_Sub, (New-Object System.Drawing.Rectangle(58, ($top + 26), $textWidth, 17)), $muted, $flags)
+            if ($row.Active) {
+                [System.Windows.Forms.TextRenderer]::DrawText($g, "Active", $script:QPFont_Pill, (New-Object System.Drawing.Rectangle(234, $top, 54, $script:RecentHoverRowHeight)), [System.Drawing.Color]::FromArgb(255, 167, 243, 208), [System.Windows.Forms.TextFormatFlags]"Right, VerticalCenter, SingleLine")
+            }
+        }
+    })
+    $panel.Add_MouseMove({
+        param($s, $e)
+        $index = Get-RecentHoverRowIndex -Y $e.Y
+        if ($index -ne $script:RecentHoverIndex) {
+            $script:RecentHoverIndex = $index
+            # The active profile is a label: clicking it would start a full check.
+            $s.Cursor = if ($index -ge 0 -and -not $script:RecentHoverRows[$index].Active) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+            $s.Invalidate()
+        }
+    })
+    $panel.Add_MouseLeave({
+        $script:RecentHoverIndex = -1
+        $this.Invalidate()
+    })
+    $panel.Add_MouseClick({
+        param($s, $e)
+        $index = Get-RecentHoverRowIndex -Y $e.Y
+        if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left -or $index -lt 0 -or $script:RecentHoverRows[$index].Active) { return }
+        $script:RecentHoverPendingId = $script:RecentHoverRows[$index].Id
+        # Apply after this click has returned: closing disposes this control.
+        [void]$script:notifyIcon.ContextMenuStrip.BeginInvoke([System.Windows.Forms.MethodInvoker]{
+            Close-RecentHover
+            Apply-Profile $script:RecentHoverPendingId
+        })
+    })
+
+    $hostItem = New-Object System.Windows.Forms.ToolStripControlHost($panel)
+    $hostItem.Margin = [System.Windows.Forms.Padding]::Empty
+    $hostItem.Padding = [System.Windows.Forms.Padding]::Empty
+    $hostItem.AutoSize = $false
+    $hostItem.Size = $panel.Size
+    $dropDown = New-Object System.Windows.Forms.ToolStripDropDown
+    $dropDown.AutoClose = $false
+    $dropDown.Padding = New-Object System.Windows.Forms.Padding(1)
+    $dropDown.BackColor = [System.Drawing.Color]::FromArgb(255, 38, 60, 68)
+    [void]$dropDown.Items.Add($hostItem)
+
+    $area = [System.Windows.Forms.Screen]::FromPoint($Anchor).WorkingArea
+    $size = $dropDown.PreferredSize
+    $x = [Math]::Max($area.Left + 8, [Math]::Min($Anchor.X - [int]($size.Width / 2), $area.Right - $size.Width - 8))
+    $y = [Math]::Max($area.Top + 8, [Math]::Min($Anchor.Y - 22, $area.Bottom) - $size.Height - 6)
+
+    $script:RecentHoverDropDown = $dropDown
+    $script:RecentHoverIconPoint = $Anchor
+    $script:RecentHoverOutsideTicks = 0
+    # Windows would draw the icon's text tooltip over this window.
+    if ($script:notifyIcon.Text) { $script:RecentHoverTooltip = $script:notifyIcon.Text }
+    $script:notifyIcon.Text = ""
+    $dropDown.Show($x, $y)
+}
+
+function Test-RecentHoverOnIcon {
+    $cursor = [System.Windows.Forms.Cursor]::Position
+    return ([Math]::Abs($cursor.X - $script:RecentHoverIconPoint.X) -le 20 -and [Math]::Abs($cursor.Y - $script:RecentHoverIconPoint.Y) -le 20)
+}
+
+function Update-RecentHover {
+    <#
+    .SYNOPSIS
+    Timer step: opens the window after a short rest on the icon, and closes it
+    once the pointer has been off both the icon and the window for about 0.6 s.
+    #>
+    if (-not $script:RecentHoverDropDown) {
+        $script:RecentHoverTimer.Stop()
+        if (-not (Test-RecentHoverOnIcon) -or $script:QuickPanelVisible -or $script:MutatingOperationInProgress -or
+            $script:notifyIcon.ContextMenuStrip.Visible) { return }
+        Show-RecentHover -Anchor $script:RecentHoverIconPoint
+        if ($script:RecentHoverDropDown) { $script:RecentHoverTimer.Start() }
+        return
+    }
+    $zone = [System.Drawing.Rectangle]::Inflate($script:RecentHoverDropDown.Bounds, 6, 6)
+    if ((Test-RecentHoverOnIcon) -or $zone.Contains([System.Windows.Forms.Cursor]::Position)) {
+        $script:RecentHoverOutsideTicks = 0
+        return
+    }
+    $script:RecentHoverOutsideTicks++
+    if ($script:RecentHoverOutsideTicks -ge 3) { Close-RecentHover }
+}
+
+function Register-RecentHover {
+    $script:RecentHoverTimer = New-Object System.Windows.Forms.Timer
+    $script:RecentHoverTimer.Interval = 200
+    $script:RecentHoverTimer.Add_Tick({ Update-RecentHover })
+    $script:notifyIcon.Add_MouseMove({
+        if ($script:TrayConfig.recentOnHover -eq $false) { return }
+        $script:RecentHoverIconPoint = [System.Windows.Forms.Cursor]::Position
+        if (-not $script:RecentHoverTimer.Enabled) { $script:RecentHoverTimer.Start() }
+    })
+    # A click opens the tray menu in the same place.
+    $script:notifyIcon.Add_MouseDown({ Close-RecentHover })
+}

@@ -25,6 +25,8 @@ function Get-DefaultConfig {
             restore  = "Ctrl+Shift+R"
         }
         showQuickPanel  = $false
+        # Resting the pointer on the tray icon shows the last five profiles used.
+        recentOnHover   = $true
         animationSpeed  = "normal"
         # Icon/sound theme pack: a folder name under abso/tray/themes/.
         # Takes effect on tray restart. See themes/README.md.
