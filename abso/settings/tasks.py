@@ -209,6 +209,43 @@ class TasksSettingsHandler(SettingsHandler):
 
     # Private helper methods
 
+    @staticmethod
+    def _parse_task_xml_enabled(xml_text: str) -> bool | None:
+        """Extract the task-level <Settings><Enabled> flag from schtasks /XML output.
+
+        Avoids matching <Enabled>false</Enabled> inside individual <Triggers>,
+        which would misclassify an enabled task with one disabled trigger as disabled.
+        """
+        import re
+        import xml.etree.ElementTree as ET
+
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            settings_match = re.search(
+                r"<settings\b[^>]*>(.*?)</settings>",
+                xml_text,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            if not settings_match:
+                return None
+            block = settings_match.group(1).lower()
+            return "<enabled>false</enabled>" not in block
+
+        for child in root:
+            if child.tag.rsplit("}", 1)[-1].lower() != "settings":
+                continue
+            for setting in child:
+                if setting.tag.rsplit("}", 1)[-1].lower() == "enabled":
+                    val = (setting.text or "").strip().lower()
+                    if val == "false":
+                        return False
+                    if val == "true":
+                        return True
+            # Windows Task Scheduler schema defaults <Settings><Enabled> to true when omitted.
+            return True
+        return None
+
     def _get_task_info(self, task_path: str) -> dict[str, Any]:
         """Get information about a scheduled task."""
         result: dict[str, Any] = {
@@ -244,7 +281,7 @@ class TasksSettingsHandler(SettingsHandler):
                 # Locale-invariant fallback: on non-English Windows (including German,
                 # Dutch, and Nordic builds where "Status:" still matches but returns
                 # localized values like "Bereit"), "Scheduled Task State:" is absent.
-                # Always query /XML for authoritative <Enabled>true|false</Enabled>
+                # Query /XML for authoritative <Settings><Enabled>true|false</Enabled>
                 # whenever scheduled_task_state was not parsed.
                 if result["scheduled_task_state"] is None:
                     xml_result = subprocess.run(
@@ -255,11 +292,11 @@ class TasksSettingsHandler(SettingsHandler):
                         creationflags=no_window_creationflags(),
                     )
                     if xml_result.returncode == 0 and xml_result.stdout:
-                        lower_xml = xml_result.stdout.lower()
-                        if "<enabled>false</enabled>" in lower_xml:
+                        task_enabled = self._parse_task_xml_enabled(xml_result.stdout)
+                        if task_enabled is False:
                             result["scheduled_task_state"] = "Disabled"
                             result["state"] = "Disabled"
-                        elif "<enabled>true</enabled>" in lower_xml or "<settings>" in lower_xml:
+                        elif task_enabled is True:
                             result["scheduled_task_state"] = "Enabled"
                             result["state"] = "Ready"
 

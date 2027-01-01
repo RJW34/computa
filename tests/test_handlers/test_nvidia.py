@@ -1138,20 +1138,26 @@ class TestNvidiaApply:
 class TestNvidiaBackupRestore:
     """Tests for backup() and restore() methods."""
 
-    def test_backup_when_npi_unavailable(self):
-        """Test backup is marked incomplete when an NVIDIA GPU is present but NPI is unavailable."""
+    def test_backup_when_nvapi_unavailable(self):
+        """Test backup is marked incomplete when an NVIDIA GPU is present but NVAPI DRS is unavailable."""
+        from abso.settings.nvidia.nvapi_drs import NVAPIError, NvAPIStatus
+
         handler = NvidiaSettingsHandler()
+        mock_manager = MagicMock()
+        mock_manager.snapshot_managed_settings.side_effect = NVAPIError(
+            "nvapi64.dll not found", NvAPIStatus.LIBRARY_NOT_FOUND
+        )
 
         with (
             patch.object(handler, "_detect_gpu_info", return_value={"gpu_name": "NVIDIA GeForce RTX 4090"}),
-            patch.object(handler._npi, "is_available", return_value=False),
+            patch("abso.settings.nvidia.nvapi_drs.DRSProfileManager", return_value=mock_manager),
         ):
             result = handler.backup()
 
         assert result["success"] is False
         assert result["nvidia_present"] is True
         assert result["profile_path"] is None
-        assert "cannot be captured safely" in result["note"]
+        assert "NVIDIA DRS backup unavailable" in result["note"]
 
     def test_backup_succeeds_when_no_nvidia_gpu_is_present(self, tmp_path):
         """Test backup reports success when the handler is not applicable on this machine."""
@@ -1166,19 +1172,27 @@ class TestNvidiaBackupRestore:
         assert result["profile_path"] is None
         assert "No NVIDIA GPU detected" in result["note"]
 
-    def test_backup_marks_restore_unavailable_when_imports_are_disabled(self):
-        """Test backup does not pretend to be restorable when safe imports are disabled."""
+    def test_backup_succeeds_via_nvapi_drs_without_npi_imports(self):
+        """Test backup captures managed NVAPI DRS settings non-destructively even when NPI import is disabled."""
         handler = NvidiaSettingsHandler()
+        mock_manager = MagicMock()
+        mock_manager.snapshot_managed_settings.return_value = {
+            "schema_version": 1,
+            "backend": "nvapi_drs",
+            "global_settings": {"vrr_mode": {"setting_id": 0x1194F158, "present": True, "value": 1}},
+            "profiles": {},
+        }
 
         with (
             patch.object(handler, "_detect_gpu_info", return_value={"gpu_name": "NVIDIA GeForce RTX 4090"}),
-            patch.object(handler._npi, "is_available", return_value=True),
+            patch("abso.settings.nvidia.nvapi_drs.DRSProfileManager", return_value=mock_manager),
         ):
             result = handler.backup()
 
-        assert result["success"] is False
+        assert result["success"] is True
+        assert result["backend"] == "nvapi_drs"
         assert result["profile_path"] is None
-        assert "cannot be restored safely" in result["note"]
+        assert "NVAPI DRS" in result["note"]
 
     def test_restore_without_profile_path(self):
         """Test restore with no profile_path returns False."""

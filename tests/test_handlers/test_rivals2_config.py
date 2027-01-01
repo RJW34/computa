@@ -510,7 +510,8 @@ def test_restore_recovers_full_file_only_when_current_file_is_missing(tmp_path: 
     path = tmp_path / "GameUserSettings.ini"
     original = "[/Script/Engine.GameUserSettings]\nFrameRateLimit=999\nbUseRawInput=False\nCustomGraphics=saved\n"
     handler = Rivals2ConfigHandler()
-    assert handler.restore({"config_found": True, "config_path": str(path), "file_content": original})
+    with patch("abso.settings.rivals2_config._get_rivals2_config_dir", return_value=tmp_path):
+        assert handler.restore({"config_found": True, "config_path": str(path), "file_content": original})
     assert path.read_text() == original
 
 

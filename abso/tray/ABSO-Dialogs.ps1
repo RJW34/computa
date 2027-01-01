@@ -351,11 +351,6 @@ function Open-NvidiaControlPanelFromToast {
     }
 
     try {
-        Start-Process -FilePath "nvcplui.exe"
-        return $true
-    } catch {}
-
-    try {
         Start-Process -FilePath "ms-settings:display-advancedgraphics"
         return $true
     } catch {}
@@ -2044,7 +2039,18 @@ function Complete-ReportBackend {
         Write-TrayLog "Report: unreadable backend reply: $($_.Exception.Message)" -Level "WARN"
     }
     Remove-Item -LiteralPath $state.MessageFile, $state.OutFile, $state.ErrFile -Force -ErrorAction SilentlyContinue
-    if ($result -and $result.sent) {
+    if ($result -and $result.issue_url -and ([string]$result.issue_url).StartsWith("https://github.com/")) {
+        $state.Status.ForeColor = $script:Colors.AccentGreen
+        $savedName = if ($result.saved_to) { Split-Path -Leaf $result.saved_to } else { "report.txt" }
+        $state.Status.Text = "Opened GitHub Issues. Attach $savedName if helpful."
+        $state.Input.Clear()
+        try { Start-Process -FilePath ([string]$result.issue_url) } catch {}
+        if ($result.saved_to) {
+            try { Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$($result.saved_to)`"" } catch {}
+        }
+        Write-TrayLog "Report: prepared GitHub Issues link ($savedName)" -Level "INFO"
+    }
+    elseif ($result -and $result.sent) {
         $state.Status.ForeColor = $script:Colors.AccentGreen
         $state.Status.Text = "Sent. Thank you."
         $state.Input.Clear()
@@ -2058,7 +2064,7 @@ function Complete-ReportBackend {
             Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$($result.saved_to)`""
         }
         else {
-            $state.Status.Text = "Not sent. Your text is still here; please try again."
+            $state.Status.Text = "Could not prepare report. Your text is still here; please try again."
         }
         Write-TrayLog "Report: not sent ($($state.Status.Text))" -Level "WARN"
     }
@@ -2119,7 +2125,7 @@ function Show-ReportProblemPanel {
     $form.Controls.Add($box)
 
     $note = New-Object System.Windows.Forms.Label
-    $note.Text = "Also sends your PC's hardware and computa's recent log, with your Windows user name removed."
+    $note.Text = "Saves a scrubbed hardware/log report locally and opens GitHub Issues so you can submit it."
     $note.Location = New-Object System.Drawing.Point(16, 200)
     $note.Size = New-Object System.Drawing.Size(430, 34)
     $note.ForeColor = $script:Colors.TextDim
@@ -2139,7 +2145,7 @@ function Show-ReportProblemPanel {
     $form.Controls.Add($status)
 
     $send = New-Object System.Windows.Forms.Button
-    $send.Text = "Send"
+    $send.Text = "Open Issue"
     $send.Location = New-Object System.Drawing.Point(344, 275)
     $send.Size = New-Object System.Drawing.Size(100, 30)
     $send.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat

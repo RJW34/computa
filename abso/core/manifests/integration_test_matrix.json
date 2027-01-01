@@ -608,6 +608,18 @@
       }
     },
     {
+      "id": "apply-pacdeluxe-capture",
+      "profile_id": "pacdeluxe-capture",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
       "id": "apply-productivity",
       "profile_id": "productivity",
       "kind": "apply_profile",
@@ -635,6 +647,19 @@
     {
       "id": "apply-ryujinx-ssbu",
       "profile_id": "ryujinx-ssbu",
+      "kind": "apply_profile",
+      "assumptions": [
+        "administrator",
+        "nvidia_gpu"
+      ],
+      "expected": {
+        "transaction_state": "committed",
+        "apply_success": true
+      }
+    },
+    {
+      "id": "apply-ryujinx-ssbu-capture",
+      "profile_id": "ryujinx-ssbu-capture",
       "kind": "apply_profile",
       "assumptions": [
         "administrator",

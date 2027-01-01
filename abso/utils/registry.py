@@ -201,6 +201,18 @@ def value_exists(hive: int, key_path: str, value_name: str) -> bool:
         return False
 
 
+def registry_value_is_absent(hive: int, key_path: str, value_name: str) -> bool:
+    """Return True only when the value is proven missing, False when it cannot be read.
+
+    Restore deletes values that were missing at backup time, so an unreadable
+    value must never be recorded as missing.
+    """
+    try:
+        return read_registry_value(hive, key_path, value_name) is None
+    except RegistryReadError:
+        return False
+
+
 def read_registry_dword(
     hive: int,
     key_path: str,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from abso.profiles.profile_bases import WebGLBaseProfile
+from abso.profiles.profile_bases import WebGLBaseProfile, fso_overrides, merge_settings_map
 
 
 class PACDeluxeProfile(WebGLBaseProfile):
@@ -232,5 +232,58 @@ class PACDeluxeProfile(WebGLBaseProfile):
                 "reason": "DPI scaling above 100% can affect WebGL rendering performance.",
             },
         ]
+
+
+class PACDeluxeCaptureProfile(PACDeluxeProfile):
+    """Streaming/capture-safe sibling of PACDeluxe that keeps OBS, Medal, and RTSS open."""
+
+    @property
+    def is_capture_safe(self) -> bool:
+        return True
+
+    @property
+    def profile_id(self) -> str:
+        return "pacdeluxe-capture"
+
+    @property
+    def display_name(self) -> str:
+        return "PACDeluxe (Pokemon Auto Chess) - Streaming"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Streaming-safe Tauri WebGL profile for PACDeluxe; keeps OBS, Medal, "
+            "RTSS, and overlay processes running and keeps game CPU/I/O priority at Normal."
+        )
+
+    @property
+    def overlay_compatible_fallback_profile_id(self) -> str | None:
+        return None
+
+    @property
+    def mixed_refresh_safe_fallback_profile_id(self) -> str | None:
+        return None
+
+    @property
+    def fullscreen_optimizations_per_exe(self) -> dict[str, bool]:
+        return fso_overrides(self.executable_hints, disabled=False)
+
+    def _settings_overrides(self) -> dict[str, dict[str, Any]]:
+        return merge_settings_map(
+            super()._settings_overrides(),
+            {
+                "WindowsSettingsHandler": {
+                    "windowed_optimizations": True,
+                    "vrr_optimize": True,
+                },
+                "GraphicsSettingsHandler": {
+                    "disable_global_fso": False,
+                },
+                "ProcessPriorityHandler": {
+                    "cpu_priority": 2,
+                    "io_priority": 2,
+                },
+            },
+        )
 
 

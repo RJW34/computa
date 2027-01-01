@@ -229,7 +229,19 @@ class NicDriverHandler(SettingsHandler):
             # original state is already intact.
             return True
 
-        properties = {str(keyword): str(value) for keyword, value in raw_properties.items()}
+        properties: dict[str, str] = {}
+        rejected = False
+        for keyword, value in raw_properties.items():
+            kw = str(keyword)
+            if self._target_for(kw) is None:
+                logger.warning("Rejecting untargeted NIC property keyword in backup: %r", kw)
+                rejected = True
+                continue
+            properties[kw] = str(value)
+
+        if not properties:
+            return not rejected
+
         current = self._targeted_properties(str(adapter))
         if not current:
             # Detection failure must not be mistaken for an already-restored
@@ -256,7 +268,7 @@ class NicDriverHandler(SettingsHandler):
                     adapter,
                     outcome.get("error") or "unknown error",
                 )
-        return all(outcome["success"] for outcome in outcomes.values())
+        return (not rejected) and all(outcome["success"] for outcome in outcomes.values())
 
     def verify_active(self, settings: dict[str, Any]) -> dict[str, Any]:
         """Confirm each exposed targeted keyword sits at its optimal value."""

@@ -308,6 +308,7 @@ class ProfileApplier:
         profile_overrides = config_manager.get_profile_overrides(profile_name)
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        settings_map = self._apply_defaults_policy_to_map(settings_map, config_manager)
         override_conflicts: list[str] = []
         settings_map = self._apply_profile_overrides_to_map(
             profile,
@@ -427,6 +428,11 @@ class ProfileApplier:
 
             try:
                 settings = final_settings_map.get(handler_name, {}).copy()
+
+                if handler_name == "ProcessPriorityHandler" and getattr(
+                    profile, "is_online_profile", False
+                ):
+                    settings["_is_online_profile"] = True
 
                 # Inject profile sync mode into the color handler so it can filter
                 # OSD recommendations that contradict the active profile (e.g. don't
@@ -725,6 +731,7 @@ class ProfileApplier:
         profile_overrides = config_manager.get_profile_overrides(profile_name)
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        settings_map = self._apply_defaults_policy_to_map(settings_map, config_manager)
         settings_map = self._apply_profile_overrides_to_map(
             profile,
             settings_map,
@@ -901,11 +908,24 @@ class ProfileApplier:
             for handler_name, settings in settings_map.items()
         }
 
+    @staticmethod
+    def _apply_defaults_policy_to_map(
+        settings_map: dict[str, dict[str, Any]],
+        config_manager: ConfigManager | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Apply the single-place defaults opt-in policy before profile_overrides."""
+        from abso.core.config import apply_profile_defaults_policy
+
+        cfg = (config_manager or ConfigManager()).config
+        return apply_profile_defaults_policy(settings_map, cfg)
+
     def _build_effective_settings_map(
         self,
         profile_name: str,
         profile: BaseProfile,
         profile_overrides: Any | None,
+        *,
+        config_manager: ConfigManager | None = None,
     ) -> tuple[
         dict[str, dict[str, Any]],
         LintResult | None,
@@ -920,6 +940,7 @@ class ProfileApplier:
         """
         settings_map = self._collect_settings(profile)
         settings_map = self._resolve_runtime_settings_map(profile, settings_map)
+        settings_map = self._apply_defaults_policy_to_map(settings_map, config_manager)
         settings_map = self._apply_profile_overrides_to_map(
             profile,
             settings_map,
@@ -1191,6 +1212,7 @@ class ProfileApplier:
             "handlers": {},
             "pending_apply_settings": [],
             "pending_reboot_gated_settings": [],
+            "unverifiable_settings": [],
             # Handlers that were given settings but have no readback at all.
             # all_active says nothing about them, so they are named instead.
             "unverified_handlers": [],
@@ -1269,6 +1291,9 @@ class ProfileApplier:
                         {"handler": handler_name, **step}
                     )
 
+                for setting_name in handler_result.get("unverifiable_settings", []) or []:
+                    results["unverifiable_settings"].append(f"{handler_name}.{setting_name}")
+
                 if not handler_result.get("all_active", True):
                     results["all_active"] = False
                     for setting_name in handler_result.get("pending_apply_settings", []):
@@ -1290,6 +1315,8 @@ class ProfileApplier:
             results.pop("pending_apply_settings", None)
         if not results["pending_reboot_gated_settings"]:
             results.pop("pending_reboot_gated_settings", None)
+        if not results["unverifiable_settings"]:
+            results.pop("unverifiable_settings", None)
         if not results.get("manual_steps"):
             results.pop("manual_steps", None)
         if not results["unverified_handlers"]:

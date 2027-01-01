@@ -450,7 +450,10 @@ def test_defender_unreadable_backup_refuses_to_wipe_and_rejects_unsafe_paths() -
 
 def test_windows_restore_skips_none_and_hags_verify_respects_reboot_pending() -> None:
     handler = WindowsSettingsHandler()
-    with patch.object(handler, "apply", return_value={"success": True}) as mock_apply:
+    with (
+        patch.object(handler, "apply", return_value={"success": True}) as mock_apply,
+        patch.object(handler, "_delete_reg_value") as mock_delete,
+    ):
         ok = handler.restore(
             {
                 "game_mode": True,
@@ -463,6 +466,7 @@ def test_windows_restore_skips_none_and_hags_verify_respects_reboot_pending() ->
         )
     assert ok is True
     mock_apply.assert_called_once_with({"game_mode": True})
+    assert any(call.args[2] == "HwSchMode" for call in mock_delete.call_args_list)
 
     with patch.object(handler, "_detect_for_verify", return_value={"hags": True}):
         v = handler.verify_active(
@@ -503,9 +507,13 @@ def test_storage_restore_skips_none_and_trim_prefers_ntfs() -> None:
 
 def test_registry_restore_skips_none_and_missing_appcompat_returns_false() -> None:
     handler = RegistrySettingsHandler()
-    with patch.object(handler, "_set_system_responsiveness") as mock_set:
+    with (
+        patch.object(handler, "_set_system_responsiveness") as mock_set,
+        patch.object(handler, "_delete_reg_value") as mock_delete,
+    ):
         assert handler.restore({"system_responsiveness": None}) is True
         mock_set.assert_not_called()
+        assert any(call.args[2] == "SystemResponsiveness" for call in mock_delete.call_args_list)
 
     with patch("abso.settings.registry.winreg.OpenKey", side_effect=FileNotFoundError):
         assert handler._get_fullscreen_optimization(r"C:\Games\game.exe") is False

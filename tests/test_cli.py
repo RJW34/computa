@@ -3238,13 +3238,19 @@ class TestCLICpuBalanceSessionUpkeep:
         balancer_cls.return_value.run.assert_called_once()
         return upkeep, enforce
 
-    def test_governor_reasserts_the_profile_game_priority(self):
+    def test_governor_never_reasserts_priority_for_online_profile(self):
         upkeep, enforce = self._invoke(["--profile", "overwatch2-gsync-hdr-capture"])
+
+        assert upkeep is None
+        enforce.assert_not_called()
+
+    def test_governor_reasserts_priority_for_offline_profile(self):
+        upkeep, enforce = self._invoke(["--profile", "pacdeluxe"])
 
         assert upkeep is not None
         enforce.assert_called_once()
         (profile,) = enforce.call_args.args
-        assert "Overwatch.exe" in profile.executable_hints
+        assert profile.is_online_profile is False
 
     def test_no_profile_means_no_upkeep(self):
         upkeep, enforce = self._invoke([])

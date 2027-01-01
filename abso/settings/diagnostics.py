@@ -204,10 +204,15 @@ class DiagnosticsSettingsHandler(SettingsHandler):
         return sorted(running)
 
     def _read_nvidia_driver_info(self) -> dict[str, Any] | None:
+        from abso.utils.proc import resolve_nvidia_smi_path
+
+        nvidia_smi = resolve_nvidia_smi_path()
+        if not nvidia_smi:
+            return None
         try:
             proc = subprocess.run(
                 [
-                    "nvidia-smi",
+                    nvidia_smi,
                     "--query-gpu=driver_version",
                     "--format=csv,noheader",
                 ],

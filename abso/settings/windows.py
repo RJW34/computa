@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import time
@@ -9,6 +10,7 @@ import winreg
 from ctypes import wintypes
 from typing import Any
 
+from abso.core.exceptions import RegistryReadError
 from abso.core.models import Issue
 from abso.settings import MONITOR_DATA_STORE_KEY as _MONITOR_DATA_STORE_KEY
 from abso.settings.base import SettingsHandler
@@ -52,6 +54,7 @@ from abso.settings.ccd_display import (  # noqa: F401 - re-exported for backward
     QDC_ONLY_ACTIVE_PATHS,
     SDR_WHITE_LEVEL_UNITS_PER_NIT,
 )
+from abso.utils.registry import read_registry_value, registry_value_is_absent
 
 logger = logging.getLogger(__name__)
 
@@ -661,6 +664,7 @@ class WindowsSettingsHandler(SettingsHandler):
             "success": len(errors) == 0,
             "error": "; ".join(errors) if errors else None,
             "requires_reboot": requires_reboot,
+            "reboot_reasons": ["WindowsSettingsHandler.hags"] if requires_reboot else [],
             "applied": applied,
             "changed": bool(changed_keys),
             "changed_keys": changed_keys,
@@ -677,15 +681,28 @@ class WindowsSettingsHandler(SettingsHandler):
         current = self._detect_for_verify(settings)
         results = {"all_active": True, "settings": {}}
 
+        def _record_unverifiable(setting_name: str, target_val: Any) -> None:
+            results["settings"][setting_name] = {
+                "target": target_val,
+                "current": "can't verify",
+                "active": None,
+                "status": "can't verify",
+                "unverifiable": True,
+            }
+            results.setdefault("unverifiable_settings", []).append(setting_name)
+
         if "game_mode" in settings:
             target = bool(settings["game_mode"])
             current_val = current.get("game_mode")
             is_active = current_val is None or bool(current_val) == target
-            results["settings"]["game_mode"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
+            if current_val is None:
+                _record_unverifiable("game_mode", target)
+            else:
+                results["settings"]["game_mode"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
             if not is_active:
                 results["all_active"] = False
                 # Game Mode is a per-user toggle that Windows or the user can
@@ -696,11 +713,14 @@ class WindowsSettingsHandler(SettingsHandler):
             target = bool(settings["game_bar"])
             current_val = current.get("game_bar")
             is_active = current_val is None or bool(current_val) == target
-            results["settings"]["game_bar"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
+            if current_val is None:
+                _record_unverifiable("game_bar", target)
+            else:
+                results["settings"]["game_bar"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
             if not is_active:
                 results["all_active"] = False
 
@@ -708,11 +728,14 @@ class WindowsSettingsHandler(SettingsHandler):
             target = bool(settings["game_dvr"])
             current_val = current.get("game_dvr")
             is_active = current_val is None or bool(current_val) == target
-            results["settings"]["game_dvr"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
+            if current_val is None:
+                _record_unverifiable("game_dvr", target)
+            else:
+                results["settings"]["game_dvr"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
             if not is_active:
                 results["all_active"] = False
 
@@ -725,14 +748,17 @@ class WindowsSettingsHandler(SettingsHandler):
             ]
             hags_reboot_pending = reboot_pending and (
                 not reboot_reasons
-                or any("hags" in r or "hwschmode" in r for r in reboot_reasons)
+                or any(
+                    "hags" in r or "hwschmode" in r or r == "windowssettingshandler"
+                    for r in reboot_reasons
+                )
             )
             # If we can't detect, assume it's active (can't prove otherwise)
             value_matches = current_val is None or current_val == target
             if value_matches and hags_reboot_pending:
                 results["settings"]["hags"] = {
                     "target": target,
-                    "current": current_val if current_val is not None else "undetectable",
+                    "current": current_val if current_val is not None else "can't verify",
                     "active": False,
                     "reboot_required": True,
                     "reboot_gated": True,
@@ -740,10 +766,12 @@ class WindowsSettingsHandler(SettingsHandler):
                 }
                 results["all_active"] = False
                 results.setdefault("pending_reboot_gated_settings", []).append("hags")
+            elif current_val is None:
+                _record_unverifiable("hags", target)
             else:
                 results["settings"]["hags"] = {
                     "target": target,
-                    "current": current_val if current_val is not None else "undetectable",
+                    "current": current_val,
                     "active": value_matches,
                 }
                 if not value_matches:
@@ -754,11 +782,14 @@ class WindowsSettingsHandler(SettingsHandler):
             current_val = current.get("vbs")
             # If we can't detect, assume it's active (can't prove otherwise)
             is_active = current_val is None or current_val == target
-            results["settings"]["vbs"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
+            if current_val is None:
+                _record_unverifiable("vbs", target)
+            else:
+                results["settings"]["vbs"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
             if not is_active:
                 results["all_active"] = False
 
@@ -767,117 +798,124 @@ class WindowsSettingsHandler(SettingsHandler):
             current_val = current.get("hdr")
             active_val = current.get("hdr_active")
             # Verify gates on the live compositor mode (what the user sees and
-            # what apps query). The per-monitor "Use HDR" user_enabled bit is
-            # reported alongside for diagnostics but never gates the result —
-            # it can persist on secondary HDR-capable targets that aren't on
-            # the active path.
-            if active_val is not None:
-                is_active = bool(active_val) == target
-            elif current_val is not None:
-                is_active = bool(current_val) == target
+            # what apps query). When neither signal can be read, report
+            # "can't verify" without triggering a redundant display reapply.
+            if active_val is None and current_val is None:
+                _record_unverifiable("hdr", target)
             else:
-                is_active = not target
-            current_report: Any
-            if (
-                active_val is not None
-                and current_val is not None
-                and bool(active_val) != bool(current_val)
-            ):
-                current_report = {
-                    "user_enabled": bool(current_val),
-                    "active": bool(active_val),
+                if active_val is not None:
+                    is_active = bool(active_val) == target
+                else:
+                    is_active = bool(current_val) == target
+                current_report: Any
+                if (
+                    active_val is not None
+                    and current_val is not None
+                    and bool(active_val) != bool(current_val)
+                ):
+                    current_report = {
+                        "user_enabled": bool(current_val),
+                        "active": bool(active_val),
+                    }
+                elif current_val is not None:
+                    current_report = bool(current_val)
+                else:
+                    current_report = {
+                        "user_enabled": "can't verify",
+                        "active": bool(active_val),
+                    }
+                results["settings"]["hdr"] = {
+                    "target": target,
+                    "current": current_report,
+                    "active": is_active,
                 }
-            elif current_val is not None:
-                current_report = bool(current_val)
-            elif active_val is not None:
-                current_report = {
-                    "user_enabled": "undetectable",
-                    "active": bool(active_val),
-                }
-            else:
-                current_report = "undetectable"
-            results["settings"]["hdr"] = {
-                "target": target,
-                "current": current_report,
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+                if not is_active:
+                    results["all_active"] = False
 
         if "auto_hdr" in settings:
             target = bool(settings["auto_hdr"])
             current_val = current.get("auto_hdr")
             if current_val is None:
-                is_active = not target
+                _record_unverifiable("auto_hdr", target)
             else:
                 is_active = bool(current_val) == target
-            results["settings"]["auto_hdr"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+                results["settings"]["auto_hdr"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if "advanced_color" in settings:
             target = bool(settings["advanced_color"])
             current_val = current.get("advanced_color")
             if current_val is None:
-                is_active = not target
+                _record_unverifiable("advanced_color", target)
             else:
                 is_active = bool(current_val) == target
-            results["settings"]["advanced_color"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+                results["settings"]["advanced_color"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if settings.get("sdr_white_level_nits") is not None:
             try:
                 target_nits = float(settings["sdr_white_level_nits"])
             except (TypeError, ValueError):
                 target_nits = None
-            current_nits = current.get("sdr_white_level_nits")
-            is_active = (
-                target_nits is not None
-                and current_nits is not None
-                and abs(float(current_nits) - target_nits) <= 1.0
+            target_display = (
+                target_nits if target_nits is not None else settings["sdr_white_level_nits"]
             )
-            results["settings"]["sdr_white_level_nits"] = {
-                "target": (
-                    target_nits if target_nits is not None else settings["sdr_white_level_nits"]
-                ),
-                "current": current_nits if current_nits is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+            current_nits = current.get("sdr_white_level_nits")
+            if current_nits is None and current.get("hdr_active") is not False:
+                _record_unverifiable("sdr_white_level_nits", target_display)
+            else:
+                is_active = (
+                    target_nits is not None
+                    and current_nits is not None
+                    and abs(float(current_nits) - target_nits) <= 1.0
+                )
+                results["settings"]["sdr_white_level_nits"] = {
+                    "target": target_display,
+                    "current": current_nits if current_nits is not None else "can't verify",
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if "windowed_optimizations" in settings:
             target = bool(settings["windowed_optimizations"])
             current_val = current.get("windowed_optimizations")
-            is_active = current_val is None or bool(current_val) == target
-            results["settings"]["windowed_optimizations"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+            if current_val is None:
+                _record_unverifiable("windowed_optimizations", target)
+            else:
+                is_active = bool(current_val) == target
+                results["settings"]["windowed_optimizations"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if "vrr_optimize" in settings:
             target = bool(settings["vrr_optimize"])
             current_val = current.get("vrr_optimize")
-            is_active = current_val is None or bool(current_val) == target
-            results["settings"]["vrr_optimize"] = {
-                "target": target,
-                "current": current_val if current_val is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+            if current_val is None:
+                _record_unverifiable("vrr_optimize", target)
+            else:
+                is_active = bool(current_val) == target
+                results["settings"]["vrr_optimize"] = {
+                    "target": target,
+                    "current": current_val,
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if "refresh_rate" in settings:
             target_hz: int | None
@@ -885,25 +923,23 @@ class WindowsSettingsHandler(SettingsHandler):
                 target_hz = int(settings["refresh_rate"])
             except (TypeError, ValueError):
                 target_hz = None
+            target_hz_display = target_hz if target_hz is not None else settings["refresh_rate"]
             current_hz = current.get("refresh_rate")
             try:
                 current_hz_int = int(current_hz) if current_hz is not None else None
             except (TypeError, ValueError):
                 current_hz_int = None
-            is_active = (
-                target_hz is not None
-                and current_hz_int is not None
-                and current_hz_int == target_hz
-            )
             if current_hz_int is None:
-                is_active = True
-            results["settings"]["refresh_rate"] = {
-                "target": target_hz if target_hz is not None else settings["refresh_rate"],
-                "current": current_hz_int if current_hz_int is not None else "undetectable",
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+                _record_unverifiable("refresh_rate", target_hz_display)
+            else:
+                is_active = target_hz is not None and current_hz_int == target_hz
+                results["settings"]["refresh_rate"] = {
+                    "target": target_hz_display,
+                    "current": current_hz_int,
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         if settings.get("max_refresh_rate") is True:
             current_hz = current.get("refresh_rate")
@@ -914,25 +950,20 @@ class WindowsSettingsHandler(SettingsHandler):
             except (TypeError, ValueError):
                 current_hz_int = None
                 max_hz_int = None
-            is_active = (
-                current_hz_int is None
-                or max_hz_int is None
-                or current_hz_int >= max_hz_int
-            )
-            results["settings"]["max_refresh_rate"] = {
-                "target": "maximum",
-                "current": (
-                    {
+            if current_hz_int is None or max_hz_int is None:
+                _record_unverifiable("max_refresh_rate", "maximum")
+            else:
+                is_active = current_hz_int >= max_hz_int
+                results["settings"]["max_refresh_rate"] = {
+                    "target": "maximum",
+                    "current": {
                         "refresh_rate": current_hz_int,
                         "max_refresh_rate": max_hz_int,
-                    }
-                    if current_hz_int is not None and max_hz_int is not None
-                    else "undetectable"
-                ),
-                "active": is_active,
-            }
-            if not is_active:
-                results["all_active"] = False
+                    },
+                    "active": is_active,
+                }
+                if not is_active:
+                    results["all_active"] = False
 
         return results
 
@@ -940,7 +971,48 @@ class WindowsSettingsHandler(SettingsHandler):
         """Backup restorable Windows settings, excluding Memory Integrity."""
         data = self.detect().copy()
         data.pop("vbs", None)
+
+        # None means "proven missing" (restore deletes the value again). Leave
+        # out anything that could not be read, so restore never touches it.
+        for key, (hive, subkey, value_name) in self._ABSENT_VALUE_TARGETS.items():
+            if data.get(key) is None and not registry_value_is_absent(hive, subkey, value_name):
+                data.pop(key, None)
+        try:
+            directx_raw = str(
+                read_registry_value(
+                    winreg.HKEY_CURRENT_USER,
+                    self.DIRECTX_USER_GLOBAL_SETTINGS_KEY,
+                    "DirectXUserGlobalSettings",
+                    "",
+                )
+            )
+        except RegistryReadError:
+            directx_raw = None
+        for key, flag_name in self.DIRECTX_FLAG_NAMES.items():
+            if data.get(key) is None and (directx_raw is None or f"{flag_name}=" in directx_raw):
+                data.pop(key, None)
+
+        # apply() also writes these two companions; keep their exact values.
+        for key, (hive, subkey, value_name) in self._COMPANION_VALUE_TARGETS.items():
+            with contextlib.suppress(RegistryReadError):
+                data[key] = read_registry_value(hive, subkey, value_name)
         return data
+
+    # Registry value behind each setting whose absence restore puts back.
+    _ABSENT_VALUE_TARGETS: dict[str, tuple[int, str, str]] = {
+        "game_mode": (winreg.HKEY_CURRENT_USER, GAME_BAR_KEY, "AutoGameModeEnabled"),
+        "game_bar": (winreg.HKEY_CURRENT_USER, GAME_BAR_KEY, "UseNexusForGameBarEnabled"),
+        "game_dvr": (winreg.HKEY_CURRENT_USER, GAME_DVR_KEY, "AppCaptureEnabled"),
+        "hags": (winreg.HKEY_LOCAL_MACHINE, GRAPHICS_DRIVERS_KEY, "HwSchMode"),
+    }
+    _COMPANION_VALUE_TARGETS: dict[str, tuple[int, str, str]] = {
+        "allow_auto_game_mode": (winreg.HKEY_CURRENT_USER, GAME_BAR_KEY, "AllowAutoGameMode"),
+        "swap_effect_upgrade_cache": (
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\DirectX\GraphicsSettings",
+            "SwapEffectUpgradeCache",
+        ),
+    }
 
     # Detect-only metadata keys returned by detect()/backup() that must never be
     # forwarded as profile targets to apply() during restore().
@@ -953,25 +1025,301 @@ class WindowsSettingsHandler(SettingsHandler):
             "sdr_white_level_per_target",
             "max_refresh_rate",
             "available_refresh_rates",
+            "allow_auto_game_mode",
+            "swap_effect_upgrade_cache",
         }
     )
 
+    @staticmethod
+    def _delete_reg_value(hive: int, subkey: str, value_name: str) -> None:
+        """Delete a registry value if present (used when backup recorded None)."""
+        try:
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as rkey:
+                winreg.QueryValueEx(rkey, value_name)
+        except FileNotFoundError:
+            return
+        with (
+            winreg.OpenKey(hive, subkey, 0, winreg.KEY_SET_VALUE) as wkey,
+            contextlib.suppress(FileNotFoundError),
+        ):
+            winreg.DeleteValue(wkey, value_name)
+
+    @classmethod
+    def _directx_settings_without_flag(cls, current: Any | None, flag_name: str) -> str | None:
+        """Return DirectXUserGlobalSettings with *flag_name* removed, or None if empty."""
+        if current is None:
+            return None
+        kept: list[str] = []
+        for token in (part.strip() for part in str(current).split(";")):
+            if not token:
+                continue
+            name, sep, _val = token.partition("=")
+            if sep == "=" and name == flag_name:
+                continue
+            kept.append(token)
+        return ";".join(kept) if kept else None
+
+    def _remove_directx_flag(self, flag_name: str) -> None:
+        """Remove a flag token from DirectXUserGlobalSettings when absent at backup time."""
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                self.DIRECTX_USER_GLOBAL_SETTINGS_KEY,
+                0,
+                winreg.KEY_READ,
+            ) as rkey:
+                current = winreg.QueryValueEx(rkey, "DirectXUserGlobalSettings")[0]
+        except FileNotFoundError:
+            return
+
+        updated = self._directx_settings_without_flag(current, flag_name)
+        if updated == str(current):
+            return
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            self.DIRECTX_USER_GLOBAL_SETTINGS_KEY,
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as wkey:
+            if updated is None:
+                with contextlib.suppress(FileNotFoundError):
+                    winreg.DeleteValue(wkey, "DirectXUserGlobalSettings")
+            else:
+                winreg.SetValueEx(wkey, "DirectXUserGlobalSettings", 0, winreg.REG_SZ, updated)
+
+    def _set_target_hdr_state(self, adapter_id: Any, target_id: int, enabled: bool) -> bool:
+        """Set HDR state for one specific display target via DisplayConfigSetDeviceInfo."""
+        user32 = ctypes.windll.user32
+        state = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE()
+        state.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE
+        state.header.size = ctypes.sizeof(state)
+        state.header.adapterId = adapter_id
+        state.header.id = target_id
+        state.value = 1 if enabled else 0
+        status = user32.DisplayConfigSetDeviceInfo(ctypes.byref(state))
+        if status == 0:
+            return True
+        state.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE
+        return user32.DisplayConfigSetDeviceInfo(ctypes.byref(state)) == 0
+
+    def _restore_hdr_per_target(self, per_target_rows: list[dict[str, Any]]) -> bool:
+        """Restore HDR state individually per active display target."""
+        by_key: dict[tuple[int, int, int], dict[str, Any]] = {}
+        by_target_id: dict[int, dict[str, Any]] = {}
+        for row in per_target_rows:
+            if not isinstance(row, dict) or "target_id" not in row:
+                continue
+            try:
+                tid = int(row["target_id"])
+            except (TypeError, ValueError):
+                continue
+            by_target_id[tid] = row
+            key = self._hdr_info_key(row)
+            if key is not None:
+                by_key[key] = row
+
+        targets = self._get_active_display_targets()
+        if not targets:
+            return True
+
+        # Only write to a monitor whose live mode differs: re-sending the same
+        # HDR state can still blink the screen.
+        live = self._hdr_info_by_target(self._get_hdr_state_summary())
+        wanted: dict[tuple[int, int, int], bool] = {}
+        all_desired: set[bool] = set()
+        success = True
+        for adapter_id, target_id in targets:
+            row = by_key.get(self._display_target_key(adapter_id, target_id)) or by_target_id.get(
+                int(target_id)
+            )
+            if row is None:
+                continue
+            desired = (
+                bool(row["hdr_active"])
+                if row.get("hdr_active") is not None
+                else bool(row.get("hdr_user_enabled"))
+            )
+            if not row.get("hdr_supported") and not desired:
+                continue
+            all_desired.add(desired)
+            target_key = self._display_target_key(adapter_id, target_id)
+            if target_key in live and bool(live[target_key].get("hdr_active")) == desired:
+                continue
+            wanted[target_key] = desired
+            try:
+                if not self._set_target_hdr_state(adapter_id, target_id, desired):
+                    logger.error("Failed to restore per-target HDR=%s for target %s", desired, target_id)
+                    success = False
+            except Exception as exc:
+                logger.error("Per-target HDR restore failed for target %s: %s", target_id, exc)
+                success = False
+
+        if not wanted:
+            return success
+
+        # Windows can report success and change nothing, so check the live mode.
+        time.sleep(self._DWM_REFRESH_WAIT_SECONDS)
+        live = self._hdr_info_by_target(self._get_hdr_state_summary())
+        stuck = {
+            key: desired
+            for key, desired in wanted.items()
+            if key in live and bool(live[key].get("hdr_active")) != desired
+        }
+        if stuck and len(all_desired) == 1:
+            # Every monitor wants the same state, so the recovery in _set_hdr applies.
+            return bool(self._set_hdr(all_desired.pop()).get("success"))
+        for target_key, desired in stuck.items():
+            logger.error(
+                "HDR did not return to %s on display target %s; set it in Windows Settings",
+                "on" if desired else "off",
+                target_key[2],
+            )
+            success = False
+        return success
+
+    def _restore_advanced_color_per_monitor(self, per_monitor: dict[str, Any]) -> bool:
+        """Restore AdvancedColorEnabled individually per MonitorDataStore monitor ID."""
+        success = True
+        for mid, enabled in per_monitor.items():
+            if (
+                not isinstance(mid, str)
+                or not mid
+                or any(ch in mid for ch in ("\\", "/", "\x00"))
+                or ".." in mid
+            ):
+                logger.warning("Rejecting invalid monitor ID in advanced_color restore: %r", mid)
+                success = False
+                continue
+            sub_path = f"{self.MONITOR_DATA_STORE_KEY}\\{mid}"
+            try:
+                if enabled is None:
+                    self._delete_reg_value(
+                        winreg.HKEY_LOCAL_MACHINE, sub_path, "AdvancedColorEnabled"
+                    )
+                    continue
+                with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE, sub_path, 0, winreg.KEY_SET_VALUE
+                ) as sub:
+                    winreg.SetValueEx(
+                        sub, "AdvancedColorEnabled", 0, winreg.REG_DWORD, 1 if enabled else 0
+                    )
+            except FileNotFoundError:
+                continue  # Disconnected/historical monitor
+            except OSError as exc:
+                logger.error("Failed to restore AdvancedColorEnabled for monitor %s: %s", mid, exc)
+                success = False
+        return success
+
+    def _restore_sdr_white_level_per_target(self, per_target_rows: list[dict[str, Any]]) -> bool:
+        """Restore SDR paper-white brightness individually per HDR display target."""
+        by_target_id: dict[int, float] = {}
+        for row in per_target_rows:
+            if not isinstance(row, dict) or row.get("nits") is None:
+                continue
+            try:
+                tid = int(row["target_id"])
+                nits = max(80.0, min(480.0, float(row["nits"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+            by_target_id[tid] = nits
+
+        if not by_target_id:
+            return True
+
+        targets = self._get_active_display_targets()
+        for adapter_id, target_id in targets:
+            nits = by_target_id.get(int(target_id))
+            if nits is None:
+                continue
+            encoded = int(round(nits * SDR_WHITE_LEVEL_UNITS_PER_NIT))
+            try:
+                status = self._write_sdr_white_level(adapter_id, target_id, encoded)
+                unsigned = status & 0xFFFFFFFF if status < 0 else status
+                if status != 0 and unsigned not in self._SDR_WHITE_LEVEL_SKIP_ERRORS:
+                    logger.warning(
+                        "Per-target SDR white level restore returned %s for target %s",
+                        status,
+                        target_id,
+                    )
+            except Exception as exc:
+                logger.warning("Per-target SDR white level restore failed for %s: %s", target_id, exc)
+        return True
+
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore Windows settings without replaying legacy HVCI or None snapshots."""
+        """Restore Windows settings, deleting values absent before apply and restoring HDR per monitor."""
         if "vbs" in data:
             logger.info(
                 "Ignoring legacy Windows backup 'vbs' value; Memory Integrity "
                 "is externally managed"
             )
+
+        success = True
+        handled_keys: set[str] = set()
+
+        # 1. Remove values that were explicitly absent (None) before apply.
+        for key, (hive, subkey, val_name) in self._ABSENT_VALUE_TARGETS.items():
+            if key in data and data[key] is None:
+                handled_keys.add(key)
+                try:
+                    self._delete_reg_value(hive, subkey, val_name)
+                except OSError as exc:
+                    logger.error("Failed to remove absent Windows value %s: %s", val_name, exc)
+                    success = False
+
+        for dx_key, flag_name in self.DIRECTX_FLAG_NAMES.items():
+            if dx_key in data and data[dx_key] is None:
+                handled_keys.add(dx_key)
+                try:
+                    self._remove_directx_flag(flag_name)
+                except OSError as exc:
+                    logger.error("Failed to remove absent DirectX flag %s: %s", flag_name, exc)
+                    success = False
+
+        # 2. Per-monitor HDR, WCG, and SDR white-level restore (when captured in backup).
+        hdr_per_target = data.get("hdr_per_target")
+        if isinstance(hdr_per_target, list) and hdr_per_target:
+            handled_keys.add("hdr")
+            if not self._restore_hdr_per_target(hdr_per_target):
+                success = False
+
+        adv_per_monitor = data.get("advanced_color_per_monitor")
+        if isinstance(adv_per_monitor, dict) and adv_per_monitor:
+            handled_keys.add("advanced_color")
+            if not self._restore_advanced_color_per_monitor(adv_per_monitor):
+                success = False
+
+        sdr_per_target = data.get("sdr_white_level_per_target")
+        if isinstance(sdr_per_target, list) and sdr_per_target:
+            handled_keys.add("sdr_white_level_nits")
+            if not self._restore_sdr_white_level_per_target(sdr_per_target):
+                success = False
+
+        # 3. Remaining non-None scalar settings via apply().
         restore_data = {
             k: v
             for k, v in data.items()
-            if k not in self._RESTORE_SKIP_KEYS and v is not None
+            if k not in self._RESTORE_SKIP_KEYS and k not in handled_keys and v is not None
         }
-        if not restore_data:
-            return True
-        result = self.apply(restore_data)
-        return result.get("success", False)
+        if restore_data:
+            result = self.apply(restore_data)
+            if not result.get("success", False):
+                success = False
+
+        # 4. Companion values apply() writes alongside the settings above. Older
+        # backups never recorded them, so those leave the live value alone.
+        for key, (hive, subkey, val_name) in self._COMPANION_VALUE_TARGETS.items():
+            if key not in data:
+                continue
+            try:
+                if data[key] is None:
+                    self._delete_reg_value(hive, subkey, val_name)
+                elif isinstance(data[key], int):
+                    with winreg.CreateKeyEx(hive, subkey, 0, winreg.KEY_SET_VALUE) as wkey:
+                        winreg.SetValueEx(wkey, val_name, 0, winreg.REG_DWORD, data[key])
+            except OSError as exc:
+                logger.error("Failed to restore Windows value %s: %s", val_name, exc)
+                success = False
+        return success
 
     # Private helper methods
 

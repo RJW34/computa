@@ -209,6 +209,113 @@ def get_fighting_60hz_nosync_cap(refresh_rate: int | float) -> int:
     return max(FIGHTING_SIM_RATE_HZ, snapped)
 
 
+def detect_primary_refresh_rate_hz() -> int | None:
+    """Return the primary display's target/max refresh rate in Hz via lightweight Win32/CCD.
+
+    Avoids WMI/EDID scans so profile descriptions and reports render in <1 ms
+    while still accurately picking up high-refresh and DSC/VRR display modes.
+    """
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _DEVMODEW(ctypes.Structure):
+            _fields_ = [
+                ("dmDeviceName", ctypes.c_wchar * 32),
+                ("dmSpecVersion", wintypes.WORD),
+                ("dmDriverVersion", wintypes.WORD),
+                ("dmSize", wintypes.WORD),
+                ("dmDriverExtra", wintypes.WORD),
+                ("dmFields", wintypes.DWORD),
+                ("dmPositionX", wintypes.LONG),
+                ("dmPositionY", wintypes.LONG),
+                ("dmDisplayOrientation", wintypes.DWORD),
+                ("dmDisplayFixedOutput", wintypes.DWORD),
+                ("dmColor", ctypes.c_short),
+                ("dmDuplex", ctypes.c_short),
+                ("dmYResolution", ctypes.c_short),
+                ("dmTTOption", ctypes.c_short),
+                ("dmCollate", ctypes.c_short),
+                ("dmFormName", ctypes.c_wchar * 32),
+                ("dmLogPixels", wintypes.WORD),
+                ("dmBitsPerPel", wintypes.DWORD),
+                ("dmPelsWidth", wintypes.DWORD),
+                ("dmPelsHeight", wintypes.DWORD),
+                ("dmDisplayFlags", wintypes.DWORD),
+                ("dmDisplayFrequency", wintypes.DWORD),
+                ("dmICMMethod", wintypes.DWORD),
+                ("dmICMIntent", wintypes.DWORD),
+                ("dmMediaType", wintypes.DWORD),
+                ("dmDitherType", wintypes.DWORD),
+                ("dmReserved1", wintypes.DWORD),
+                ("dmReserved2", wintypes.DWORD),
+                ("dmPanningWidth", wintypes.DWORD),
+                ("dmPanningHeight", wintypes.DWORD),
+            ]
+
+        user32 = ctypes.windll.user32
+        cur = _DEVMODEW()
+        cur.dmSize = ctypes.sizeof(_DEVMODEW)
+        if not user32.EnumDisplaySettingsW(None, -1, ctypes.byref(cur)):
+            return None
+
+        best_hz = int(cur.dmDisplayFrequency) if cur.dmDisplayFrequency > 1 else 0
+        width, height = int(cur.dmPelsWidth), int(cur.dmPelsHeight)
+        mode_idx = 0
+        mode = _DEVMODEW()
+        mode.dmSize = ctypes.sizeof(_DEVMODEW)
+        while user32.EnumDisplaySettingsW(None, mode_idx, ctypes.byref(mode)):
+            if (
+                int(mode.dmPelsWidth) == width
+                and int(mode.dmPelsHeight) == height
+                and int(mode.dmDisplayFrequency) > best_hz
+            ):
+                best_hz = int(mode.dmDisplayFrequency)
+            mode_idx += 1
+
+        # Also check CCD pixel-clock rate (catches DSC/VRR modes that legacy GDI under-reports).
+        try:
+            from abso.core.detector import _get_refresh_rates_ccd
+
+            ccd_rates = _get_refresh_rates_ccd()
+            for key in (r"\\.\DISPLAY1", 0):
+                rate = ccd_rates.get(key)
+                if isinstance(rate, (int, float)) and round(float(rate)) > best_hz:
+                    best_hz = round(float(rate))
+        except Exception:
+            pass
+
+        return best_hz if best_hz > 1 else None
+    except Exception:
+        return None
+
+
+def format_refresh_cap_text(
+    policy: str = "refresh_minus_3",
+    refresh_hz: int | None = None,
+) -> tuple[str, int | None]:
+    """Format refresh-derived FPS cap guidance using the real primary monitor rate."""
+    hz = refresh_hz if refresh_hz is not None else detect_primary_refresh_rate_hz()
+    if hz is not None and hz > 3:
+        cap = get_vrr_fps_cap_for_policy(hz, policy)
+        return f"{cap} at {hz} Hz", cap
+    if policy == FIGHTING_60HZ_NOSYNC_CAP_POLICY:
+        return "multiple of 60 <= monitor refresh", None
+    return "monitor refresh - 3", None
+
+
+def format_scanout_time_text(refresh_hz: int | None = None) -> str:
+    """Format single-frame scanout duration using the real primary monitor rate."""
+    hz = refresh_hz if refresh_hz is not None else detect_primary_refresh_rate_hz()
+    if hz is not None and hz > 0:
+        return f"{1000.0 / hz:.1f} ms at {hz} Hz"
+    return "one refresh cycle"
+
+
 def get_vrr_fps_cap_for_policy(
     refresh_rate: int | float,
     policy: str | None = None,

@@ -270,10 +270,13 @@ class _Overwatch2BaseProfile(ReflexShooterBaseProfile):
 
     @staticmethod
     def _ow2_gsync_cap_guidance() -> dict[str, str]:
+        from abso.core.vrr import format_refresh_cap_text
+
+        cap_text, _ = format_refresh_cap_text("refresh_minus_3")
         return {
             "category": "Display",
             "setting": "Frame Rate Cap",
-            "value": "Auto static ceiling: refresh - 3 (297 at 300 Hz)",
+            "value": f"Auto static ceiling: refresh - 3 ({cap_text})",
             "reason": (
                 "The saved native cap is a fallback ceiling, not a target FPS. "
                 "With G-SYNC, VSync and Reflex active, runtime FPS may be lower; while it is, "
@@ -376,6 +379,10 @@ class _Overwatch2BaseProfile(ReflexShooterBaseProfile):
 
     @staticmethod
     def _ow2_gsync_post_apply_notes() -> list[str]:
+        from abso.core.vrr import format_refresh_cap_text
+
+        cap_text, cap_fps = format_refresh_cap_text("refresh_minus_3")
+        cap_fps_label = f"{cap_fps} FPS" if cap_fps is not None else "the ceiling FPS"
         return [
             (
                 "OW2 borderless G-SYNC: keep in-game VSync On. Driver VSync also stays On; "
@@ -386,10 +393,10 @@ class _Overwatch2BaseProfile(ReflexShooterBaseProfile):
                 "and Custom Render Scale 100% unless GPU-bound."
             ),
             (
-                "OW2 saved native cap: refresh - 3 (297 at 300 Hz) is a fallback ceiling; "
+                f"OW2 saved native cap: refresh - 3 ({cap_text}) is a fallback ceiling; "
                 "the driver FPS limiter is Off. "
                 "Reflex may pace runtime FPS below it; a lower reading alone is not saved-cap drift. "
-                "This does not promise 297 FPS or a fixed 276 FPS Reflex target."
+                f"This does not promise {cap_fps_label} or a fixed 276 FPS Reflex target."
             ),
         ]
 

@@ -211,7 +211,13 @@ class _CounterStrike2BaseProfile(ReflexShooterBaseProfile):
                 "category": "Video",
                 "setting": "Maximum FPS in game (fps_max)",
                 "value": "0 (manual; driver refresh-minus-three ceiling remains)",
-                "reason": "ABSO retains a managed driver refresh - 3 ceiling (297 at 300 Hz) because it does not write or verify CS2's native limiter. With G-SYNC, VSync and Reflex enabled, Reflex may pace FPS lower. This fallback ceiling does not promise 297 FPS, prove VRR engagement, or establish a benefit from redundant limits.",
+                "reason": (
+                    lambda cap_text, cap_fps: (
+                        f"ABSO retains a managed driver refresh - 3 ceiling ({cap_text}) because it does not write or verify CS2's native limiter. "
+                        f"With G-SYNC, VSync and Reflex enabled, Reflex may pace FPS lower. "
+                        f"This fallback ceiling does not promise {f'{cap_fps} FPS' if cap_fps is not None else 'that ceiling'}, prove VRR engagement, or establish a benefit from redundant limits."
+                    )
+                )(*__import__("abso.core.vrr", fromlist=["format_refresh_cap_text"]).format_refresh_cap_text("refresh_minus_3")),
             },
             {
                 "category": "Video",

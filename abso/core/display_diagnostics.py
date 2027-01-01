@@ -94,7 +94,10 @@ def build_active_state_context(state: dict[str, Any]) -> dict[str, Any]:
     """Return compact display-relevant state context from an active-profile state."""
     reboot_reasons = list(state.get("reboot_reasons") or [])
     reboot_pending = bool(state.get("reboot_pending"))
-    graphics_reboot_pending = reboot_pending and "GraphicsSettingsHandler" in reboot_reasons
+    graphics_reboot_pending = reboot_pending and any(
+        r == "GraphicsSettingsHandler" or r.startswith("GraphicsSettingsHandler.")
+        for r in reboot_reasons
+    )
     next_action = GRAPHICS_REBOOT_NEXT_ACTION if graphics_reboot_pending else None
     current_profile = state.get("current_profile")
     profile_display_context = (

@@ -1982,14 +1982,17 @@ def test_ow2_graphics_guidance_distinguishes_manual_choices(profile_class) -> No
     Overwatch2GSyncHDRCaptureProfile,
 ])
 def test_ow2_gsync_cap_guidance_distinguishes_saved_ceiling_from_runtime(profile_class) -> None:
+    from unittest.mock import patch
+
     profile = profile_class()
-    rows = {row["setting"]: row for row in profile.get_in_game_settings()}
+    with patch("abso.core.vrr.detect_primary_refresh_rate_hz", return_value=300):
+        rows = {row["setting"]: row for row in profile.get_in_game_settings()}
+        notes = " ".join(profile.get_post_apply_notes())
     cap = rows["Frame Rate Cap"]
     assert "refresh - 3 (297 at 300 Hz)" in cap["value"]
     assert "fallback ceiling, not a target FPS" in cap["reason"]
     assert "runtime FPS may be lower" in cap["reason"]
     assert "universal Reflex target" in cap["reason"]
-    notes = " ".join(profile.get_post_apply_notes())
     assert "fallback ceiling" in notes
     assert "lower reading alone is not saved-cap drift" in notes
     assert "does not promise 297 FPS or a fixed 276 FPS Reflex target" in notes

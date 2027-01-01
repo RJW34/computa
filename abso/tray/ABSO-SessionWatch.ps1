@@ -326,10 +326,11 @@ function Start-CpuBalancerForGame {
         if ($script:TrayConfig -and [bool]$script:TrayConfig.ecoMode) { $cmdArgs += "--eco" }
         if ($script:TrayConfig -and [bool]$script:TrayConfig.watchdog) {
             $cmdArgs += "--watchdog"
-            # Restrict the watchdog to demote-only for online/ranked profiles.
-            $wdProfile = $script:Profiles[$ProfileId]
-            if ($wdProfile -and [bool]$wdProfile.IsOnline) { $cmdArgs += "--online" }
         }
+        # Always pass --online for online/ranked profiles regardless of watchdog
+        # setting so live game priority is never touched mid-match.
+        $sessionProfile = $script:Profiles[$ProfileId]
+        if ($sessionProfile -and [bool]$sessionProfile.IsOnline) { $cmdArgs += "--online" }
         $arguments = Get-AbsoBackendArgs -CommandArgs $cmdArgs
         $script:CpuBalancerProc = Start-Process -FilePath $script:PythonExe `
             -ArgumentList $arguments `
@@ -1445,6 +1446,17 @@ function Stop-BootAutoUpdateCheck {
     $script:AutoUpdateStartedAt = $null
 }
 
+function Test-TrayProcessElevated {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        return [bool]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    catch {
+        return $true
+    }
+}
+
 function Invoke-VerifiedInstallerHandoff {
     param(
         [string]$InstallerPath,
@@ -1472,23 +1484,60 @@ function Invoke-VerifiedInstallerHandoff {
             return $false
         }
 
+        $isElevated = if (Get-Command Test-TrayProcessElevated -ErrorAction SilentlyContinue) {
+            [bool](Test-TrayProcessElevated)
+        }
+        else {
+            try {
+                ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+                    [Security.Principal.WindowsBuiltInRole]::Administrator
+                )
+            }
+            catch { $true }
+        }
+
         $trustedRoots = @()
         if (-not [string]::IsNullOrWhiteSpace($env:PROGRAMDATA)) {
             $trustedRoots += ([System.IO.Path]::GetFullPath((Join-Path $env:PROGRAMDATA "computa\updates")).TrimEnd('\') + '\')
         }
-        if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        # Never trust user-writable %LOCALAPPDATA% staging when running elevated.
+        if (-not $isElevated -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
             $trustedRoots += ([System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "AdaptiveBattleStationOptimizer\updates")).TrimEnd('\') + '\')
         }
-        $inTrustedRoot = $false
+        $matchedRoot = $null
         foreach ($root in $trustedRoots) {
             if ($resolvedPath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $inTrustedRoot = $true
+                $matchedRoot = $root
                 break
             }
         }
-        if (-not $inTrustedRoot) {
+        if (-not $matchedRoot) {
             Write-TrayLog "AutoUpdate: refusing installer outside trusted updates root ($resolvedPath)" -Level "WARN"
             return $false
+        }
+
+        # Reject NTFS junctions/symlinks on every directory component from the
+        # updates parent (e.g. %ProgramData%\computa) down to the installer exe.
+        $rootTrim = $matchedRoot.TrimEnd('\')
+        $checkPaths = [System.Collections.Generic.List[string]]::new()
+        $rootParent = Split-Path -Parent $rootTrim
+        if ($rootParent -and ((Split-Path -Leaf $rootParent) -ieq "computa" -or (Split-Path -Leaf $rootParent) -ieq "AdaptiveBattleStationOptimizer")) {
+            [void]$checkPaths.Add($rootParent)
+        }
+        [void]$checkPaths.Add($rootTrim)
+        $relTail = $resolvedPath.Substring($matchedRoot.Length)
+        $acc = $rootTrim
+        foreach ($seg in ($relTail -split '\\')) {
+            if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+            $acc = Join-Path $acc $seg
+            [void]$checkPaths.Add($acc)
+        }
+        foreach ($segPath in $checkPaths) {
+            $segAttrs = [System.IO.File]::GetAttributes($segPath)
+            if (($segAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                Write-TrayLog "AutoUpdate: refusing reparse/junction component in installer path ($segPath)" -Level "WARN"
+                return $false
+            }
         }
 
         # Re-verify SHA-256 immediately before elevated launch to close TOCTOU window.

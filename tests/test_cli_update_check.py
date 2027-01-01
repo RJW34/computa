@@ -37,7 +37,7 @@ def test_version_sort_key_handles_prefixes_and_suffixes() -> None:
 def test_update_check_reports_newer_release() -> None:
     runner = CliRunner()
     with (
-        patch("urllib.request.urlopen", return_value=_release_payload("v99.0.0")),
+        patch("abso.core.updater._open_trusted_url", return_value=_release_payload("v99.0.0")),
         patch("abso.__version__.__version__", "1.1.0"),
     ):
         result = runner.invoke(cli, ["update-check", "--json"])
@@ -50,7 +50,7 @@ def test_update_check_reports_newer_release() -> None:
 def test_update_check_reports_up_to_date() -> None:
     runner = CliRunner()
     with (
-        patch("urllib.request.urlopen", return_value=_release_payload("v0.0.1")),
+        patch("abso.core.updater._open_trusted_url", return_value=_release_payload("v0.0.1")),
     ):
         result = runner.invoke(cli, ["update-check", "--json"])
 
@@ -67,7 +67,7 @@ def test_update_check_honors_repo_override(monkeypatch) -> None:
         return _release_payload("v0.0.1")
 
     runner = CliRunner()
-    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    with patch("abso.core.updater._open_trusted_url", side_effect=fake_urlopen):
         result = runner.invoke(cli, ["update-check", "--json"])
 
     assert result.exit_code == 0
@@ -80,7 +80,7 @@ def test_update_check_handles_missing_releases(monkeypatch) -> None:
     )
 
     runner = CliRunner()
-    with patch("urllib.request.urlopen", side_effect=error):
+    with patch("abso.core.updater._open_trusted_url", side_effect=error):
         result = runner.invoke(cli, ["update-check"])
 
     assert result.exit_code == 1

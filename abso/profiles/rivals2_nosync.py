@@ -178,10 +178,13 @@ class Rivals2NoSyncProfile(Rivals2BaseProfile):
         ]
 
     def get_post_apply_notes(self) -> list[str]:
+        from abso.core.vrr import FIGHTING_60HZ_NOSYNC_CAP_POLICY, format_refresh_cap_text
+
+        cap_text, _ = format_refresh_cap_text(FIGHTING_60HZ_NOSYNC_CAP_POLICY)
         return [
             "Rivals 2 manual: disable RTSS/external FPS caps; keep in-game "
             "V-Sync Off. ABSO sets the in-game cap to the largest multiple of "
-            "60 at your refresh (e.g. 300 @ 300 Hz)."
+            f"60 at your refresh ({cap_text})."
         ]
 
 

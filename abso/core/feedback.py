@@ -1,9 +1,9 @@
-"""User bug reports: the user's words plus a scrubbed snapshot of their PC.
+"""User bug reports: scrubbed diagnostics saved locally plus a GitHub Issues link.
 
-Reports are posted to a Discord webhook. The address is never committed (the
-repository is public): the build copies ``~/.abso/feedback-webhook.txt`` into
-the bundle (see ``abso.spec``). Without one, or when sending fails, the report
-is saved to disk so nothing the user typed is lost.
+Reports are no longer sent to a bundled Discord webhook. Instead, computa saves
+a scrubbed diagnostic report to the local reports folder and builds a pre-filled
+GitHub Issues URL against the release repository so the user can review and file
+the issue directly.
 """
 
 from __future__ import annotations
@@ -13,37 +13,29 @@ import logging
 import os
 import re
 import tempfile
-import urllib.request
-import uuid
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
 from abso.__version__ import __version__
 from abso.core.app_paths import app_data_dir, app_state_file
+from abso.core.updater import DEFAULT_UPDATE_REPO, resolve_update_repo
 
 logger = logging.getLogger(__name__)
 
-WEBHOOK_FILE_NAME = "feedback-webhook.txt"
-_WEBHOOK_PREFIXES = ("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")
 _LOG_LINES = 400
 _LOG_CHARS = 200_000
-_CONTENT_CHARS = 2000
+_ISSUE_TITLE_CHARS = 120
+_ISSUE_BODY_CHARS = 1200
 
 
-def webhook_url() -> str | None:
-    """The configured webhook: the copy built into the app, else the user's own file."""
-    candidates = (
-        Path(__file__).resolve().parent.parent / "data" / WEBHOOK_FILE_NAME,
-        Path.home() / ".abso" / WEBHOOK_FILE_NAME,
-    )
-    for path in candidates:
-        if not path.is_file() or path.is_symlink():
-            continue
-        url = path.read_text(encoding="utf-8-sig").strip()
-        if url.startswith(_WEBHOOK_PREFIXES):
-            return url
-        logger.warning("Ignoring %s: it does not hold a Discord webhook address", path)
-    return None
+def github_issues_base_url() -> str:
+    """Return the validated GitHub new-issue URL for the release repository."""
+    try:
+        repo = resolve_update_repo()
+    except ValueError:
+        repo = DEFAULT_UPDATE_REPO
+    return f"https://github.com/{repo}/issues/new"
 
 
 def scrub(text: str) -> str:
@@ -84,7 +76,7 @@ def _hardware_lines() -> list[str]:
 
 
 def build_report() -> str:
-    """Everything sent besides the user's message, already scrubbed."""
+    """Everything collected besides the user's message, already scrubbed."""
     lines = [f"computa {__version__}", f"Created: {datetime.now().isoformat(timespec='seconds')}"]
     try:
         lines += _hardware_lines()
@@ -111,58 +103,56 @@ def build_report() -> str:
     return scrub("\n".join(lines))
 
 
-def _post(url: str, content: str, report: str) -> None:
-    boundary = uuid.uuid4().hex
-    # parse: [] so a report can never ping anyone in the channel.
-    payload = json.dumps({"content": content, "allowed_mentions": {"parse": []}})
-    body = (
-        f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="payload_json"\r\n'
-        "Content-Type: application/json\r\n\r\n"
-        f"{payload}\r\n"
-        f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="files[0]"; filename="report.txt"\r\n'
-        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        f"{report}\r\n"
-        f"--{boundary}--\r\n"
-    ).encode("utf-8", errors="replace")
-    request = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "User-Agent": "computa-feedback",
-        },
+def build_issue_url(scrubbed_message: str, report: str, saved_filename: str) -> str:
+    """Build a pre-filled, scrubbed GitHub Issues URL within browser URL limits."""
+    first_line = next(
+        (line.strip() for line in scrubbed_message.splitlines() if line.strip()),
+        "Bug report",
     )
-    with urllib.request.urlopen(request, timeout=30):
-        pass
+    title = f"[Bug] {first_line}"[:_ISSUE_TITLE_CHARS]
+    summary_lines = [
+        line
+        for line in report.splitlines()
+        if line.startswith(("computa ", "Windows:", "GPU:", "CPU:", "RAM:", "Display:", "Active profile:"))
+    ]
+    body_parts = [
+        "### What went wrong",
+        scrubbed_message,
+        "",
+        "### System summary",
+        "\n".join(summary_lines) or f"computa {__version__}",
+        "",
+        f"Full scrubbed report saved locally as `{saved_filename}` (attach if helpful).",
+    ]
+    body = scrub("\n".join(body_parts))[:_ISSUE_BODY_CHARS]
+    query = urllib.parse.urlencode({"title": title, "body": body})
+    return f"{github_issues_base_url()}?{query}"
 
 
 def send_feedback(message: str) -> dict[str, object]:
-    """Send one report. On any failure the report is saved and its path returned.
+    """Save a scrubbed diagnostic report and return a pre-filled GitHub Issues URL.
 
     Returns:
-        ``{"sent": True}``, or ``{"sent": False, "reason": ..., "saved_to": ...}``.
+        ``{"sent": False, "mode": "github_issues", "issue_url": ..., "saved_to": ..., "reason": ...}``.
     """
     scrubbed_message = scrub(message)
     report = build_report()
-    gpu = next((line for line in report.splitlines() if line.startswith("GPU: ")), "GPU: unknown")
-    content = f"**computa {__version__}** | {gpu}\n{scrubbed_message}"[:_CONTENT_CHARS]
-
-    url = webhook_url()
-    if url is None:
-        reason = "This copy of computa has no report address."
-    else:
-        try:
-            _post(url, content, report)
-            return {"sent": True}
-        except (OSError, ValueError) as e:
-            # The address is a secret and urllib errors can carry it: keep the type only.
-            logger.warning("Sending the report failed: %s", type(e).__name__)
-            reason = "Couldn't reach the report service."
 
     folder = app_data_dir(create=True) / "reports"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"report-{datetime.now():%Y%m%d-%H%M%S}.txt"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = folder / f"report-{stamp}.txt"
+    suffix = 1
+    while path.exists():
+        path = folder / f"report-{stamp}-{suffix}.txt"
+        suffix += 1
     path.write_text(f"{scrubbed_message}\n\n{report}\n", encoding="utf-8")
-    return {"sent": False, "reason": reason, "saved_to": str(path)}
+
+    issue_url = build_issue_url(scrubbed_message, report, path.name)
+    return {
+        "sent": False,
+        "mode": "github_issues",
+        "issue_url": issue_url,
+        "saved_to": str(path),
+        "reason": "Open the GitHub Issues link to submit your report.",
+    }

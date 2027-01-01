@@ -7,9 +7,12 @@ Designed for two safe modes:
      (``update-state.json``). Not tied to Windows boots: with Fast Startup a
      "Shut down" is not a new boot, so a once-per-boot check can go weeks.
    - Queries GitHub Releases ``/releases/latest`` over HTTPS.
-   - Requires BOTH ``computa-setup.exe`` and ``SHA256SUMS.txt`` on trusted
-     GitHub release hosts, downloads both, and verifies the installer's SHA-256
-     digest via ``hmac.compare_digest`` before returning ``ready_to_install``.
+   - Requires ``computa-setup.exe``, ``SHA256SUMS.txt``, and
+     ``SHA256SUMS.txt.sig`` on trusted GitHub release hosts, verifies the
+     Ed25519 signature on ``SHA256SUMS.txt`` against the embedded release
+     public key before parsing hashes or downloading the installer, and
+     verifies the installer's SHA-256 digest via ``hmac.compare_digest``
+     before returning ``ready_to_install``.
    - Never launches an unverified installer; never overwrites a developer source
      checkout automatically.
 2. ``computa update [--check] [--yes] [--json]`` (interactive/CLI invocation):
@@ -43,8 +46,16 @@ DEFAULT_UPDATE_REPO = "RJW34/computa"
 UPDATE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 INSTALLER_ASSET_NAME = "computa-setup.exe"
 CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt"
+CHECKSUMS_SIG_ASSET_NAME = "SHA256SUMS.txt.sig"
 UPDATE_STATE_FILENAME = "update-state.json"
 AUTO_CHECK_INTERVAL = timedelta(hours=6)
+
+# Release signing Ed25519 public key (64 lowercase hex chars = 32 bytes).
+# Maintainer setup: generate the private key OUTSIDE the git repo via
+# `python scripts/sign_release.py keygen --out <path>` and paste the printed
+# public key hex here before cutting the signed release. While empty, the
+# auto-updater fails closed and refuses to stage or download installers.
+UPDATE_SIGNING_PUBLIC_KEY_HEX: str = ""
 
 TRUSTED_DOWNLOAD_HOSTS = frozenset(
     {
@@ -57,7 +68,10 @@ TRUSTED_DOWNLOAD_HOSTS = frozenset(
 )
 MAX_INSTALLER_BYTES = 250 * 1024 * 1024  # 250 MiB hard cap
 MAX_CHECKSUMS_BYTES = 512 * 1024  # 512 KiB hard cap
+MAX_CHECKSUMS_SIG_BYTES = 4 * 1024  # 4 KiB hard cap
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_ED25519_PUBKEY_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_ED25519_SIG_HEX_RE = re.compile(r"^[0-9a-fA-F]{128}$")
 
 
 def version_sort_key(version: str) -> tuple[int, ...]:
@@ -181,6 +195,53 @@ def parse_sha256sums(content: str, target_filename: str = INSTALLER_ASSET_NAME) 
     return None
 
 
+def parse_signed_version(content: str) -> str | None:
+    """Return the version from the ``# computa <version>`` line of SHA256SUMS.txt."""
+    match = re.search(r"^#\s*computa\s+v?(\S+)\s*$", content, flags=re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def parse_ed25519_signature(raw: bytes) -> bytes | None:
+    """Parse an Ed25519 signature asset (raw 64 bytes or 128-char hex text)."""
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    data = bytes(raw)
+    if len(data) == 64:
+        return data
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if _ED25519_SIG_HEX_RE.match(line):
+            return bytes.fromhex(line)
+        return None
+    return None
+
+
+def verify_checksums_signature(
+    checksums_bytes: bytes,
+    signature_bytes: bytes,
+    *,
+    public_key_hex: str | None = None,
+) -> bool:
+    """Verify the Ed25519 signature over raw ``SHA256SUMS.txt`` bytes."""
+    key_hex = (
+        UPDATE_SIGNING_PUBLIC_KEY_HEX if public_key_hex is None else public_key_hex
+    ).strip()
+    if not _ED25519_PUBKEY_HEX_RE.match(key_hex):
+        return False
+    signature = parse_ed25519_signature(signature_bytes)
+    if signature is None:
+        return False
+    from abso.core import ed25519
+
+    return ed25519.verify(bytes.fromhex(key_hex), checksums_bytes, signature)
+
+
 def compute_file_sha256(path: Path) -> str:
     """Return lowercase SHA-256 hex digest of *path*."""
     hasher = hashlib.sha256()
@@ -234,6 +295,7 @@ def fetch_latest_release(
 
     installer_url = _find_asset_url(assets, INSTALLER_ASSET_NAME)
     checksums_url = _find_asset_url(assets, CHECKSUMS_ASSET_NAME)
+    checksums_sig_url = _find_asset_url(assets, CHECKSUMS_SIG_ASSET_NAME)
 
     return {
         "repo": resolved_repo,
@@ -244,6 +306,7 @@ def fetch_latest_release(
         "release_url": payload.get("html_url"),
         "installer_url": installer_url,
         "checksums_url": checksums_url,
+        "checksums_sig_url": checksums_sig_url,
     }
 
 
@@ -281,7 +344,12 @@ def _download_file_verified(
     if not _SHA256_RE.match(expected_sha256):
         raise ValueError("Invalid expected SHA-256 digest")
 
+    if _has_reparse_point(dest_path.parent) or _has_reparse_point(dest_path):
+        raise ValueError(f"Refusing reparse/junction path for installer download: {dest_path}")
+
     dest_path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_reparse_point(dest_path.parent) or _has_reparse_point(dest_path):
+        raise ValueError(f"Refusing reparse/junction path for installer download: {dest_path}")
 
     # Reuse already-verified copy on disk if its SHA-256 matches exactly.
     if dest_path.is_file():
@@ -290,6 +358,8 @@ def _download_file_verified(
             return existing_hash
 
     part_path = dest_path.with_name(f"{dest_path.name}.{os.getpid()}.part")
+    if _has_reparse_point(part_path):
+        raise ValueError(f"Refusing reparse/symlinked temp download path: {part_path}")
     request = urllib.request.Request(url, headers={"User-Agent": f"computa/{__version__}"})
     hasher = hashlib.sha256()
     total = 0
@@ -317,6 +387,8 @@ def _download_file_verified(
                 f"SHA-256 mismatch for {dest_path.name}: expected {expected_sha256.lower()}, "
                 f"got {actual_sha256}"
             )
+        if _has_reparse_point(dest_path) or _has_reparse_point(part_path):
+            raise ValueError(f"Refusing reparse/symlinked installer path during commit: {dest_path}")
         os.replace(part_path, dest_path)
         return actual_sha256
     except Exception:
@@ -343,36 +415,99 @@ def is_installed_runtime(executable_path: Path | None = None) -> bool:
     return False
 
 
+def _has_reparse_point(path: Path) -> bool:
+    """Return True if *path* is a symlink, directory junction, or other NTFS reparse point."""
+    if sys.platform == "win32":
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        k32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+        k32.GetFileAttributesW.restype = ctypes.c_uint32
+        attrs = int(k32.GetFileAttributesW(str(path)))
+        if attrs == 0xFFFFFFFF:
+            return False
+        return bool(attrs & 0x0400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    return path.is_symlink()
+
+
+def _assert_no_reparse_in_chain(path: Path, *, start_at: Path) -> None:
+    """Verify no existing component from *start_at* down to *path* is a reparse point/junction."""
+    target = Path(os.path.abspath(str(path)))
+    base = Path(os.path.abspath(str(start_at)))
+    if not target.is_relative_to(base):
+        raise ValueError(f"Path {target} is not inside {base}")
+    current = base
+    if _has_reparse_point(current):
+        raise ValueError(f"Refusing reparse/junction directory in update path: {current}")
+    for part in target.relative_to(base).parts:
+        current = current / part
+        if _has_reparse_point(current):
+            raise ValueError(f"Refusing reparse/junction component in update path: {current}")
+
+
 def default_updates_dir() -> Path:
     """Return the staging directory for verified update installers.
 
-    When running elevated in an installed runtime, stage inside an admin-only
-    ``%ProgramData%\\computa\\updates`` directory so non-admin processes cannot
-    swap the installer between verification and silent execution.
+    When running elevated in an installed runtime, stage strictly inside an
+    admin-only ``%ProgramData%\\computa\\updates`` directory, reject any
+    pre-created NTFS junction/reparse point, set Administrators as owner, and
+    fail closed if either ``computa`` or ``updates`` cannot be hardened.
     """
     if sys.platform == "win32" and (getattr(sys, "frozen", False) or is_installed_runtime()):
+        elevated = False
         try:
             from abso.utils.admin import is_admin
 
-            if is_admin():
-                program_data = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
-                updates_root = Path(program_data) / "computa" / "updates"
-                updates_root.mkdir(parents=True, exist_ok=True)
-                _harden_admin_dir_acl(updates_root)
-                return updates_root
+            elevated = bool(is_admin())
         except Exception as exc:
-            logger.debug("Could not initialize ProgramData updates dir: %s", exc)
+            raise RuntimeError(
+                f"Could not verify admin privileges for admin-only updates directory: {exc}"
+            ) from exc
+        if elevated:
+            program_data = Path(os.path.abspath(os.environ.get("PROGRAMDATA") or r"C:\ProgramData"))
+            parent_dir = program_data / "computa"
+            updates_root = parent_dir / "updates"
+            try:
+                _assert_no_reparse_in_chain(updates_root, start_at=parent_dir)
+                updates_root.mkdir(parents=True, exist_ok=True)
+                _assert_no_reparse_in_chain(updates_root, start_at=parent_dir)
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(
+                    f"Could not safely initialize admin-only updates directory {updates_root}: {exc}"
+                ) from exc
+            if not _harden_admin_dir_acl(parent_dir) or not _harden_admin_dir_acl(updates_root):
+                raise RuntimeError(
+                    f"Could not harden ACL on admin-only updates directory {updates_root}"
+                )
+            return updates_root
     return app_data_dir(create=True) / "updates"
 
 
-def _harden_admin_dir_acl(directory: Path) -> None:
-    """Restrict write permissions on *directory* to Administrators and SYSTEM."""
+def _harden_admin_dir_acl(directory: Path) -> bool:
+    """Set Administrators as owner and restrict write permissions to Administrators/SYSTEM."""
     if sys.platform != "win32":
-        return
+        return True
+    if _has_reparse_point(directory):
+        logger.warning("Refusing to harden reparse/junction directory %s", directory)
+        return False
     try:
         from abso.utils.proc import no_window_creationflags
 
         icacls = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "icacls.exe"
+        # Take ownership first so a standard user who pre-created the folder
+        # under C:\ProgramData loses implicit WRITE_DAC / FILE_DELETE_CHILD.
+        owner_cmd = subprocess.run(
+            [str(icacls), str(directory), "/setowner", "*S-1-5-32-544"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+            creationflags=no_window_creationflags(),
+        )
+        if owner_cmd.returncode != 0:
+            logger.warning(
+                "icacls could not set owner on %s (exit %s)", directory, owner_cmd.returncode
+            )
+            return False
         completed = subprocess.run(
             [
                 str(icacls),
@@ -391,8 +526,11 @@ def _harden_admin_dir_acl(directory: Path) -> None:
         )
         if completed.returncode != 0:
             logger.warning("icacls could not harden %s (exit %s)", directory, completed.returncode)
+            return False
+        return True
     except Exception as exc:
         logger.debug("Could not harden ACL on %s: %s", directory, exc)
+        return False
 
 
 def stage_update(
@@ -404,8 +542,9 @@ def stage_update(
     state_path: Path | None = None,
     updates_dir: Path | None = None,
     now: datetime | None = None,
+    signing_public_key_hex: str | None = None,
 ) -> dict[str, Any]:
-    """Check for a newer release and optionally download + SHA-256-verify the installer."""
+    """Check for a newer release and optionally verify Ed25519 + SHA-256 and stage installer."""
     installed = (current_version if current_version is not None else __version__).strip()
     checked_at = now or datetime.now(UTC)
     state = read_update_state(state_path=state_path)
@@ -466,7 +605,8 @@ def stage_update(
 
     installer_url = release.get("installer_url")
     checksums_url = release.get("checksums_url")
-    if not installer_url or not checksums_url:
+    checksums_sig_url = release.get("checksums_sig_url")
+    if not installer_url or not checksums_url or not checksums_sig_url:
         if auto:
             state["last_auto_check_at"] = checked_at.isoformat()
         write_update_state(state, state_path=state_path)
@@ -474,22 +614,73 @@ def stage_update(
             **release,
             "status": "manual_update_required",
             "error": (
-                f"Release v{release['latest_version']} does not publish both "
-                f"{INSTALLER_ASSET_NAME} and {CHECKSUMS_ASSET_NAME} for verified auto-update."
+                f"Release v{release['latest_version']} does not publish "
+                f"{INSTALLER_ASSET_NAME}, {CHECKSUMS_ASSET_NAME}, and "
+                f"{CHECKSUMS_SIG_ASSET_NAME} for signed auto-update."
+            ),
+        }
+
+    resolved_pubkey_hex = (
+        UPDATE_SIGNING_PUBLIC_KEY_HEX
+        if signing_public_key_hex is None
+        else signing_public_key_hex
+    ).strip()
+    if not _ED25519_PUBKEY_HEX_RE.match(resolved_pubkey_hex):
+        if auto:
+            state["last_auto_check_at"] = checked_at.isoformat()
+        write_update_state(state, state_path=state_path)
+        return {
+            **release,
+            "status": "manual_update_required",
+            "error": (
+                "Auto-update signing public key is not configured in this build; "
+                "refusing unsigned auto-update (update manually)."
             ),
         }
 
     try:
-        checksums_raw = _download_bytes_trusted(
+        checksums_bytes = _download_bytes_trusted(
             checksums_url, max_bytes=MAX_CHECKSUMS_BYTES
-        ).decode("utf-8", errors="replace")
+        )
+        checksums_sig_bytes = _download_bytes_trusted(
+            checksums_sig_url, max_bytes=MAX_CHECKSUMS_SIG_BYTES
+        )
+        if not verify_checksums_signature(
+            checksums_bytes,
+            checksums_sig_bytes,
+            public_key_hex=resolved_pubkey_hex,
+        ):
+            raise ValueError(
+                f"Ed25519 signature verification failed for {CHECKSUMS_ASSET_NAME}"
+            )
+        checksums_raw = checksums_bytes.decode("utf-8", errors="replace")
+        # The tag is not signed. Without this, an old signed release could be
+        # re-published under a newer tag to put back a fixed bug.
+        signed_version = parse_signed_version(checksums_raw)
+        if signed_version != release["latest_version"]:
+            raise ValueError(
+                f"{CHECKSUMS_ASSET_NAME} is signed for version {signed_version}, "
+                f"not {release['latest_version']}"
+            )
         expected_sha256 = parse_sha256sums(checksums_raw, INSTALLER_ASSET_NAME)
         if not expected_sha256:
             raise ValueError(f"{CHECKSUMS_ASSET_NAME} has no entry for {INSTALLER_ASSET_NAME}")
 
-        version_slug = re.sub(r"[^0-9A-Za-z._-]", "_", str(release["latest_version"]))
+        version_slug = re.sub(r"[^0-9A-Za-z._-]", "_", str(release["latest_version"])).strip(".")
+        if not version_slug or ".." in version_slug:
+            raise ValueError(f"Invalid release version tag for update staging: {release['latest_version']!r}")
         base_updates = updates_dir or default_updates_dir()
-        installer_path = base_updates / version_slug / INSTALLER_ASSET_NAME
+        version_dir = base_updates / version_slug
+        installer_path = version_dir / INSTALLER_ASSET_NAME
+        _assert_no_reparse_in_chain(installer_path, start_at=base_updates)
+        version_dir.mkdir(parents=True, exist_ok=True)
+        _assert_no_reparse_in_chain(installer_path, start_at=base_updates)
+        from abso.utils.proc import is_elevated_frozen_runtime
+
+        if is_elevated_frozen_runtime() and not _harden_admin_dir_acl(version_dir):
+            raise RuntimeError(
+                f"Could not harden ACL on admin-only version updates directory {version_dir}"
+            )
         verified_sha256 = _download_file_verified(
             installer_url,
             installer_path,
@@ -526,8 +717,21 @@ def launch_silent_installer(
 ) -> subprocess.Popen[Any]:
     """Launch a verified Inno Setup installer silently after re-checking integrity."""
     raw_path = Path(installer_path)
-    if raw_path.is_symlink():
-        raise ValueError(f"Refusing to launch symlinked installer path: {raw_path}")
+    if _has_reparse_point(raw_path):
+        raise ValueError(f"Refusing to launch reparse/symlinked installer path: {raw_path}")
+    if allowed_root is not None:
+        raw_abs = Path(os.path.abspath(str(raw_path)))
+        root_abs = Path(os.path.abspath(str(allowed_root)))
+        if not raw_abs.is_relative_to(root_abs):
+            raise ValueError(
+                f"Refusing to launch installer outside trusted staging root {root_abs}: {raw_abs}"
+            )
+        start_dir = (
+            root_abs.parent
+            if root_abs.parent.name.lower() in {"computa", "adaptivebattlestationoptimizer"}
+            else root_abs
+        )
+        _assert_no_reparse_in_chain(raw_abs, start_at=start_dir)
     resolved = raw_path.resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Verified installer not found: {resolved}")

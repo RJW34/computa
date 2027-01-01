@@ -48,7 +48,7 @@ from abso.profiles.overwatch2 import (
     Overwatch2NoSyncHDRProfile,
     Overwatch2Profile,
 )
-from abso.profiles.pacdeluxe import PACDeluxeProfile
+from abso.profiles.pacdeluxe import PACDeluxeCaptureProfile, PACDeluxeProfile
 from abso.profiles.pokemon_auto_chess import PokemonAutoChessProfile
 from abso.profiles.productivity_oled import ProductivityHDRProfile, ProductivityProfile
 from abso.profiles.rivals2_gsync import (
@@ -66,7 +66,7 @@ from abso.profiles.rocket_league import (
     RocketLeagueHDRProfile,
     RocketLeagueProfile,
 )
-from abso.profiles.ryujinx_ssbu import RyujinxSSBUProfile
+from abso.profiles.ryujinx_ssbu import RyujinxSSBUCaptureProfile, RyujinxSSBUProfile
 from abso.profiles.slippi_melee import (
     SlippiMeleeCaptureProfile,
     SlippiMeleeConsoleParityHDRProfile,
@@ -224,6 +224,9 @@ BUILTIN_TRAY_UI: dict[str, TrayProfileUi] = {
     "ryujinx-ssbu": TrayProfileUi(
         "ryujinx-ssbu", "SSBU / HewDraw Remix (Ryujinx)", "Low-Latency Emulator", 300
     ),
+    "ryujinx-ssbu-capture": TrayProfileUi(
+        "ryujinx-ssbu", "SSBU / HewDraw Remix (Ryujinx)", "Streaming", 310
+    ),
     "deadlock": TrayProfileUi("deadlock", "Deadlock", "No Sync (SDR)", 100),
     "deadlock-hdr": TrayProfileUi("deadlock", "Deadlock", "No Sync (HDR)", 110),
     "deadlock-gsync": TrayProfileUi("deadlock", "Deadlock", "G-SYNC (SDR)", 120),
@@ -270,6 +273,9 @@ BUILTIN_TRAY_UI: dict[str, TrayProfileUi] = {
     ),
     "pacdeluxe": TrayProfileUi(
         "pacdeluxe", "PACDeluxe (Pokemon Auto Chess)", "Native Tauri / WebView2", 110
+    ),
+    "pacdeluxe-capture": TrayProfileUi(
+        "pacdeluxe", "PACDeluxe (Pokemon Auto Chess)", "Streaming", 120
     ),
     "rocket-league": TrayProfileUi("rocket-league", "Rocket League", "No Sync (SDR)", 200),
     "rocket-league-hdr": TrayProfileUi("rocket-league", "Rocket League", "No Sync (HDR)", 210),
@@ -414,7 +420,7 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_subtitle="No Sync SDR | LLM ON",
             tray_description=(
                 "Rivals 2 no-sync SDR lane. VSync and VRR off, with a bounded "
-                "native cap (300 at 300 Hz) and fullscreen requested. Tearing is "
+                "native cap (multiple of 60 <= monitor refresh) and fullscreen requested. Tearing is "
                 "expected; this cap is a starting point, not a measured optimum."
             ),
             sync_mode="off",
@@ -436,7 +442,7 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_subtitle="Strict SDR G-SYNC | LLM ON | VSync Safety Net",
             tray_description=(
                 "Rivals 2 fullscreen-only G-SYNC SDR lane. Uses one native "
-                "refresh-minus-three cap (297 at 300 Hz); driver Max Frame Rate "
+                "refresh-minus-three cap; driver Max Frame Rate "
                 "is off. Confirm G-SYNC engagement and frame pacing in-game."
             ),
             sync_mode="on",
@@ -727,6 +733,16 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             tray_subtitle="LLM ON | Tauri + WebView2 | G-SYNC + VSync On",
             sync_mode="on",
         ),
+        "pacdeluxe-capture": ProfileCatalogEntry(
+            profile_class=PACDeluxeCaptureProfile,
+            tray_category="Other",
+            tray_subtitle="Streaming | Tauri + WebView2 | Keeps OBS/Medal/RTSS",
+            tray_description=(
+                "Streaming-safe PACDeluxe profile. OBS, Medal, RTSS, and overlays "
+                "remain available; game CPU/I/O priority stays Normal."
+            ),
+            sync_mode="on",
+        ),
         "rocket-league": ProfileCatalogEntry(
             profile_class=RocketLeagueProfile,
             tray_category="Other",
@@ -803,6 +819,16 @@ PROFILE_CATALOG: OrderedDict[str, ProfileCatalogEntry] = OrderedDict(
             ),
             sync_mode="off",
         ),
+        "ryujinx-ssbu-capture": ProfileCatalogEntry(
+            profile_class=RyujinxSSBUCaptureProfile,
+            tray_category="Fighting",
+            tray_subtitle="Streaming | Vulkan | Fixed 60fps | Keeps OBS/Medal/RTSS",
+            tray_description=(
+                "Streaming-safe Ryujinx SSBU/HDR profile. OBS, Medal, RTSS, and overlays "
+                "remain available; emulator CPU/I/O priority stays Normal."
+            ),
+            sync_mode="off",
+        ),
     }
 )
 
@@ -835,8 +861,8 @@ PROFILE_ALIASES: dict[str, str] = {
     "overwatch2-gsync-streaming-hdr": "overwatch2-gsync-hdr-capture",
     "overwatch2-gsync-hdr-streaming": "overwatch2-gsync-hdr-capture",
     "overwatch2-gsync-sdr-capture": "overwatch2-gsync-capture",
-    "pacdeluxe-streaming": "pacdeluxe",
-    "ryujinx-ssbu-streaming": "ryujinx-ssbu",
+    "pacdeluxe-streaming": "pacdeluxe-capture",
+    "ryujinx-ssbu-streaming": "ryujinx-ssbu-capture",
     "rivals2-streaming": "rivals2-gsync-capture",
     "rivals2-streaming-hdr": "rivals2-gsync-hdr-capture",
     "rivals2-gsync-streaming": "rivals2-gsync-capture",

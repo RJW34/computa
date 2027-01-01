@@ -155,8 +155,8 @@ def test_streaming_aliases_resolve_directly_to_capture_safe_lanes() -> None:
         assert profiles[canonical].is_capture_safe is True, alias
 
     assert resolve_profile_id("rivals2-tournament-sim-144hz") == "rivals2-nosync"
-    assert resolve_profile_id("pacdeluxe-streaming") == "pacdeluxe"
-    assert resolve_profile_id("ryujinx-ssbu-streaming") == "ryujinx-ssbu"
+    assert resolve_profile_id("pacdeluxe-streaming") == "pacdeluxe-capture"
+    assert resolve_profile_id("ryujinx-ssbu-streaming") == "ryujinx-ssbu-capture"
     assert resolve_profile_id("slippi-melee-vrr-lab") == "slippi-melee-gsync"
 
 

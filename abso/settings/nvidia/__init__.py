@@ -100,8 +100,8 @@ class NvidiaSettingsHandler(SettingsHandler):
 
     @property
     def restore_guarantee(self) -> str:
-        """NVIDIA restore is intentionally not promised as automatic/safe."""
-        return "none"
+        """Managed NVAPI DRS settings restore cleanly; private ULL/LLM controls need NVIDIA App."""
+        return "partial"
 
     @property
     def NPI_PATH(self) -> Path | None:
@@ -1215,18 +1215,41 @@ class NvidiaSettingsHandler(SettingsHandler):
         result["all_active"] = not result["global_failures"] and not result["setting_failures"]
         return result
 
-    def backup(self) -> dict[str, Any]:
-        """Backup current Nvidia profile settings.
+    @staticmethod
+    def _managed_profile_names() -> list[str]:
+        """Return NVIDIA DRS profile names and aliases managed by computa profiles."""
+        names: set[str] = set()
+        try:
+            from abso.profiles.catalog import get_profile_instances
 
-        Nvidia Profile Inspector exports are not safe to restore automatically
-        in the current implementation. We only report backup success when the
-        handler is not applicable on this machine (for example no NVIDIA GPU is
-        present). Otherwise we mark the component as not safely restorable so
-        callers can treat the backup as incomplete instead of pretending a
-        rollback exists.
+            for profile in get_profile_instances().values():
+                nv = profile.get_settings("NvidiaSettingsHandler") or {}
+                if not isinstance(nv, dict) or not nv:
+                    continue
+                profile_name = nv.get("profile_name")
+                if isinstance(profile_name, str) and profile_name.strip():
+                    names.add(profile_name.strip())
+                else:
+                    for exe in nv.get("executables") or []:
+                        exe_str = str(exe).strip()
+                        if exe_str:
+                            names.add(f"ABSO - {exe_str.rsplit('.', 1)[0]}")
+                for alias in nv.get("profile_aliases") or []:
+                    if isinstance(alias, str) and alias.strip():
+                        names.add(alias.strip())
+        except Exception as exc:
+            logger.debug("Could not enumerate catalog NVIDIA profile names: %s", exc)
+        return sorted(names)
+
+    def backup(self) -> dict[str, Any]:
+        """Snapshot managed NVIDIA DRS Base Profile and game-profile settings.
+
+        Uses NVAPI DRS directly (read-only) so backup and restore modify only
+        the settings computa manages and never wipe the driver profile database
+        like a full Profile Inspector import would.
 
         Returns:
-            Dictionary containing backup metadata and whether restore is safe.
+            Dictionary containing the NVAPI DRS snapshot metadata and settings.
         """
         gpu_info = self._detect_gpu_info()
         has_nvidia_gpu = bool(gpu_info.get("gpu_name"))
@@ -1240,46 +1263,41 @@ class NvidiaSettingsHandler(SettingsHandler):
             }
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        if not self._npi.is_available():
+        try:
+            from abso.settings.nvidia.nvapi_drs import DRSProfileManager
+
+            manager = DRSProfileManager()
+            snapshot = manager.snapshot_managed_settings(self._managed_profile_names())
+            return {
+                "success": True,
+                "nvidia_present": True,
+                "backend": snapshot["backend"],
+                "schema_version": snapshot["schema_version"],
+                "timestamp": timestamp,
+                "profile_path": None,
+                "global_settings": snapshot["global_settings"],
+                "profiles": snapshot["profiles"],
+                "note": (
+                    "Captured managed NVIDIA DRS Base Profile and game-profile settings "
+                    "via NVAPI DRS for non-destructive restore."
+                ),
+            }
+        except Exception as exc:
+            logger.warning("NVIDIA DRS backup unavailable: %s", exc)
             return {
                 "success": False,
                 "nvidia_present": True,
+                "backend": "nvapi_drs",
                 "profile_path": None,
                 "timestamp": timestamp,
-                "note": (
-                    "NVIDIA backup unavailable: Nvidia Profile Inspector was not found, "
-                    "so current driver settings cannot be captured safely."
-                ),
+                "note": f"NVIDIA DRS backup unavailable: {exc}",
             }
-
-        if NPI_IMPORTS_DISABLED:
-            logger.warning(
-                "NVIDIA backup marked unrestorable because NPI import is disabled for safety"
-            )
-            return {
-                "success": False,
-                "nvidia_present": True,
-                "profile_path": None,
-                "timestamp": timestamp,
-                "note": (
-                    "NVIDIA backup cannot be restored safely because Profile Inspector import "
-                    "is disabled to avoid wiping the user's driver profile database."
-                ),
-            }
-
-        return {
-            "success": False,
-            "nvidia_present": True,
-            "profile_path": None,
-            "timestamp": timestamp,
-            "note": "NVIDIA backup is unavailable in the current configuration",
-        }
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore Nvidia profile from backup.
+        """Restore NVIDIA settings from an NVAPI DRS backup snapshot.
 
         Args:
-            data: Backup data containing 'profile_path' to a .nip file.
+            data: Backup data produced by ``backup()``.
 
         Returns:
             True if restore succeeded, False otherwise.
@@ -1287,6 +1305,23 @@ class NvidiaSettingsHandler(SettingsHandler):
         if data.get("nvidia_present") is False:
             logger.info("Skipping NVIDIA restore: no NVIDIA GPU was present when the backup was created")
             return True
+
+        if data.get("backend") == "nvapi_drs":
+            try:
+                from abso.settings.nvidia.nvapi_drs import DRSProfileManager
+
+                manager = DRSProfileManager()
+                result = manager.restore_managed_settings(data)
+                if not result.get("success"):
+                    logger.error(
+                        "Failed to restore NVIDIA DRS settings: %s",
+                        "; ".join(str(e) for e in (result.get("errors") or [])),
+                    )
+                    return False
+                return True
+            except Exception as exc:
+                logger.error(f"Failed to restore NVIDIA DRS settings: {exc}")
+                return False
 
         profile_path = data.get("profile_path")
 
@@ -1387,9 +1422,14 @@ class NvidiaSettingsHandler(SettingsHandler):
             "vram_total_mb": None,
         }
 
+        from abso.utils.proc import resolve_nvidia_smi_path
+
+        nvidia_smi = resolve_nvidia_smi_path()
+        if not nvidia_smi:
+            return result
         try:
             smi_result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"],
+                [nvidia_smi, "--query-gpu=name,driver_version,memory.total", "--format=csv,noheader,nounits"],
                 capture_output=True,
                 text=True,
                 timeout=5,

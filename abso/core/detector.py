@@ -992,12 +992,16 @@ class HardwareDetector:
 
     def _detect_gpu_nvidia_smi(self) -> dict[str, Any] | None:
         """Detect GPU using nvidia-smi (supports multi-GPU systems)."""
-        from abso.utils.proc import no_window_creationflags
+        from abso.utils.proc import no_window_creationflags, resolve_nvidia_smi_path
+
+        nvidia_smi = resolve_nvidia_smi_path()
+        if not nvidia_smi:
+            return None
 
         try:
             result = subprocess.run(
                 [
-                    "nvidia-smi",
+                    nvidia_smi,
                     "--query-gpu=name,driver_version,memory.total",
                     "--format=csv,noheader,nounits",
                 ],

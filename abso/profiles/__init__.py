@@ -38,7 +38,7 @@ from abso.profiles.overwatch2 import (
     Overwatch2NoSyncHDRProfile,
     Overwatch2Profile,
 )
-from abso.profiles.pacdeluxe import PACDeluxeProfile
+from abso.profiles.pacdeluxe import PACDeluxeCaptureProfile, PACDeluxeProfile
 from abso.profiles.pokemon_auto_chess import PokemonAutoChessProfile
 from abso.profiles.productivity_oled import ProductivityOLEDProfile
 from abso.profiles.rivals2 import Rivals2Profile
@@ -58,7 +58,7 @@ from abso.profiles.rocket_league import (
     RocketLeagueHDRProfile,
     RocketLeagueProfile,
 )
-from abso.profiles.ryujinx_ssbu import RyujinxSSBUProfile
+from abso.profiles.ryujinx_ssbu import RyujinxSSBUCaptureProfile, RyujinxSSBUProfile
 from abso.profiles.slippi_melee import (
     SlippiMeleeCaptureProfile,
     SlippiMeleeConsoleParityHDRProfile,
@@ -129,8 +129,10 @@ __all__ = [
     "RocketLeagueGSyncHDRCaptureProfile",
     "PokemonAutoChessProfile",
     "PACDeluxeProfile",
+    "PACDeluxeCaptureProfile",
     "ProductivityOLEDProfile",
     "RyujinxSSBUProfile",
+    "RyujinxSSBUCaptureProfile",
     "PROFILE_CATALOG",
     "get_profile_manifest",
     "resolve_profile_id",

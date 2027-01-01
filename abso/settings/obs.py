@@ -92,6 +92,33 @@ class OBSSettingsHandler(SettingsHandler):
 
         return None
 
+    def _resolve_safe_profile_path(self, profile_name: str) -> Path | None:
+        """Resolve *profile_name* strictly as a direct child of ``self._profiles_path``."""
+        if not self._profiles_path or not isinstance(profile_name, str):
+            return None
+        if (
+            not profile_name
+            or profile_name in (".", "..")
+            or any(ch in profile_name for ch in ("/", "\\", ":", "\x00"))
+            or ".." in profile_name
+        ):
+            return None
+        from abso.core.updater import _has_reparse_point
+
+        if _has_reparse_point(self._profiles_path):
+            return None
+        candidate = self._profiles_path / profile_name
+        if _has_reparse_point(candidate):
+            return None
+        try:
+            root_resolved = self._profiles_path.resolve()
+            cand_resolved = candidate.resolve()
+        except OSError:
+            return None
+        if cand_resolved == root_resolved or not cand_resolved.is_relative_to(root_resolved):
+            return None
+        return candidate
+
     def _get_profile_path(self, profile_name: str) -> Path | None:
         """Get path to a specific OBS profile.
 
@@ -99,13 +126,10 @@ class OBSSettingsHandler(SettingsHandler):
             profile_name: Name of the OBS profile.
 
         Returns:
-            Path to profile directory, or None if not found.
+            Path to profile directory, or None if not found or unsafe.
         """
-        if not self._profiles_path:
-            return None
-
-        profile_path = self._profiles_path / profile_name
-        if profile_path.exists():
+        profile_path = self._resolve_safe_profile_path(profile_name)
+        if profile_path and profile_path.exists():
             return profile_path
         return None
 
@@ -540,14 +564,22 @@ class OBSSettingsHandler(SettingsHandler):
             logger.error("OBS profiles path not found")
             return False
 
+        from abso.core.updater import _has_reparse_point
+
         success = True
         for profile_name, profile_data in profiles_data.items():
-            profile_path = self._get_profile_path(profile_name)
+            if not isinstance(profile_data, dict):
+                logger.warning("Skipping malformed OBS profile backup entry: %r", profile_name)
+                success = False
+                continue
+            profile_path = self._resolve_safe_profile_path(profile_name)
             if not profile_path:
-                # Try to create the profile directory if it doesn't exist
-                profile_path = self._profiles_path / profile_name
+                logger.warning("Refusing unsafe OBS profile name during restore: %r", profile_name)
+                success = False
+                continue
+            if not profile_path.exists():
                 try:
-                    profile_path.mkdir(parents=True, exist_ok=True)
+                    profile_path.mkdir(parents=False, exist_ok=True)
                 except OSError as e:
                     logger.error(f"Failed to create profile directory {profile_name}: {e}")
                     success = False
@@ -558,6 +590,10 @@ class OBSSettingsHandler(SettingsHandler):
                 key = f"{encoder_type}_encoder"
                 if key in profile_data:
                     encoder_file = profile_path / f"{encoder_type}Encoder.json"
+                    if _has_reparse_point(encoder_file):
+                        logger.warning("Refusing symlinked OBS encoder file: %s", encoder_file)
+                        success = False
+                        continue
                     try:
                         encoder_file.write_text(profile_data[key], encoding="utf-8")
                     except OSError as e:
@@ -567,6 +603,10 @@ class OBSSettingsHandler(SettingsHandler):
             # Restore basic.ini
             if "basic_ini" in profile_data:
                 basic_ini = profile_path / "basic.ini"
+                if _has_reparse_point(basic_ini):
+                    logger.warning("Refusing symlinked OBS basic.ini: %s", basic_ini)
+                    success = False
+                    continue
                 try:
                     basic_ini.write_text(profile_data["basic_ini"], encoding="utf-8")
                 except OSError as e:

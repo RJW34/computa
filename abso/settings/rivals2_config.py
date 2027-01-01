@@ -399,6 +399,7 @@ class Rivals2ConfigHandler(SettingsHandler):
         if data.get("file_content") is None:
             return self._restore_from_legacy_payload(data)
         restorer = UEGameUserSettingsHandler()
+        restorer._get_config_dir = _get_rivals2_config_dir  # type: ignore[method-assign]
         restorer.TARGET_SECTION_NAME = self.TARGET_SECTION_NAME
         restorer.MUTABLE_SETTINGS_TO_INI = dict(self.MUTABLE_SETTINGS_TO_INI)
         restorer.MIRROR_FULLSCREEN_MODE_KEYS = ("LastConfirmedFullscreenMode",)

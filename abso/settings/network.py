@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import subprocess
 import winreg
 from typing import Any
@@ -14,6 +15,10 @@ from abso.settings.base import SettingsHandler
 from abso.utils.proc import no_window_creationflags
 
 logger = logging.getLogger(__name__)
+
+_INTERFACE_GUID_RE = re.compile(
+    r"^\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$"
+)
 
 
 def restore_nondefault_tcp_global_enabled() -> bool:
@@ -236,6 +241,10 @@ class NetworkSettingsHandler(SettingsHandler):
             return True
 
         for guid, settings in interfaces.items():
+            if not isinstance(guid, str) or not _INTERFACE_GUID_RE.fullmatch(guid):
+                logger.warning("Rejecting invalid network interface GUID in backup: %r", guid)
+                success = False
+                continue
             try:
                 key = winreg.OpenKey(
                     winreg.HKEY_LOCAL_MACHINE,
@@ -579,34 +588,75 @@ class NetworkSettingsHandler(SettingsHandler):
                             elif "timestamps" in key:
                                 result["timestamps"] = value
 
-            # On non-English Windows where netsh labels are localized, query
-            # PowerShell Get-NetTCPSetting which emits invariant English enum names.
-            if output.returncode == 0 and not result:
+            # On non-English Windows where localized netsh labels leave keys
+            # unparsed (e.g. German matches "ECN-Funktion" via "ecn" while
+            # missing autotuninglevel/timestamps/rss), query PowerShell cmdlets
+            # with explicit [string] casts so PS 5.1 ConvertTo-Json emits
+            # locale-invariant English enum names rather than raw CIM integers.
+            missing_ps_keys = any(
+                k not in result
+                for k in ("autotuninglevel", "ecncapability", "timestamps", "rss")
+            )
+            if output.returncode == 0 and missing_ps_keys:
                 import json
 
-                ps = subprocess.run(
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-Command",
-                        "Get-NetTCPSetting -SettingName Internet | "
-                        "Select-Object AutoTuningLevelLocal,EcnCapability,Timestamps | "
-                        "ConvertTo-Json -Compress",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    creationflags=no_window_creationflags(),
-                )
-                if ps.returncode == 0 and ps.stdout.strip():
-                    parsed = json.loads(ps.stdout)
-                    if isinstance(parsed, dict):
-                        if parsed.get("AutoTuningLevelLocal"):
-                            result["autotuninglevel"] = str(parsed["AutoTuningLevelLocal"]).lower()
-                        if parsed.get("EcnCapability"):
-                            result["ecncapability"] = str(parsed["EcnCapability"]).lower()
-                        if parsed.get("Timestamps"):
-                            result["timestamps"] = str(parsed["Timestamps"]).lower()
+                autotuning_int_map = {
+                    0: "disabled",
+                    1: "highlyrestricted",
+                    2: "restricted",
+                    3: "normal",
+                    4: "experimental",
+                }
+                bool_enum_int_map = {0: "disabled", 1: "enabled"}
+
+                def _normalize_ps_enum(raw: Any, int_map: dict[int, str]) -> str | None:
+                    if raw is None or isinstance(raw, bool):
+                        return None
+                    if isinstance(raw, int):
+                        return int_map.get(raw)
+                    text = str(raw).strip().lower()
+                    if not text:
+                        return None
+                    if text.isdigit():
+                        return int_map.get(int(text), text)
+                    return text
+
+                try:
+                    ps = subprocess.run(
+                        [
+                            "powershell",
+                            "-NoProfile",
+                            "-Command",
+                            "$t = Get-NetTCPSetting -SettingName Internet -ErrorAction SilentlyContinue | Select-Object -First 1; "
+                            "$o = Get-NetOffloadGlobalSetting -ErrorAction SilentlyContinue | Select-Object -First 1; "
+                            "[PSCustomObject]@{ "
+                            "AutoTuningLevelLocal = [string]$t.AutoTuningLevelLocal; "
+                            "EcnCapability = [string]$t.EcnCapability; "
+                            "Timestamps = [string]$t.Timestamps; "
+                            "ReceiveSideScaling = [string]$o.ReceiveSideScaling "
+                            "} | ConvertTo-Json -Compress",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        creationflags=no_window_creationflags(),
+                    )
+                    if ps.returncode == 0 and ps.stdout.strip():
+                        parsed = json.loads(ps.stdout)
+                        if isinstance(parsed, dict):
+                            mapping = (
+                                ("AutoTuningLevelLocal", "autotuninglevel", autotuning_int_map),
+                                ("EcnCapability", "ecncapability", bool_enum_int_map),
+                                ("Timestamps", "timestamps", bool_enum_int_map),
+                                ("ReceiveSideScaling", "rss", bool_enum_int_map),
+                            )
+                            for ps_key, target_key, int_map in mapping:
+                                if ps_key in parsed and parsed[ps_key] is not None:
+                                    norm_val = _normalize_ps_enum(parsed[ps_key], int_map)
+                                    if norm_val is not None:
+                                        result.setdefault(target_key, norm_val)
+                except (subprocess.SubprocessError, OSError, ValueError) as exc:
+                    logger.debug("PowerShell Get-NetTCPSetting fallback failed: %s", exc)
 
         except subprocess.TimeoutExpired:
             logger.warning("Timeout getting TCP global settings")

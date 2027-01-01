@@ -87,6 +87,8 @@ def summarize_profile_verification(
         "manual_steps": manual_steps,
         # Applied but with no readback; "active" does not cover these.
         "unverified_handlers": list(verify_result.get("unverified_handlers") or []),
+        # Settings whose live value could not be read ("can't verify"); never trigger reapply.
+        "unverifiable_settings": list(verify_result.get("unverifiable_settings") or []),
     }
     if verify_error:
         summary["error"] = str(verify_error)
@@ -118,5 +120,6 @@ def build_profile_verification_summary(
             "mismatched_handlers": [],
             "manual_steps": [],
             "unverified_handlers": [],
+            "unverifiable_settings": [],
             "error": str(exc),
         }
