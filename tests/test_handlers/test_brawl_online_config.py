@@ -58,8 +58,48 @@ def test_apply_is_idempotent_and_verifies(brawl: Path) -> None:
     assert handler.verify_active(TARGETS)["all_active"] is True
 
 
+def _run_dolphin(monkeypatch, *paths: str | None) -> None:
+    """Pretend one Dolphin.exe runs from each path; None means its path is unreadable."""
+    running = dict(enumerate(paths, start=7))
+    monkeypatch.setattr(
+        proc_actions, "snapshot_running_processes", lambda: [(pid, 1, "Dolphin.exe") for pid in running]
+    )
+    monkeypatch.setattr(proc_actions, "get_process_image_path", running.get)
+
+
+def _own_dolphin(brawl: Path) -> str:
+    return str(brawl.parents[1] / "Dolphin.exe")
+
+
+def test_another_dolphin_does_not_block_apply_or_restore(brawl: Path, monkeypatch) -> None:
+    _run_dolphin(monkeypatch, r"E:\Other\Dolphin.exe", str(brawl.parents[2] / "netplay-old" / "Dolphin.exe"))
+    handler = BrawlOnlineConfigHandler()
+    backup = handler.backup()
+
+    assert handler.preflight(TARGETS)["success"] is True
+    assert handler.apply(TARGETS)["success"] is True
+    assert handler.restore(backup) is True
+
+
+def test_own_dolphin_blocks_even_beside_another_and_in_other_case(brawl: Path, monkeypatch) -> None:
+    _run_dolphin(monkeypatch, r"E:\Other\Dolphin.exe", _own_dolphin(brawl).upper())
+
+    assert BrawlOnlineConfigHandler().apply(TARGETS)["success"] is False
+    assert not (brawl / "GFX.ini").exists()
+
+
+def test_dolphin_with_unreadable_path_blocks(brawl: Path, monkeypatch) -> None:
+    _run_dolphin(monkeypatch, None)
+
+    result = BrawlOnlineConfigHandler().apply(TARGETS)
+
+    assert result["success"] is False
+    assert "would not say which one" in result["error"]
+    assert not (brawl / "GFX.ini").exists()
+
+
 def test_apply_and_preflight_refuse_while_dolphin_runs(brawl: Path, monkeypatch) -> None:
-    monkeypatch.setattr(proc_actions, "snapshot_running_processes", lambda: [(7, 1, "Dolphin.exe")])
+    _run_dolphin(monkeypatch, _own_dolphin(brawl))
     handler = BrawlOnlineConfigHandler()
 
     assert handler.preflight(TARGETS)["success"] is False
@@ -101,7 +141,7 @@ def test_restore_refuses_while_dolphin_runs(brawl: Path, monkeypatch) -> None:
     handler = BrawlOnlineConfigHandler()
     backup = handler.backup()
     handler.apply(TARGETS)
-    monkeypatch.setattr(proc_actions, "snapshot_running_processes", lambda: [(7, 1, "dolphin.exe")])
+    _run_dolphin(monkeypatch, _own_dolphin(brawl))
 
     assert handler.restore(backup) is False
     assert "VSync = False" in (brawl / "GFX.ini").read_text(encoding="utf-8")

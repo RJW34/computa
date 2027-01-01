@@ -13,7 +13,8 @@ Differences from the Slippi handler it extends:
 - ``GFX.ini`` does not exist until Dolphin has run once, so missing files are
   created holding only the managed keys; Dolphin fills in the rest.
 - Dolphin rewrites both ini files when it closes, so apply and restore refuse
-  while ``Dolphin.exe`` runs instead of having the write silently lost.
+  while that ``Dolphin.exe`` runs instead of having the write silently lost.
+  Other Dolphin installs (Slippi, a standalone copy) do not block anything.
 - No game INI is touched. The bundled ``ID-Project+ Netplay Launcher.ini``
   already sets ``CPUThread = True`` and ``MMU = False``, and it lives under
   ``Sys\\``, which the launcher reinstalls on an update.
@@ -63,22 +64,25 @@ class BrawlOnlineConfigHandler(DolphinConfigHandler):
     AUDIT_RULES: dict = {}
     UNAUDITED_KEYS: dict[str, str] = dict.fromkeys({**GFX_KEY_MAP, **DOLPHIN_KEY_MAP}, "Per-lane target set by the profile.")
 
-    @staticmethod
-    def _running_dolphin() -> str | None:
-        """Return ``dolphin.exe`` if running, ``"unknown"`` if the list is unreadable."""
+    def _write_block_reason(self) -> str | None:
+        """Say why the ini files cannot be written now, or None if they can."""
         snapshot = proc_actions.snapshot_running_processes()
         if snapshot is None:
-            return "unknown"
-        return DOLPHIN_EXECUTABLE if any(n.lower() == DOLPHIN_EXECUTABLE for _p, _pp, n in snapshot) else None
-
-    def _write_block_reason(self) -> str | None:
-        running = self._running_dolphin()
-        if running == "unknown":
             return "Could not read the process list to confirm Dolphin is closed; Brawl Online's config was not changed."
-        if running:
+        paths = [
+            proc_actions.get_process_image_path(pid)
+            for pid, _parent, name in snapshot
+            if name.lower() == DOLPHIN_EXECUTABLE
+        ]
+        if any(path and Path(path).is_relative_to(self.slippi_base) for path in paths):
             return (
-                "Dolphin is running. It rewrites Dolphin.ini and GFX.ini when it closes, "
+                "Brawl Online's Dolphin is running. It rewrites Dolphin.ini and GFX.ini when it closes, "
                 "so close Brawl Online first, then switch profiles. Config was not changed."
+            )
+        if None in paths:
+            return (
+                "A Dolphin is running and Windows would not say which one, so it could be Brawl Online's. "
+                "Close it, then switch profiles. Config was not changed."
             )
         return None
 

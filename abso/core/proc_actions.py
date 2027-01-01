@@ -199,10 +199,10 @@ def get_process_creation_time(
         k.CloseHandle(handle)
 
 
-def get_process_image_name(
+def get_process_image_path(
     pid: int, *, kernel32: ctypes.WinDLL | None = None
 ) -> str | None:
-    """Return full executable basename (not 14-char kernel-truncated) via Win32."""
+    """Return the full path of a process's executable, or None if it cannot be read."""
     k = kernel32 or _kernel32()
     handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
@@ -212,12 +212,19 @@ def get_process_image_name(
         buf = ctypes.create_unicode_buffer(buf_size.value)
         if not k.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(buf_size)):
             return None
-        full_path = buf.value
-        if not full_path:
-            return None
-        return full_path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
+        return buf.value or None
     finally:
         k.CloseHandle(handle)
+
+
+def get_process_image_name(
+    pid: int, *, kernel32: ctypes.WinDLL | None = None
+) -> str | None:
+    """Return full executable basename (not 14-char kernel-truncated) via Win32."""
+    full_path = get_process_image_path(pid, kernel32=kernel32)
+    if not full_path:
+        return None
+    return full_path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
 
 
 def is_process_alive(
