@@ -364,8 +364,19 @@ def test_new_tray_checks_avoid_cmdlets_missing_in_the_hidden_host() -> None:
         assert "Get-Acl -" not in text, name
 
 
-def test_tray_installer_handoff_launches_a_matching_installer(tmp_path: Path) -> None:
-    updates = tmp_path / "AdaptiveBattleStationOptimizer" / "updates" / "9.9.9"
+@pytest.mark.parametrize(
+    ("elevated", "app_dir", "launches"),
+    [
+        (False, "AdaptiveBattleStationOptimizer", True),
+        # An elevated tray never runs an installer from a user-writable folder.
+        (True, "AdaptiveBattleStationOptimizer", False),
+        (True, "computa", True),
+    ],
+)
+def test_tray_installer_handoff_launches_a_matching_installer(
+    tmp_path: Path, elevated: bool, app_dir: str, launches: bool
+) -> None:
+    updates = tmp_path / app_dir / "updates" / "9.9.9"
     updates.mkdir(parents=True)
     installer = updates / "computa-setup.exe"
     installer.write_bytes(b"MZ-fake")
@@ -384,8 +395,10 @@ def test_tray_installer_handoff_launches_a_matching_installer(tmp_path: Path) ->
             [
                 "Add-Type -AssemblyName System.Windows.Forms",
                 f"$env:LOCALAPPDATA = {_ps_quote(tmp_path)}",
+                f"$env:PROGRAMDATA = {_ps_quote(tmp_path)}",
                 *load("ABSO-Tray.ps1", "Get-TrayFileSha256"),
                 *load("ABSO-SessionWatch.ps1", "Invoke-VerifiedInstallerHandoff"),
+                f"function Test-TrayProcessElevated {{ return ${str(elevated).lower()} }}",
                 "function Write-TrayLog { param([string]$Message, [string]$Level) }",
                 "function Show-Notification { }",
                 "$script:launched = 0",
@@ -404,7 +417,8 @@ def test_tray_installer_handoff_launches_a_matching_installer(tmp_path: Path) ->
         text=True,
         check=False,
     )
-    assert "bad=False/0 good=True/1" in completed.stdout, completed.stdout + completed.stderr
+    expected = "bad=False/0 good=True/1" if launches else "bad=False/0 good=False/0"
+    assert expected in completed.stdout, completed.stdout + completed.stderr
 
 
 def _written_perf_values(*, key_exists: bool) -> list[str]:
