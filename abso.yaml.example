@@ -40,6 +40,15 @@
 #     - CortexLauncherService.exe
 #     - RazerCortex.exe
 
+# Optional opt-in profile defaults (both OFF on new installs).
+# Set aggressive_tweaks: true to enable legacy aggressive system tweaks
+# (100% min CPU state, core parking disable, Audio APO/Game DVR/NIC/AMD/
+# global FSO/MMCSS Priority). Set hdr_sdr_brightness: true to let HDR
+# profiles write Windows sdr_white_level_nits.
+# profile_defaults:
+#   aggressive_tweaks: false
+#   hdr_sdr_brightness: false
+
 # Per-profile setting overrides. These silently win over the profile on every
 # apply, so keep them rare, documented, and temporary — a stale override can
 # undo a profile improvement months later without any visible error.

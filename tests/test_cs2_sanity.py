@@ -60,9 +60,12 @@ def test_cs2_disabled_nic_and_msi_requests_do_not_probe_or_write_devices(profile
 
 def test_cs2_native_sync_guidance_matches_driver_lane_without_claiming_verification(profile):
     """Four VRR lanes follow Valve's combination; no-sync still permits tearing."""
+    from unittest.mock import patch
+
     nvidia = profile.get_settings("NvidiaSettingsHandler")
-    rows = {row["setting"]: row for row in profile.get_in_game_settings()}
-    notes = " ".join(profile.get_post_apply_notes())
+    with patch("abso.core.vrr.detect_primary_refresh_rate_hz", return_value=300):
+        rows = {row["setting"]: row for row in profile.get_in_game_settings()}
+        notes = " ".join(profile.get_post_apply_notes())
     resolved = NvidiaSettingsHandler.__new__(NvidiaSettingsHandler)._resolve_requested_nvidia_settings(
         nvidia
     )

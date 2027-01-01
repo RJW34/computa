@@ -771,9 +771,13 @@ class TestWindowsBackupRestore:
         mock_detect.return_value = expected
 
         handler = WindowsSettingsHandler()
-        result = handler.backup()
+        with patch("abso.settings.windows.read_registry_value", return_value=1):
+            result = handler.backup()
 
-        assert result == {key: value for key, value in expected.items() if key != "vbs"}
+        assert result == {key: value for key, value in expected.items() if key != "vbs"} | {
+            "allow_auto_game_mode": 1,
+            "swap_effect_upgrade_cache": 1,
+        }
         assert expected["vbs"] is False
 
     @pytest.mark.parametrize("legacy_vbs", [False, True, None])

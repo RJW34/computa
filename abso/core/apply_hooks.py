@@ -285,6 +285,10 @@ def enforce_running_process_priority(profile: Any) -> dict[str, Any] | None:
     and unrelated tools are never boosted to High priority by accident.
     """
     try:
+        # Never call SetPriorityClass on a running online/anti-cheat game.
+        if getattr(profile, "is_online_profile", False):
+            return None
+
         executables = list(getattr(profile, "executable_hints", []) or [])
         if not executables:
             return None

@@ -39,6 +39,7 @@ def test_summarize_profile_verification_reports_pending_apply_first() -> None:
         "mismatched_handlers": ["GraphicsSettingsHandler"],
         "manual_steps": [],
         "unverified_handlers": [],
+        "unverifiable_settings": [],
     }
 
 

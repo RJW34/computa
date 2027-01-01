@@ -234,8 +234,10 @@ class GraphicsSettingsHandler(SettingsHandler):
             # the applier) is the authoritative signal. Fall back to reading the
             # LocalAppData state file directly when nothing was threaded in.
             reboot_pending: bool
+            raw_reboot_reasons: list[Any]
             if "_reboot_pending" in settings:
                 reboot_pending = bool(settings.get("_reboot_pending"))
+                raw_reboot_reasons = list(settings.get("_reboot_reasons") or [])
             else:
                 try:
                     from abso.core.app_paths import app_state_file
@@ -243,8 +245,23 @@ class GraphicsSettingsHandler(SettingsHandler):
 
                     state_snapshot = read_state_snapshot([app_state_file()])
                     reboot_pending = bool(state_snapshot.get("reboot_pending", False))
+                    raw_reboot_reasons = (
+                        list(settings.get("_reboot_reasons") or [])
+                        if "_reboot_reasons" in settings
+                        else list(state_snapshot.get("reboot_reasons") or [])
+                    )
                 except Exception:  # noqa: BLE001 — state read must never break verify
                     reboot_pending = False
+                    raw_reboot_reasons = []
+
+            reboot_reasons = [str(r).lower() for r in raw_reboot_reasons if r]
+            mpo_reboot_pending = reboot_pending and (
+                not reboot_reasons
+                or any(
+                    "mpo" in r or "disableoverlays" in r or r == "graphicssettingshandler"
+                    for r in reboot_reasons
+                )
+            )
 
             results["settings"]["mpo_disabled"] = {
                 "target": target,
@@ -254,10 +271,10 @@ class GraphicsSettingsHandler(SettingsHandler):
                 "activation": "after_reboot",
                 "registry_target_written": is_active,
                 "live_activation_verifiable": False,
-                "live_commit_pending": bool(is_active and reboot_pending),
+                "live_commit_pending": bool(is_active and mpo_reboot_pending),
                 "next_action": (
                     "reboot_to_commit_live_compositor"
-                    if is_active and reboot_pending
+                    if is_active and mpo_reboot_pending
                     else (
                         "no_action_required"
                         if is_active
@@ -275,7 +292,7 @@ class GraphicsSettingsHandler(SettingsHandler):
             if not is_active:
                 results.setdefault("pending_apply_settings", []).append("mpo_disabled")
                 results["all_active"] = False
-            elif reboot_pending:
+            elif mpo_reboot_pending:
                 # Registry target is written but live compositor commit is reboot-gated
                 # and the system state still says a reboot is pending. Surface this so
                 # the CLI/tray/state command renders the pending-reboot caveat instead

@@ -124,7 +124,10 @@ def test_sync_and_limiter_intent_survives_handler_request_normalization(profile)
 
 
 def test_native_guidance_matches_presentation_contract_and_caps(profile):
-    rows = {row["setting"]: row for row in profile.get_in_game_settings()}
+    from unittest.mock import patch
+
+    with patch("abso.core.vrr.detect_primary_refresh_rate_hz", return_value=300):
+        rows = {row["setting"]: row for row in profile.get_in_game_settings()}
     capture = profile.is_capture_safe
     gsync = profile.requires_confirmed_vrr_support
     assert rows["Display Mode"]["value"] == ("Borderless" if capture else "Fullscreen")

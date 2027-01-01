@@ -43,8 +43,11 @@ refuses to package a backend that bundles any theme other than `default`.
 git tag v1.3.0
 git push origin master --tags
 .\.venv\Scripts\python.exe build.py installer   # dist\computa-setup.exe + dist\SHA256SUMS.txt
+.\.venv\Scripts\python.exe scripts\sign_release.py sign `
+    --key "$env:USERPROFILE\.computa-signing\release-ed25519.key" `
+    --in dist\SHA256SUMS.txt                    # dist\SHA256SUMS.txt.sig
 gh release create v1.3.0 dist\computa-setup.exe dist\computa-portable.exe `
-    dist\SHA256SUMS.txt scripts\install.ps1 `
+    dist\SHA256SUMS.txt dist\SHA256SUMS.txt.sig scripts\install.ps1 `
     --title "computa v1.3.0" --notes "Highlights..."
 ```
 
@@ -58,6 +61,9 @@ Release assets:
   (portable path)
 - `SHA256SUMS.txt` — SHA-256 digests verified by the auto-updater
   before executing any silent upgrade
+- `SHA256SUMS.txt.sig` — Ed25519 signature over `SHA256SUMS.txt`, verified by
+  the auto-updater against `UPDATE_SIGNING_PUBLIC_KEY_HEX` before parsing
+  hashes or downloading the installer (see `docs/RELEASE_SIGNING.md`)
 - `install.ps1` — portable console installer for power users
 
 ## 4. What users do
@@ -75,19 +81,19 @@ Release assets:
 
 A running tray checks GitHub Releases shortly after it starts and then hourly
 while no game is running; the backend (`computa update --auto --stage --json`)
-reaches GitHub at most once every 6 hours. It verifies `computa-setup.exe`
-against `SHA256SUMS.txt`, upgrades installed copies silently and relaunches the
-tray. So a release must be published as **latest** (not a draft or
-pre-release) with both files attached, or nobody updates. Users can also run
-`computa update` or `computa update-check`, or set `autoUpdate` to false in
-`tray-config.json`. Versions 1.2.0 and older have no updater: their users
-install a newer `computa-setup.exe` by hand once. Portable users re-run
-`install.ps1`.
+reaches GitHub at most once every 6 hours. It verifies `SHA256SUMS.txt` against
+`SHA256SUMS.txt.sig` (Ed25519), then verifies `computa-setup.exe` against
+`SHA256SUMS.txt` (SHA-256), upgrades installed copies silently and relaunches
+the tray. So a release must be published as **latest** (not a draft or
+pre-release) with all three files attached, or nobody updates. Users can also
+run `computa update` or `computa update-check`, or set `autoUpdate` to false in
+`tray-config.json`. See `docs/RELEASE_SIGNING.md` for first-time key setup and
+upgrade behavior for older versions.
 
-**Bug-report address.** Build releases on a PC that has
-`%USERPROFILE%\.abso\feedback-webhook.txt` (a Discord webhook URL). The build
-copies it into the app; without it the build prints a NOTE and users cannot
-send reports. Never commit that file.
+**Bug reports.** Bug reports open a pre-filled, scrubbed GitHub Issues URL on
+`RJW34/computa` and save the full report locally under
+`%LOCALAPPDATA%\AdaptiveBattleStationOptimizer\feedback\`; no webhook secret is
+bundled into builds.
 
 ## Never do this
 

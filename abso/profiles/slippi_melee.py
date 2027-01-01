@@ -253,12 +253,15 @@ def _gsync_display_rows(
                 ),
             }
         elif setting == "High refresh benefit":
+            from abso.core.vrr import format_scanout_time_text
+
+            scanout_text = format_scanout_time_text()
             row = {
                 **row,
                 "value": "Fast scanout per frame (G-SYNC at full panel speed)",
                 "reason": (
                     "With G-SYNC each 59.94 fps frame is scanned out at the panel's "
-                    "maximum speed (3.3 ms at 300 Hz) instead of 16.7 ms at 60 Hz."
+                    f"maximum speed ({scanout_text}) instead of 16.7 ms at 60 Hz."
                 ),
             }
         elif setting == "Tearing":

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import os
 import shutil
 import statistics
 import subprocess
@@ -360,18 +361,30 @@ class FrameTimeBenchmark:
             logger.debug("Found PresentMon at %s", bundled[-1])
             return bundled[-1]
 
-        # 3. Well-known paths.
+        from abso.utils.proc import is_elevated_frozen_runtime
+
+        elevated_frozen = is_elevated_frozen_runtime()
+
+        # 3. Well-known paths (skip user-creatable drive-root paths when elevated).
+        pf_root = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")).resolve()
         for candidate in _PRESENTMON_SEARCH_PATHS:
+            if elevated_frozen:
+                try:
+                    if not candidate.resolve().is_relative_to(pf_root):
+                        continue
+                except OSError:
+                    continue
             if candidate.is_file():
                 logger.debug("Found PresentMon at %s", candidate)
                 return candidate
 
-        # 4. Search PATH.
-        for name in _PRESENTMON_CLI_NAMES:
-            found = shutil.which(name)
-            if found is not None:
-                logger.debug("Found PresentMon on PATH: %s", found)
-                return Path(found)
+        # 4. Search PATH (disabled in elevated frozen runs to avoid PATH hijack).
+        if not elevated_frozen:
+            for name in _PRESENTMON_CLI_NAMES:
+                found = shutil.which(name)
+                if found is not None:
+                    logger.debug("Found PresentMon on PATH: %s", found)
+                    return Path(found)
 
         raise PresentMonNotFoundError(
             "PresentMon is not installed",

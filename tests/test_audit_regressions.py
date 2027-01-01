@@ -527,7 +527,6 @@ def test_h2_feedback_scrubs_message(
     monkeypatch.setenv("USERNAME", "aliceuser")
     monkeypatch.setenv("COMPUTERNAME", "RIGBOX")
     monkeypatch.setattr(feedback, "build_report", lambda: "GPU: TestGPU")
-    monkeypatch.setattr(feedback, "webhook_url", lambda: None)
 
     res = feedback.send_feedback(r"crash at C:\Users\aliceuser\foo.log contact alice@example.com on RIGBOX")
     saved = Path(str(res["saved_to"])).read_text(encoding="utf-8")

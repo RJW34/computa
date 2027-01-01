@@ -359,8 +359,20 @@ def scan_conflicting_background_daemons() -> list[dict[str, str]]:
 
 def _export_registry_backup() -> Path:
     """Export every key the cleanup can touch; double-clicking a file restores it."""
-    folder = app_data_dir() / "residue-backups" / datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    folder.mkdir(parents=True)
+    backup_root = app_data_dir() / "residue-backups"
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    folder: Path | None = None
+    for suffix in range(1000):
+        name = stamp if suffix == 0 else f"{stamp}_{suffix}"
+        candidate = backup_root / name
+        try:
+            candidate.mkdir(parents=True, exist_ok=False)
+            folder = candidate
+            break
+        except FileExistsError:
+            continue
+    if folder is None:
+        raise FileExistsError(f"Could not allocate unique residue backup folder for {stamp}")
     for name, hive, key in (
         ("layers-user", "HKCU", APPCOMPAT_LAYERS_KEY),
         ("layers-machine", "HKLM", APPCOMPAT_LAYERS_KEY),
@@ -400,9 +412,27 @@ def run_residue_cleanup(
     registry: dict[str, Any] = {}
     if active_profile is not None:
         active_executables = list(active_profile.executable_hints or [])
-        affinity = active_profile.get_settings("CpuAffinityHandler") or {}
-        memory = active_profile.get_settings("MemorySettingsHandler") or {}
-        registry = active_profile.get_settings("RegistrySettingsHandler") or {}
+        overrides = None
+        profile_id = getattr(active_profile, "profile_id", None)
+        if isinstance(profile_id, str) and profile_id.strip():
+            try:
+                from abso.core.config import ConfigManager
+
+                overrides = ConfigManager().get_profile_overrides(profile_id)
+            except Exception as exc:
+                logger.debug("Could not load abso.yaml overrides for %s: %s", profile_id, exc)
+
+        def _effective(handler_name: str) -> dict[str, Any]:
+            base = active_profile.get_settings(handler_name) or {}
+            if overrides is not None:
+                from abso.core.config import merge_profile_override_settings
+
+                return merge_profile_override_settings(base, handler_name, overrides)
+            return base
+
+        affinity = _effective("CpuAffinityHandler")
+        memory = _effective("MemorySettingsHandler")
+        registry = _effective("RegistrySettingsHandler")
 
     backup = _export_registry_backup() if apply else None
     appcompat = scan_or_clean_appcompat_shims(

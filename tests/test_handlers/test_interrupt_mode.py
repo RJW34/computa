@@ -7,6 +7,7 @@ from unittest.mock import patch
 from abso.settings.interrupt_mode import InterruptModeHandler
 
 _GPU = r"PCI\VEN_10DE&DEV_2786&SUBSYS_12345678&REV_A1\4&abcd1234&0&0019"
+_GPU_2 = r"PCI\VEN_1002&DEV_744C&SUBSYS_00000000&REV_C8\4&efgh5678&0&0020"
 
 
 class TestDetectAudit:
@@ -130,15 +131,17 @@ class TestVerifyRestore:
     def test_verify_noop_without_flag(self):
         assert InterruptModeHandler().verify_active({})["all_active"] is True
 
+    @patch.object(InterruptModeHandler, "_get_gpu_pnp_ids", return_value=[_GPU, _GPU_2])
     @patch.object(InterruptModeHandler, "_restore_msi")
-    def test_restore_writes_each_gpu(self, mock_restore):
-        ok = InterruptModeHandler().restore({"gpu_msi": {_GPU: 0, "PCI\\OTHER": None}})
+    def test_restore_writes_each_gpu(self, mock_restore, _ids):
+        ok = InterruptModeHandler().restore({"gpu_msi": {_GPU: 0, _GPU_2: None}})
         assert ok is True
         assert mock_restore.call_count == 2
 
+    @patch.object(InterruptModeHandler, "_get_gpu_pnp_ids", return_value=[_GPU, _GPU_2])
     @patch.object(InterruptModeHandler, "_restore_msi")
-    def test_restore_reports_partial_failure_and_attempts_other_gpu(self, mock_restore):
+    def test_restore_reports_partial_failure_and_attempts_other_gpu(self, mock_restore, _ids):
         mock_restore.side_effect = [OSError("access denied"), None]
-        ok = InterruptModeHandler().restore({"gpu_msi": {_GPU: 0, "PCI\\OTHER": None}})
+        ok = InterruptModeHandler().restore({"gpu_msi": {_GPU: 0, _GPU_2: None}})
         assert ok is False
         assert mock_restore.call_count == 2

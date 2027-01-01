@@ -407,7 +407,10 @@ class FortniteGSyncHDRProfile(_FortniteBaseProfile):
                 "category": "Display",
                 "setting": "Frame Rate Limit",
                 "value": "Unlimited in-game; driver cap at refresh - 3",
-                "reason": "The driver owns the explicit ceiling (297 at 300Hz); Fortnite's engine stays Unlimited. Reflex may pace lower. Neither the saved cap nor this checklist proves runtime VRR engagement.",
+                "reason": (
+                    f"The driver owns the explicit ceiling ({__import__('abso.core.vrr', fromlist=['format_refresh_cap_text']).format_refresh_cap_text('refresh_minus_3')[0]}); "
+                    "Fortnite's engine stays Unlimited. Reflex may pace lower. Neither the saved cap nor this checklist proves runtime VRR engagement."
+                ),
             },
             {
                 "category": "Display",

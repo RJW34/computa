@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import winreg
 from typing import Any
 
@@ -35,6 +36,9 @@ logger = logging.getLogger(__name__)
 # Render device enumeration root and the "disable all enhancements" flag.
 _RENDER_ROOT = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
 _FX_VALUE_NAME = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5"
+_ENDPOINT_GUID_RE = re.compile(
+    r"^\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}$"
+)
 
 
 class AudioEngineHandler(SettingsHandler):
@@ -142,11 +146,14 @@ class AudioEngineHandler(SettingsHandler):
         if not guid:
             # Nothing was captured (no active device at backup); nothing to do.
             return True
+        if not isinstance(guid, str) or not _ENDPOINT_GUID_RE.fullmatch(guid):
+            logger.warning("Rejecting invalid audio endpoint GUID in backup: %r", guid)
+            return False
         if "original_flag" not in data:
             logger.error("Audio enhancement backup is missing its captured flag")
             return False
         try:
-            self._restore_fx_flag(str(guid), data.get("original_flag"))
+            self._restore_fx_flag(guid, data.get("original_flag"))
         except Exception as exc:  # noqa: BLE001 - surface failed rollback to the transaction
             logger.error("Failed to restore audio enhancement flag: %s", exc)
             return False
@@ -307,6 +314,8 @@ class AudioEngineHandler(SettingsHandler):
     @staticmethod
     def _restore_fx_flag(guid: str, original: int | None) -> None:
         """Restore an existing endpoint without recreating removed hardware."""
+        if not isinstance(guid, str) or not _ENDPOINT_GUID_RE.fullmatch(guid):
+            raise ValueError(f"Invalid audio endpoint GUID: {guid!r}")
         try:
             device_key = winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE,

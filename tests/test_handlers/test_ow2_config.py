@@ -514,9 +514,15 @@ def test_restore_does_not_introduce_reflex_absent_from_live_config(
             ini_path, '[Render.13]\nWindowMode = "1"\nKeyBindsV2 = "live-controls"\n'
         )
 
-    with patch(
-        "abso.settings.ow2_config._get_ow2_settings_path",
-        return_value=ini_path if live_file_exists else None,
+    with (
+        patch(
+            "abso.settings.ow2_config._get_ow2_settings_path",
+            return_value=ini_path if live_file_exists else None,
+        ),
+        patch(
+            "abso.settings.ow2_config._get_ow2_existing_settings_dir",
+            return_value=tmp_path,
+        ),
     ):
         assert OW2ConfigHandler().restore({
             "config_found": True,

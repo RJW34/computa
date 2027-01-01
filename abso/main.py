@@ -64,6 +64,7 @@ from abso.core.launcher import (
     launch_profile,
     launch_profile_without_apply,
 )
+from abso.core.mutation_lock import MutationLockError
 from abso.core.pending_apply import apply_pending_profile_settings, repair_game_mode
 from abso.core.profile_status import (
     build_profile_verification_summary,
@@ -321,32 +322,40 @@ def _build_state_verification_summary(profile_name: str) -> dict[str, Any]:
 
 def _apply_pending_profile_settings(profile_name: str, *, dry_run: bool = False) -> dict[str, Any]:
     """Apply narrowly-supported pending verifier fixes without a full profile transaction."""
-    result = apply_pending_profile_settings(
-        profile_name,
-        dry_run=dry_run,
-        applier=ProfileApplier(),
-        is_admin_func=is_admin,
-        set_current_profile_func=_mark_pending_settings_reboot,
+    from abso.core import mutation_lock
+
+    lock_ctx = (
+        contextlib.nullcontext()
+        if dry_run
+        else mutation_lock.acquire_mutation_lock()
     )
-    state = _read_state_snapshot()
-    verification = result.get("verify_after") or result.get("verify_before") or {}
-    if not isinstance(verification, dict):
-        verification = {}
-    pending_reboot_settings = verification.get("pending_reboot_gated_settings") or []
-    result["reboot_pending"] = bool(
-        state.get("reboot_pending") or result.get("requires_reboot") or pending_reboot_settings
-    )
-    # requires_reboot describes this write; reboot_pending also includes
-    # earlier writes that an FSO-only remediation does not commit or clear.
-    reasons = list(state.get("reboot_reasons") or []) if state.get("reboot_pending") else []
-    for reason in [
-        *(result.get("reboot_reasons") or []),
-        *sorted(_handler_names_from_settings(pending_reboot_settings)),
-    ]:
-        if reason not in reasons:
-            reasons.append(reason)
-    result["reboot_reasons"] = reasons
-    return result
+    with lock_ctx:
+        result = apply_pending_profile_settings(
+            profile_name,
+            dry_run=dry_run,
+            applier=ProfileApplier(),
+            is_admin_func=is_admin,
+            set_current_profile_func=_mark_pending_settings_reboot,
+        )
+        state = _read_state_snapshot()
+        verification = result.get("verify_after") or result.get("verify_before") or {}
+        if not isinstance(verification, dict):
+            verification = {}
+        pending_reboot_settings = verification.get("pending_reboot_gated_settings") or []
+        result["reboot_pending"] = bool(
+            state.get("reboot_pending") or result.get("requires_reboot") or pending_reboot_settings
+        )
+        # requires_reboot describes this write; reboot_pending also includes
+        # earlier writes that an FSO-only remediation does not commit or clear.
+        reasons = list(state.get("reboot_reasons") or []) if state.get("reboot_pending") else []
+        for reason in [
+            *(result.get("reboot_reasons") or []),
+            *sorted(_handler_names_from_settings(pending_reboot_settings)),
+        ]:
+            if reason not in reasons:
+                reasons.append(reason)
+        result["reboot_reasons"] = reasons
+        return result
 
 
 def _handler_names_from_settings(settings: list[Any]) -> set[str]:
@@ -1088,7 +1097,7 @@ def apply_pending(profile_name: str | None, dry_run: bool, json_output: bool) ->
 
     try:
         result = _apply_pending_profile_settings(profile_name, dry_run=dry_run)
-    except (ProfileNotFoundError, ValueError) as e:
+    except (ProfileNotFoundError, ValueError, MutationLockError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -1143,7 +1152,16 @@ def repair_game_mode_command(profile_name: str, json_output: bool) -> None:
     Writes that one setting and runs no profile verification, so the tray can
     call it unattended when a recording tool has switched Game Mode off.
     """
-    result = repair_game_mode(profile_name)
+    from abso.core import mutation_lock
+
+    try:
+        with mutation_lock.acquire_mutation_lock():
+            result = repair_game_mode(profile_name)
+    except mutation_lock.MutationLockError as e:
+        if json_output:
+            json_error(str(e))
+        console.print(f"[red]Game Mode repair failed: {e}[/red]")
+        sys.exit(1)
     if json_output:
         output_json(result, success=result["success"])
     elif result["success"]:
@@ -1347,7 +1365,13 @@ def apply(
             # closed on a non-admin caller BEFORE any registry write, returning
             # a clear "admin required" error. Hoisting the gate here would only
             # duplicate that and break the read-light fast-path contract.
-            pending_result = _apply_pending_profile_settings(profile_name)
+            try:
+                pending_result = _apply_pending_profile_settings(profile_name)
+            except MutationLockError as e:
+                if json_output:
+                    json_error(str(e))
+                console.print(f"[red]Error: {e}[/red]")
+                sys.exit(1)
             pending_payload = _build_pending_apply_as_apply_payload(
                 profile_name,
                 pending_result,
@@ -1759,7 +1783,7 @@ def apply(
                 )
             sys.exit(1)
 
-    except (ProfileNotFoundError, ValueError) as e:
+    except (ProfileNotFoundError, ValueError, MutationLockError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -1871,7 +1895,13 @@ def launch(
             # closed on a non-admin caller BEFORE any registry write, returning
             # a clear "admin required" error. Hoisting the gate here would only
             # duplicate that and break the read-light fast-path contract.
-            pending_result = _apply_pending_profile_settings(profile_name)
+            try:
+                pending_result = _apply_pending_profile_settings(profile_name)
+            except MutationLockError as e:
+                if json_output:
+                    json_error(str(e))
+                console.print(f"[red]Error: {e}[/red]")
+                sys.exit(1)
             pending_payload = _build_pending_apply_as_apply_payload(
                 profile_name,
                 pending_result,
@@ -1942,7 +1972,7 @@ def launch(
             launch_path=launch_path,
             launch_args=list(launch_args),
         )
-    except ProfileLaunchError as e:
+    except (ProfileLaunchError, MutationLockError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2105,7 +2135,13 @@ def reapply(json_output: bool) -> None:
 
         pending_apply_settings = list(verification.get("pending_apply_settings") or [])
         if pending_apply_settings:
-            pending_result = _apply_pending_profile_settings(current_profile)
+            try:
+                pending_result = _apply_pending_profile_settings(current_profile)
+            except MutationLockError as e:
+                if json_output:
+                    json_error(str(e))
+                console.print(f"[red]Error: {e}[/red]")
+                sys.exit(1)
             pending_payload = _build_pending_apply_as_apply_payload(
                 current_profile,
                 pending_result,
@@ -2272,7 +2308,7 @@ def reapply(json_output: bool) -> None:
             console.print(f"\n[red]Failed to re-apply profile: {error}[/red]")
             sys.exit(1)
 
-    except (ProfileNotFoundError, ValueError) as e:
+    except (ProfileNotFoundError, ValueError, MutationLockError) as e:
         if json_output:
             json_error(str(e))
         console.print(f"[red]Error: {e}[/red]")
@@ -2294,17 +2330,28 @@ def verify(profile_name: str, json_output: bool) -> None:
     applier = ProfileApplier()
 
     try:
-        # Reconcile stale reboot_pending after a reboot before running verify
-        # so verify never disagrees with state/health/apply on post-boot status.
+        # Reconcile stale reboot_pending after a later boot without running
+        # verify_profile twice (display/driver readback is single-pass only).
         state_snapshot = _read_state_snapshot()
         active_profile = resolve_profile_id(state_snapshot.get("current_profile"))
-        if active_profile == profile_name and state_snapshot.get("reboot_pending"):
-            from abso.core.state_reconcile import state_should_clear_reboot_pending
-
-            if state_should_clear_reboot_pending(state_snapshot):
-                _reconcile_reboot_pending_after_verified_boot(state_snapshot, {"all_active": True})
-
-        result = applier.verify_profile(profile_name)
+        boot_committed_candidate = bool(
+            active_profile == profile_name
+            and state_snapshot.get("reboot_pending")
+            and state_reconcile.boot_commits_reboot_gated_writes(
+                state_snapshot,
+                {},
+                boot_time=_get_system_boot_time(),
+            )
+        )
+        if boot_committed_candidate:
+            result = applier.verify_profile(
+                profile_name,
+                reboot_pending=False,
+                reboot_reasons=[],
+            )
+            _reconcile_reboot_pending_after_verified_boot(state_snapshot, result)
+        else:
+            result = applier.verify_profile(profile_name)
 
         if json_output:
             output_json(result)
@@ -2358,11 +2405,12 @@ def verify(profile_name: str, json_output: bool) -> None:
             for failure in setting_failures:
                 console.print(f"  [yellow]Mismatch: {failure}[/yellow]")
             for setting_name, setting_info in (settings_map or {}).items():
-                status = (
-                    "[green]Active[/green]"
-                    if setting_info.get("active")
-                    else "[yellow]Mismatch[/yellow]"
-                )
+                if setting_info.get("unverifiable") or setting_info.get("status") == "can't verify":
+                    status = "[dim]can't verify[/dim]"
+                elif setting_info.get("active"):
+                    status = "[green]Active[/green]"
+                else:
+                    status = "[yellow]Mismatch[/yellow]"
                 console.print(f"  {setting_name}: {status}")
                 console.print(
                     f"    Target: {setting_info.get('target')}, Current: {setting_info.get('current')}"
@@ -2372,6 +2420,13 @@ def verify(profile_name: str, json_output: bool) -> None:
                         f"    [dim]Reboot-gated: {setting_info.get('note', 'takes effect after reboot')}[/dim]"
                     )
 
+        unverifiable = result.get("unverifiable_settings") or []
+        if unverifiable:
+            console.print(
+                "\n[dim]Could not verify (can't verify; no reapply needed): "
+                + ", ".join(str(item) for item in unverifiable)
+                + "[/dim]"
+            )
         _print_manual_setup_steps(result.get("manual_steps"))
         unverified_line = format_unverified_handlers(result.get("unverified_handlers"))
         if unverified_line:
@@ -2402,38 +2457,41 @@ def restore(backup_id: str, json_output: bool) -> None:
     if not json_output:
         console.print(Panel(f"Restoring Backup: {backup_id}", style="bold blue"))
 
+    from abso.core import mutation_lock
+
     backup_manager = BackupManager(BACKUPS_DIR)
 
     try:
-        restore_summary = backup_manager.restore_backup(backup_id).to_dict()
-        # Only surface an error when a handler ABSO actually promises to
-        # restore failed. Skips from ``restore_guarantee="none"`` /
-        # ``"ephemeral"`` handlers (e.g. timer resolution, which reverts on
-        # process exit) are non-blocking and must not fail the restore.
-        if restore_summary.get("has_blocking_issues"):
-            restore_error = describe_restore_summary(restore_summary, blocking_only=True)
-            if json_output:
-                output_json(
-                    {
-                        "success": False,
-                        "backup_id": backup_id,
-                        "message": restore_error,
-                        "restore_summary": restore_summary,
-                    },
-                    success=False,
-                )
-                return
-            console.print(f"[red]{restore_error}[/red]")
-            for item in (
-                restore_summary["failed_components"] + restore_summary["skipped_components"]
-            ):
-                if not bool(item.get("blocking", True)):
-                    continue
-                console.print(
-                    f"  [red]- {item['handler']}: {item.get('detail', item['reason'])}[/red]"
-                )
-            sys.exit(1)
-        clear_current_profile()
+        with mutation_lock.acquire_mutation_lock():
+            restore_summary = backup_manager.restore_backup(backup_id).to_dict()
+            # Only surface an error when a handler ABSO actually promises to
+            # restore failed. Skips from ``restore_guarantee="none"`` /
+            # ``"ephemeral"`` handlers (e.g. timer resolution, which reverts on
+            # process exit) are non-blocking and must not fail the restore.
+            if restore_summary.get("has_blocking_issues"):
+                restore_error = describe_restore_summary(restore_summary, blocking_only=True)
+                if json_output:
+                    output_json(
+                        {
+                            "success": False,
+                            "backup_id": backup_id,
+                            "message": restore_error,
+                            "restore_summary": restore_summary,
+                        },
+                        success=False,
+                    )
+                    return
+                console.print(f"[red]{restore_error}[/red]")
+                for item in (
+                    restore_summary["failed_components"] + restore_summary["skipped_components"]
+                ):
+                    if not bool(item.get("blocking", True)):
+                        continue
+                    console.print(
+                        f"  [red]- {item['handler']}: {item.get('detail', item['reason'])}[/red]"
+                    )
+                sys.exit(1)
+            clear_current_profile()
         if json_output:
             output_json(
                 {
@@ -2538,52 +2596,61 @@ def uninstall(json_output: bool, assume_yes: bool, skip_restore: bool, force: bo
         "manual_cleanup": [],
     }
 
+    from abso.core import mutation_lock
+
     restore_failed = False
-    if baseline_id and not skip_restore:
-        try:
-            restore_summary = BackupManager(BACKUPS_DIR).restore_backup(baseline_id).to_dict()
-            result["restore_performed"] = True
-            result["restore_summary"] = restore_summary
-            if restore_summary.get("has_blocking_issues"):
-                restore_failed = True
-            if not json_output:
-                if restore_summary.get("has_blocking_issues"):
-                    console.print(
-                        f"[yellow]{describe_restore_summary(restore_summary, blocking_only=True)}[/yellow]"
-                    )
-                else:
-                    console.print(f"[green]Baseline '{baseline_id}' restored.[/green]")
-        except Exception as e:
-            restore_failed = True
-            result["restore_error"] = str(e)
-            if not json_output:
-                console.print(f"[red]Baseline restore failed: {e}[/red]")
-
     try:
-        from abso import tray as tray_module
+        with mutation_lock.acquire_mutation_lock():
+            if baseline_id and not skip_restore:
+                try:
+                    restore_summary = BackupManager(BACKUPS_DIR).restore_backup(baseline_id).to_dict()
+                    result["restore_performed"] = True
+                    result["restore_summary"] = restore_summary
+                    if restore_summary.get("has_blocking_issues"):
+                        restore_failed = True
+                    if not json_output:
+                        if restore_summary.get("has_blocking_issues"):
+                            console.print(
+                                f"[yellow]{describe_restore_summary(restore_summary, blocking_only=True)}[/yellow]"
+                            )
+                        else:
+                            console.print(f"[green]Baseline '{baseline_id}' restored.[/green]")
+                except Exception as e:
+                    restore_failed = True
+                    result["restore_error"] = str(e)
+                    if not json_output:
+                        console.print(f"[red]Baseline restore failed: {e}[/red]")
 
-        tray_module.install_startup(uninstall=True)
-        result["tray_autostart_removed"] = True
-        if not json_output:
-            console.print("[green]Tray autostart registration removed.[/green]")
-    except Exception as e:
-        result["tray_autostart_error"] = str(e)
-        if not json_output:
-            console.print(f"[yellow]Tray autostart removal failed: {e}[/yellow]")
+            try:
+                from abso import tray as tray_module
 
-    if restore_failed and not force:
-        result["state_cleared"] = False
-        if not json_output:
-            console.print(
-                "[yellow]Preserved ABSO state because baseline restore failed. "
-                "Retry or pass --force to clear state anyway.[/yellow]"
-            )
-    else:
-        try:
-            clear_current_profile(remove_files=True)
-            result["state_cleared"] = True
-        except Exception as e:
-            result["state_clear_error"] = str(e)
+                tray_module.install_startup(uninstall=True)
+                result["tray_autostart_removed"] = True
+                if not json_output:
+                    console.print("[green]Tray autostart registration removed.[/green]")
+            except Exception as e:
+                result["tray_autostart_error"] = str(e)
+                if not json_output:
+                    console.print(f"[yellow]Tray autostart removal failed: {e}[/yellow]")
+
+            if restore_failed and not force:
+                result["state_cleared"] = False
+                if not json_output:
+                    console.print(
+                        "[yellow]Preserved ABSO state because baseline restore failed. "
+                        "Retry or pass --force to clear state anyway.[/yellow]"
+                    )
+            else:
+                try:
+                    clear_current_profile(remove_files=True)
+                    result["state_cleared"] = True
+                except Exception as e:
+                    result["state_clear_error"] = str(e)
+    except mutation_lock.MutationLockError as e:
+        if json_output:
+            json_error(str(e))
+        console.print(f"[red]Error: {e}[/red]")
+        sys.exit(1)
 
     appdata_root = os.environ.get("APPDATA")
     roaming_dir = Path(appdata_root) if appdata_root else Path.home() / "AppData" / "Roaming"
@@ -2855,7 +2922,10 @@ def feedback(
     result = reports.send_feedback(message)
     if json_output:
         output_json(result)
-    elif result["sent"]:
+    elif result.get("issue_url"):
+        console.print(f"[green]Report saved to {result['saved_to']}[/green]")
+        console.print(f"[cyan]Submit on GitHub Issues:[/cyan] {result['issue_url']}")
+    elif result.get("sent"):
         console.print("[green]Sent. Thank you.[/green]")
     else:
         console.print(f"[yellow]{result['reason']} Saved to {result['saved_to']}[/yellow]")
@@ -3953,7 +4023,7 @@ def debloat(
         sys.exit(1)
 
     try:
-        from abso.core.mutation_lock import acquire_mutation_lock
+        from abso.core import mutation_lock
         from abso.settings.debloat import DebloatHandler
 
         handler = DebloatHandler(tier=tier)
@@ -4000,8 +4070,10 @@ def debloat(
             ):
                 console.print("[dim]Debloat cancelled.[/dim]")
                 return
+        elif not yes:
+            json_error("Pass --yes to apply debloat changes in JSON mode")
 
-        with acquire_mutation_lock():
+        with mutation_lock.acquire_mutation_lock():
             backup_id: str | None = None
             if not no_backup:
                 BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
@@ -4163,15 +4235,20 @@ def cpu_balance(
     )
 
     # Keep the game's process priority asserted for offline/non-online sessions.
-    # Skip mid-match priority polling when --online is set so online competitive
-    # anti-cheat sessions do not receive repeated PROCESS_SET_INFORMATION calls.
+    # Never touch a running online game's priority (whether --online was passed
+    # or the profile declares is_online_profile=True), whatever the watchdog setting.
     session_upkeep = None
     profile = get_profile_instances().get(resolve_profile_id(profile_id) or "")
-    if profile is not None and not online:
+    is_online_session = online or bool(getattr(profile, "is_online_profile", False))
+    if profile is not None and not is_online_session:
         from abso.core.apply_hooks import enforce_running_process_priority
 
         def session_upkeep() -> None:
             enforce_running_process_priority(profile)
+
+    if is_online_session:
+        # Move background apps only; never write to the online game itself.
+        partition_kwargs["steer_game"] = False
 
     balancer = CpuBalancer(
         pid,
@@ -4182,7 +4259,7 @@ def cpu_balance(
         eco_images=eco_images,
         enable_watchdog=enable_watchdog,
         watchdog_rules=watchdog_rules,
-        is_online=online,
+        is_online=is_online_session,
         watchdog_keep_cores=watchdog_keep_cores,
         enable_restraint=not no_restraint,
         session_upkeep=session_upkeep,
@@ -4582,9 +4659,12 @@ def update_check(json_output: bool) -> None:
     import urllib.error
     import urllib.request
 
-    repo = os.environ.get("ABSO_UPDATE_REPO", DEFAULT_UPDATE_REPO).strip()
-    if not _UPDATE_REPO_RE.match(repo) or ".." in repo:
-        message = f"Invalid ABSO_UPDATE_REPO value: {repo!r} (expected 'owner/repo')"
+    from abso.core import updater
+
+    try:
+        repo = updater.resolve_update_repo()
+    except ValueError as e:
+        message = str(e)
         if json_output:
             json_error(message)
         console.print(f"[red]{message}[/red]")
@@ -4599,7 +4679,7 @@ def update_check(json_output: bool) -> None:
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with updater._open_trusted_url(request, timeout=10) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         message = (
@@ -4665,7 +4745,7 @@ def update_cmd(
     json_output: bool,
 ) -> None:
     """Check for, verify (SHA-256), and install computa updates from GitHub Releases."""
-    from abso.core.updater import launch_silent_installer, stage_update
+    from abso.core.updater import default_updates_dir, launch_silent_installer, stage_update
 
     result = stage_update(auto=auto, check_only=check_only)
     status = str(result.get("status") or "")
@@ -4682,6 +4762,7 @@ def update_cmd(
                 launch_silent_installer(
                     Path(result["installer_path"]),
                     expected_sha256=result.get("sha256"),
+                    allowed_root=default_updates_dir(),
                     relaunch_tray=True,
                 )
                 result["status"] = "installing"
@@ -4842,11 +4923,25 @@ def cleanup_residue_cmd(
         console.print(f"[red]Error: {refusal}[/red]")
         sys.exit(1)
 
-    result = run_residue_cleanup(
-        apply=apply_changes,
-        active_profile=active_profile,
-        reset_win32_priority=reset_scheduler,
+    from abso.core import mutation_lock
+
+    lock_ctx = (
+        mutation_lock.acquire_mutation_lock()
+        if apply_changes
+        else contextlib.nullcontext()
     )
+    try:
+        with lock_ctx:
+            result = run_residue_cleanup(
+                apply=apply_changes,
+                active_profile=active_profile,
+                reset_win32_priority=reset_scheduler,
+            )
+    except mutation_lock.MutationLockError as e:
+        if json_output:
+            json_error(str(e))
+        console.print(f"[red]Error: {e}[/red]")
+        sys.exit(1)
 
     if json_output:
         output_json(result)

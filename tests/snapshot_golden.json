@@ -2536,7 +2536,7 @@
       },
       {
         "category": "Display",
-        "reason": "The driver owns the explicit ceiling (297 at 300Hz); Fortnite's engine stays Unlimited. Reflex may pace lower. Neither the saved cap nor this checklist proves runtime VRR engagement.",
+        "reason": "The driver owns the explicit ceiling (297 at 300 Hz); Fortnite's engine stays Unlimited. Reflex may pace lower. Neither the saved cap nor this checklist proves runtime VRR engagement.",
         "setting": "Frame Rate Limit",
         "value": "Unlimited in-game; driver cap at refresh - 3"
       },
@@ -5198,6 +5198,193 @@
       }
     }
   },
+  "pacdeluxe-capture": {
+    "allows_aggressive_settings": false,
+    "application_scope": "system_only",
+    "display_name": "PACDeluxe (Pokemon Auto Chess) - Streaming",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "PACDeluxe",
+        "reason": "Monitor FPS, CPU, and memory usage in real-time.",
+        "setting": "Performance Overlay",
+        "value": "Ctrl+Shift+P to toggle"
+      },
+      {
+        "category": "PACDeluxe",
+        "reason": "Reduces compositor overhead for smoother rendering.",
+        "setting": "Fullscreen Mode",
+        "value": "Alt+Enter or F11"
+      },
+      {
+        "category": "WebView2 Optimization",
+        "reason": "WebView2 uses GPU acceleration by default. Verify in edge://gpu.",
+        "setting": "GPU Acceleration",
+        "value": "Enabled (default)"
+      },
+      {
+        "category": "WebView2 Optimization",
+        "reason": "The app disables WebView2 background throttling automatically.",
+        "setting": "Disable Background Throttling",
+        "value": "PACDeluxe handles this internally"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Ensure WebView2 uses discrete GPU, not integrated graphics.",
+        "setting": "Preferred GPU",
+        "value": "High-performance NVIDIA processor"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Prevents GPU clock throttling during gameplay.",
+        "setting": "Power Management Mode",
+        "value": "Prefer Maximum Performance"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Allows compiled shaders to be reused; preserves the global cache-size limit.",
+        "setting": "Shader Cache",
+        "value": "On"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "G-SYNC + VSync On is the canonical tear-free pairing. Latency is irrelevant for an auto-battler, so prefer guaranteed smoothness. Do not use Adaptive here - it is the alternative to G-SYNC, not a companion.",
+        "setting": "Vertical Sync",
+        "value": "On (paired with windowed G-SYNC)"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Pre-render limit of 1. 'Ultra' is overkill for auto-battlers and may cause inconsistent frame pacing.",
+        "setting": "Low Latency Mode",
+        "value": "On"
+      },
+      {
+        "category": "Network",
+        "reason": "Pokemon Auto Chess is multiplayer - stable connection reduces desync. WiFi works but wired is more consistent.",
+        "setting": "Connection Type",
+        "value": "Wired Ethernet preferred"
+      },
+      {
+        "category": "Network",
+        "reason": "Large downloads can cause network latency spikes.",
+        "setting": "Background Downloads",
+        "value": "Pause during gameplay"
+      },
+      {
+        "category": "Game Settings",
+        "reason": "Start with High, reduce if frame drops occur during battles.",
+        "setting": "Graphics Quality",
+        "value": "High (or Medium if stuttering)"
+      },
+      {
+        "category": "Game Settings",
+        "reason": "Ability animations help track what's happening in battles.",
+        "setting": "Animations",
+        "value": "On"
+      },
+      {
+        "category": "Game Settings",
+        "reason": "Audio cues provide useful feedback during auto-battles.",
+        "setting": "Sound",
+        "value": "Enabled"
+      },
+      {
+        "category": "System",
+        "reason": "Close browsers, Discord (or use PTT), and heavy apps. PACDeluxe benefits from reduced CPU/GPU competition.",
+        "setting": "Close Background Apps",
+        "value": "Recommended"
+      },
+      {
+        "category": "System",
+        "reason": "DPI scaling above 100% can affect WebGL rendering performance.",
+        "setting": "Display Scaling",
+        "value": "100% (native) preferred"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": false,
+    "is_online_profile": false,
+    "is_sdr_only": false,
+    "network_scope": "none",
+    "optimization_target": "smooth_framerate",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 50,
+        "game_type": "casual",
+        "show_osd_guidance": true
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_global_fso": false
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "fullscreen_and_windowed",
+        "preset": "balanced",
+        "profile_aliases": [
+          "PACDeluxe (Streaming)"
+        ],
+        "profile_name": "PACDeluxe (Pokemon Auto Chess)",
+        "vrr_app_override": "allow",
+        "vsync": "on"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 2,
+        "io_priority": 2
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "msedgewebview2.exe": false,
+          "pac-deluxe.exe": false
+        },
+        "game_priority": {
+          "priority": 4,
+          "scheduling_category": "Medium"
+        },
+        "win32_priority_separation": 38
+      },
+      "WindowsSettingsHandler": {
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "vrr_optimize": true,
+        "windowed_optimizations": true
+      }
+    }
+  },
   "pokemon-auto-chess": {
     "allows_aggressive_settings": false,
     "application_scope": "system_only",
@@ -7819,6 +8006,303 @@
         "hdr": false,
         "vrr_optimize": false,
         "windowed_optimizations": false
+      }
+    }
+  },
+  "ryujinx-ssbu-capture": {
+    "allows_aggressive_settings": true,
+    "application_scope": "system_only",
+    "display_name": "SSBU / HewDraw Remix (Ryujinx) - Streaming",
+    "graphics_api": "unknown",
+    "handlers": [
+      "WindowsSettingsHandler",
+      "PowerSettingsHandler",
+      "RegistrySettingsHandler",
+      "NvidiaSettingsHandler",
+      "AmdSettingsHandler",
+      "NetworkSettingsHandler",
+      "MouseSettingsHandler",
+      "GraphicsSettingsHandler",
+      "ProcessPriorityHandler",
+      "CpuAffinityHandler",
+      "ColorProfileSettingsHandler",
+      "DisplayColorRangeHandler"
+    ],
+    "in_game_settings": [
+      {
+        "category": "=== WINDOWS SETTINGS ===",
+        "reason": "The profile keeps HAGS On as a compatibility baseline. A Vulkan performance benefit is not guaranteed; compare frame times on this machine before changing the policy.",
+        "setting": "Hardware Accelerated GPU Scheduling (HAGS)",
+        "value": "On"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "VRROptimizeEnable=1 keeps Windows compositor logic in the path. Disabling may reduce latency for fixed-framerate emulators.",
+        "setting": "VRR Optimize",
+        "value": "Off (critical!)"
+      },
+      {
+        "category": "Windows Settings",
+        "reason": "Prioritizes game processes and reduces background activity.",
+        "setting": "Game Mode",
+        "value": "On"
+      },
+      {
+        "category": "=== NVIDIA CONTROL PANEL ===",
+        "reason": "SSBU runs at fixed 60fps, so this no-sync profile disables VRR. High refresh still helps via reduced scanout.",
+        "setting": "G-SYNC",
+        "value": "Off"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Disabling V-SYNC avoids the VSync queueing path and may cause tearing.",
+        "setting": "V-SYNC",
+        "value": "Off"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Driver LLM is not the controlling queue path for Vulkan. Ryujinx manages its own frame pacing.",
+        "setting": "Low Latency Mode",
+        "value": "Off"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Keeps driver shader caching enabled; preserves the global cache-size limit. It does not prevent first-use compilation or replace the emulator's own shader cache.",
+        "setting": "Shader Cache",
+        "value": "On"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Prevents GPU downclocking during gameplay.",
+        "setting": "Power Management Mode",
+        "value": "Prefer Maximum Performance"
+      },
+      {
+        "category": "NVIDIA driver settings",
+        "reason": "Ryujinx benefits from driver threading for shader compilation.",
+        "setting": "Threaded Optimization",
+        "value": "On"
+      },
+      {
+        "category": "=== RYUJINX SETTINGS ===",
+        "reason": "Vulkan has better performance than OpenGL in Ryujinx. Works well with HAGS enabled.",
+        "setting": "Graphics Backend",
+        "value": "Vulkan"
+      },
+      {
+        "category": "Ryujinx Graphics",
+        "reason": "Disable VSync in Ryujinx for the no-sync path; driver V-SYNC is off too.",
+        "setting": "Enable VSync",
+        "value": "Off"
+      },
+      {
+        "category": "Ryujinx Graphics",
+        "reason": "Lower resolution reduces GPU work and can reduce render time. Native or 2x is the latency-focused default.",
+        "setting": "Resolution Scale",
+        "value": "Native (1x) or 2x max"
+      },
+      {
+        "category": "Ryujinx Graphics",
+        "reason": "Native aspect ratio for proper gameplay.",
+        "setting": "Aspect Ratio",
+        "value": "16:9 (default)"
+      },
+      {
+        "category": "Ryujinx Graphics",
+        "reason": "AA adds GPU overhead. Disable for the latency-focused path.",
+        "setting": "Anti-Aliasing",
+        "value": "None"
+      },
+      {
+        "category": "Ryujinx Graphics",
+        "reason": "Simple filters have lowest overhead. Avoid FSR/SMAA for latency.",
+        "setting": "Scaling Filter",
+        "value": "Bilinear or Nearest"
+      },
+      {
+        "category": "Ryujinx System",
+        "reason": "PPTC caches compiled code between sessions, dramatically reducing stutter after the first run. Essential for smooth gameplay.",
+        "setting": "Enable PPTC (Profiled Persistent Translation Cache)",
+        "value": "On"
+      },
+      {
+        "category": "Ryujinx System",
+        "reason": "Disabling speeds up game loading.",
+        "setting": "Enable FS Integrity Checks",
+        "value": "Off"
+      },
+      {
+        "category": "Ryujinx System",
+        "reason": "Fastest memory mode. 'Host Unchecked' skips memory access validation for better performance. Use 'Host' if you experience crashes.",
+        "setting": "Memory Manager Mode",
+        "value": "Host Unchecked"
+      },
+      {
+        "category": "Ryujinx CPU",
+        "reason": "JIT compilation provides best performance on Windows.",
+        "setting": "CPU Backend",
+        "value": "JIT (default)"
+      },
+      {
+        "category": "=== RYUJINX AUDIO ===",
+        "reason": "SDL2 provides good latency. OpenAL is an alternative if issues occur.",
+        "setting": "Audio Backend",
+        "value": "SDL2"
+      },
+      {
+        "category": "Ryujinx Audio",
+        "reason": "Full volume - adjust in Windows mixer if needed.",
+        "setting": "Volume",
+        "value": "100%"
+      },
+      {
+        "category": "=== CONTROLLER ===",
+        "reason": "Pro Controller mapping works best for SSBU. Configure your GameCube adapter or fight stick as Pro Controller.",
+        "setting": "Controller Type",
+        "value": "Pro Controller (recommended)"
+      },
+      {
+        "category": "Controller",
+        "reason": "Wired/USB dongle: 1-4ms latency. Bluetooth: 10-20ms+ latency. Never use Bluetooth for competitive play.",
+        "setting": "Input Device",
+        "value": "Wired or 2.4GHz wireless"
+      },
+      {
+        "category": "Controller",
+        "reason": "Set appropriate deadzones for your controller to prevent drift.",
+        "setting": "Deadzones",
+        "value": "Configure per controller"
+      },
+      {
+        "category": "=== HEWDRAW REMIX ===",
+        "reason": "HewDraw Remix is loaded via mod frameworks. Ensure mods are properly installed in Ryujinx's mod directory.",
+        "setting": "HDR Installation",
+        "value": "Use Skyline or ARCropolis"
+      },
+      {
+        "category": "HewDraw Remix",
+        "reason": "Place HDR files in Ryujinx's mod folder. SSBU Title ID: 01006A800016E000",
+        "setting": "Mod Location",
+        "value": "mods/contents/[TitleID]/"
+      },
+      {
+        "category": "HewDraw Remix",
+        "reason": "HDR adds training mode features useful for competitive practice.",
+        "setting": "Training Mode Features",
+        "value": "Frame data display, input display"
+      },
+      {
+        "category": "=== DISPLAY INFO ===",
+        "reason": "60fps @ 60Hz = ~17ms scanout, 60fps @ 240Hz = ~4ms scanout. This benefit is from faster pixel refresh, NOT from VRR. Use your monitor's max refresh rate with G-Sync/VSync OFF.",
+        "setting": "High refresh benefit",
+        "value": "Reduced scanout latency (no G-Sync needed)"
+      },
+      {
+        "category": "Display Info",
+        "reason": "With 60fps on a high refresh display, tears are small and fast-moving. The latency reduction outweighs the visual artifact for competitive play.",
+        "setting": "Tearing",
+        "value": "May occur but minimal at high refresh"
+      },
+      {
+        "category": "=== EXPECTED RESULTS ===",
+        "reason": "SSBU should run at locked 60fps on modern hardware. If dropping frames, lower resolution scale or check PPTC cache status.",
+        "setting": "Target Performance",
+        "value": "Locked 60fps with low render latency"
+      },
+      {
+        "category": "Expected Results",
+        "reason": "First playthrough will have shader compilation stutter. This is cached by PPTC and subsequent runs will be smooth.",
+        "setting": "First Run Stutter",
+        "value": "Normal - PPTC needs to build"
+      }
+    ],
+    "include_legacy_tweaks": false,
+    "is_emulator_profile": true,
+    "is_online_profile": false,
+    "is_sdr_only": true,
+    "network_scope": "none",
+    "optimization_target": "minimum_latency",
+    "requires_reflex": false,
+    "settings": {
+      "AmdSettingsHandler": {
+        "anti_lag": true,
+        "disable_ulps": true,
+        "enhanced_sync": false,
+        "radeon_boost": false,
+        "radeon_chill": false
+      },
+      "ColorProfileSettingsHandler": {
+        "digital_vibrance": 50,
+        "game_type": "emulator",
+        "show_osd_guidance": true
+      },
+      "CpuAffinityHandler": {
+        "strategy": null
+      },
+      "DisplayColorRangeHandler": {
+        "dynamic_range": "full"
+      },
+      "GraphicsSettingsHandler": {
+        "disable_global_fso": false
+      },
+      "MouseSettingsHandler": {
+        "disable_acceleration": true,
+        "set_linear_curve": true
+      },
+      "NetworkSettingsHandler": {
+        "disable_nagle": false,
+        "preset": "default"
+      },
+      "NvidiaSettingsHandler": {
+        "global_vrr_mode": "off",
+        "low_latency_mode": "off",
+        "power_management": "prefer_max_performance",
+        "profile_aliases": [
+          "SSBU / HewDraw Remix (Streaming)"
+        ],
+        "profile_name": "SSBU / HewDraw Remix (Ryujinx)",
+        "shader_cache": "on",
+        "threaded_optimization": "on",
+        "triple_buffering": "off",
+        "vrr_app_override": "force_off",
+        "vsync": "off",
+        "vsync_tear_control": "disable"
+      },
+      "PowerSettingsHandler": {
+        "active_plan": "ultimate_performance",
+        "disable_core_parking": true,
+        "disable_pcie_power_saving": true,
+        "disable_usb_suspend": true,
+        "ensure_ultimate_performance": true,
+        "processor_max_performance": true,
+        "processor_min_state": 100
+      },
+      "ProcessPriorityHandler": {
+        "cpu_priority": 2,
+        "io_priority": 2
+      },
+      "RegistrySettingsHandler": {
+        "fullscreen_optimizations": {
+          "Ryubing.exe": false,
+          "Ryujinx.Ava.exe": false,
+          "Ryujinx.Headless.SDL2.exe": false,
+          "Ryujinx.exe": false
+        },
+        "game_priority": {
+          "priority": 6,
+          "scheduling_category": "High"
+        },
+        "win32_priority_separation": 38
+      },
+      "WindowsSettingsHandler": {
+        "auto_hdr": false,
+        "game_bar": false,
+        "game_dvr": false,
+        "game_mode": true,
+        "hags": true,
+        "hdr": false,
+        "vrr_optimize": false,
+        "windowed_optimizations": true
       }
     }
   },

@@ -31,13 +31,17 @@ def _build_snapshot() -> dict[str, Any]:
     """Build the current snapshot of all built-in profile settings hermetically."""
     import os
     import tempfile
+    from unittest.mock import patch
 
     from abso.profiles.catalog import get_profile_classes
     from abso.profiles.yaml_loader import YAMLProfileLoader
 
     orig_dir = YAMLProfileLoader.USER_PROFILES_DIR
     saved_env = {k: os.environ.get(k) for k in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME")}
-    with tempfile.TemporaryDirectory(prefix="abso_snapshot_") as tmp:
+    with (
+        tempfile.TemporaryDirectory(prefix="abso_snapshot_") as tmp,
+        patch("abso.core.vrr.detect_primary_refresh_rate_hz", return_value=300),
+    ):
         YAMLProfileLoader.USER_PROFILES_DIR = Path(tmp) / "__nonexistent_user_profiles__"
         for k in saved_env:
             os.environ[k] = tmp

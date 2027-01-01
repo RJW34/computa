@@ -233,7 +233,7 @@ class Rivals2GSyncProfile(Rivals2BaseProfile):
             {
                 "category": "In-Game Video",
                 "setting": "Frame Rate Cap",
-                "value": "Refresh minus 3 (297 at 300 Hz)",
+                "value": f"Refresh minus 3 ({__import__('abso.core.vrr', fromlist=['format_refresh_cap_text']).format_refresh_cap_text('refresh_minus_3')[0]})",
                 "reason": (
                     "ABSO writes the native cap below the detected primary refresh. "
                     "Confirm the game retained it after launch; saved-file verification "
@@ -256,9 +256,12 @@ class Rivals2GSyncProfile(Rivals2BaseProfile):
         ]
 
     def get_post_apply_notes(self) -> list[str]:
+        from abso.core.vrr import format_refresh_cap_text
+
+        cap_text, _ = format_refresh_cap_text("refresh_minus_3")
         return [
             "Rivals 2 manual: use fullscreen, in-game VSync Off, and the native "
-            "refresh-minus-three cap (297 at 300 Hz). Driver Max Frame Rate is Off; "
+            f"refresh-minus-three cap ({cap_text}). Driver Max Frame Rate is Off; "
             "avoid adding an external cap unless comparing limiter behavior."
         ]
 

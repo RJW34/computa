@@ -291,32 +291,54 @@ function Test-DirectorySafeForElevatedTask {
         if ($localAppData -and $resolved.StartsWith($localAppData, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $false
         }
-        # Raw .NET: Get-Acl does not load in the tray's hidden host.
-        $dirInfo = New-Object System.IO.DirectoryInfo($resolved)
-        $acl = if ($PSVersionTable.PSEdition -eq "Core") {
-            [System.IO.FileSystemAclExtensions]::GetAccessControl($dirInfo)
-        } else { $dirInfo.GetAccessControl() }
         # Only the bits that can change content. Write/Modify/FullControl also
         # contain read bits, which would flag the normal Users read access.
         $writeMask = [int]([System.Security.AccessControl.FileSystemRights]"WriteData, AppendData, WriteAttributes, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership") `
             -bor 0x40000000 -bor 0x10000000  # GENERIC_WRITE, GENERIC_ALL
-        # SIDs, not names: group names are translated on non-English Windows.
+        # Drive roots (e.g. C:\) normally grant Authenticated Users AppendData
+        # (CreateDirectories) without allowing rename/delete of existing folders
+        # like Program Files. Still block WriteData/Delete/ACL changes on root.
+        $rootWriteMask = [int]([System.Security.AccessControl.FileSystemRights]"WriteData, DeleteSubdirectoriesAndFiles, Delete, ChangePermissions, TakeOwnership") `
+            -bor 0x40000000 -bor 0x10000000
+        # Trusted privileged SIDs only (NOT S-1-3-0 CREATOR OWNER; SIDs are
+        # locale-invariant on non-English Windows).
         $trustedSids = @(
             "S-1-5-18",      # SYSTEM
             "S-1-5-32-544",  # Administrators
-            "S-1-3-0",       # CREATOR OWNER
             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"  # TrustedInstaller
         )
-        foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
-            if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
-                continue
-            }
-            if (([int]$rule.FileSystemRights -band $writeMask) -eq 0) {
-                continue
-            }
-            if ($trustedSids -notcontains $rule.IdentityReference.Value) {
+        # Walk target directory and every ancestor up to the drive root:
+        # reject reparse points/junctions, non-privileged NTFS owners (implicit
+        # Owner WRITE_DAC bypass), and non-privileged effective write ACEs.
+        $cur = New-Object System.IO.DirectoryInfo($resolved)
+        while ($null -ne $cur) {
+            if (($cur.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                 return $false
             }
+            # Raw .NET: Get-Acl does not load in the tray's hidden host.
+            $acl = if ($PSVersionTable.PSEdition -eq "Core") {
+                [System.IO.FileSystemAclExtensions]::GetAccessControl($cur)
+            } else { $cur.GetAccessControl() }
+            $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+            if ($trustedSids -notcontains $ownerSid) {
+                return $false
+            }
+            $effectiveMask = if ($null -eq $cur.Parent) { $rootWriteMask } else { $writeMask }
+            foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+                if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+                    continue
+                }
+                if (($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) {
+                    continue
+                }
+                if (([int]$rule.FileSystemRights -band $effectiveMask) -eq 0) {
+                    continue
+                }
+                if ($trustedSids -notcontains $rule.IdentityReference.Value) {
+                    return $false
+                }
+            }
+            $cur = $cur.Parent
         }
         return $true
     }

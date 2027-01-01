@@ -15,10 +15,12 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from abso.core import updater
+from abso.core import ed25519, updater
 from abso.main import cli
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_TEST_SEED, _TEST_PUBKEY = ed25519.generate_keypair()
+_TEST_PUBKEY_HEX = _TEST_PUBKEY.hex()
 
 
 class _FakeHttpResponse(io.BytesIO):
@@ -39,12 +41,15 @@ def _make_release_json(
     *,
     installer_url: str | None = "https://github.com/RJW34/computa/releases/download/v2.0.0/computa-setup.exe",
     checksums_url: str | None = "https://github.com/RJW34/computa/releases/download/v2.0.0/SHA256SUMS.txt",
+    checksums_sig_url: str | None = "https://github.com/RJW34/computa/releases/download/v2.0.0/SHA256SUMS.txt.sig",
 ) -> bytes:
     assets = []
     if installer_url:
         assets.append({"name": "computa-setup.exe", "browser_download_url": installer_url})
     if checksums_url:
         assets.append({"name": "SHA256SUMS.txt", "browser_download_url": checksums_url})
+    if checksums_sig_url:
+        assets.append({"name": "SHA256SUMS.txt.sig", "browser_download_url": checksums_sig_url})
     return json.dumps(
         {
             "tag_name": tag,
@@ -81,7 +86,8 @@ def test_trusted_download_url_requires_https_and_github_host() -> None:
 def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
     installer_bytes = b"MZ-fake-signed-installer-payload"
     expected_hash = hashlib.sha256(installer_bytes).hexdigest()
-    checksums_bytes = f"{expected_hash}  computa-setup.exe\n".encode()
+    checksums_bytes = f"# computa 9.9.0\n{expected_hash}  computa-setup.exe\n".encode()
+    checksums_sig_bytes = (ed25519.sign(_TEST_SEED, checksums_bytes).hex() + "\n").encode("ascii")
     release_bytes = _make_release_json("v9.9.0")
 
     calls: list[str] = []
@@ -93,6 +99,8 @@ def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
             return _FakeHttpResponse(release_bytes, url)
         if url.endswith("SHA256SUMS.txt"):
             return _FakeHttpResponse(checksums_bytes, url)
+        if url.endswith("SHA256SUMS.txt.sig"):
+            return _FakeHttpResponse(checksums_sig_bytes, url)
         if url.endswith("computa-setup.exe"):
             return _FakeHttpResponse(
                 installer_bytes,
@@ -110,6 +118,7 @@ def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
             state_path=state_file,
             updates_dir=updates_dir,
             now=T0,
+            signing_public_key_hex=_TEST_PUBKEY_HEX,
         )
         assert first["status"] == "ready_to_install"
         assert first["update_available"] is True
@@ -117,7 +126,7 @@ def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
         staged = Path(first["installer_path"])
         assert staged.is_file()
         assert staged.read_bytes() == installer_bytes
-        assert len(calls) == 3
+        assert len(calls) == 4
 
         # A second background check shortly after makes zero network requests.
         second = updater.stage_update(
@@ -126,9 +135,10 @@ def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
             state_path=state_file,
             updates_dir=updates_dir,
             now=T0 + timedelta(hours=1),
+            signing_public_key_hex=_TEST_PUBKEY_HEX,
         )
         assert second["status"] == "checked_recently"
-        assert len(calls) == 3
+        assert len(calls) == 4
 
         # Once the interval has passed it checks again and reuses the already-verified installer on disk.
         third = updater.stage_update(
@@ -137,16 +147,18 @@ def test_stage_update_verifies_sha256_and_gates_by_time(tmp_path: Path) -> None:
             state_path=state_file,
             updates_dir=updates_dir,
             now=T0 + timedelta(hours=7),
+            signing_public_key_hex=_TEST_PUBKEY_HEX,
         )
         assert third["status"] == "ready_to_install"
-        # Only /releases/latest + SHA256SUMS.txt fetched; installer reused from disk.
-        assert len(calls) == 5
+        # Only /releases/latest + SHA256SUMS.txt + SHA256SUMS.txt.sig fetched; installer reused from disk.
+        assert len(calls) == 7
 
 
 def test_stage_update_rejects_sha256_mismatch_and_cleans_partial(tmp_path: Path) -> None:
     installer_bytes = b"tampered-bytes"
     wrong_hash = "0" * 64
-    checksums_bytes = f"{wrong_hash}  computa-setup.exe\n".encode()
+    checksums_bytes = f"# computa 9.9.0\n{wrong_hash}  computa-setup.exe\n".encode()
+    checksums_sig_bytes = (ed25519.sign(_TEST_SEED, checksums_bytes).hex() + "\n").encode("ascii")
     release_bytes = _make_release_json("v9.9.0")
 
     def fake_urlopen(req, timeout=0):
@@ -155,6 +167,8 @@ def test_stage_update_rejects_sha256_mismatch_and_cleans_partial(tmp_path: Path)
             return _FakeHttpResponse(release_bytes, url)
         if url.endswith("SHA256SUMS.txt"):
             return _FakeHttpResponse(checksums_bytes, url)
+        if url.endswith("SHA256SUMS.txt.sig"):
+            return _FakeHttpResponse(checksums_sig_bytes, url)
         return _FakeHttpResponse(installer_bytes, url)
 
     updates_dir = tmp_path / "updates"
@@ -164,6 +178,7 @@ def test_stage_update_rejects_sha256_mismatch_and_cleans_partial(tmp_path: Path)
             current_version="1.3.0",
             state_path=tmp_path / "update-state.json",
             updates_dir=updates_dir,
+            signing_public_key_hex=_TEST_PUBKEY_HEX,
         )
 
     assert result["status"] == "download_failed"

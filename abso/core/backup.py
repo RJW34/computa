@@ -385,7 +385,8 @@ class BackupManager:
         Args:
             backup_id: Backup ID (timestamp) or 'latest'.
             native_config_handlers: When provided for a profile switch, restore
-                only these native game handlers and preserve other games' files.
+                only these native game handlers and preserve other games' files
+                and NVIDIA driver settings.
                 Shared system handlers are still restored. None retains full
                 restore behavior for explicit restore, uninstall, and rollback.
 
@@ -426,7 +427,12 @@ class BackupManager:
         if native_config_handlers is not None:
             from abso.core.handler_registry import get_native_game_config_handler_names
 
-            preserve_native = get_native_game_config_handler_names() - native_config_handlers
+            # NVIDIA settings are stored per game, like native config files. A
+            # switch must not reset every other game's driver settings to an old
+            # baseline; explicit restore, uninstall and rollback still undo them.
+            preserve_native = (
+                get_native_game_config_handler_names() - native_config_handlers
+            ) | {"NvidiaSettingsHandler"}
 
         # Restore each component
         for handler_name, component_info in manifest["components"].items():

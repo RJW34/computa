@@ -21,6 +21,29 @@ from abso.utils.validation import (
 
 logger = logging.getLogger(__name__)
 
+# Critical Windows OS and security binaries that backup restore must never
+# write IFEO PerfOptions for (a tampered user-writable backup could otherwise
+# starve Defender, LSASS, or core session processes).
+_PROTECTED_SYSTEM_IMAGES: frozenset[str] = frozenset(
+    {
+        "csrss.exe",
+        "dwm.exe",
+        "lsaiso.exe",
+        "lsass.exe",
+        "msmpeng.exe",
+        "nissrv.exe",
+        "ntoskrnl.exe",
+        "securityhealthservice.exe",
+        "securityhealthsystray.exe",
+        "services.exe",
+        "smss.exe",
+        "svchost.exe",
+        "system",
+        "wininit.exe",
+        "winlogon.exe",
+    }
+)
+
 
 class ProcessPriorityHandler(SettingsHandler):
     """Handles per-process GPU, CPU, and I/O priority settings.
@@ -198,13 +221,15 @@ class ProcessPriorityHandler(SettingsHandler):
                 except Exception as e:
                     errors.append(f"{exe}: {e}")
 
-        # Also set priority on running processes (IFEO may not work with Steam/UE5),
-        # strictly limited to executables that passed validation above.
-        try:
-            for exe, exe_prio in valid_running_targets:
-                self._set_running_processes_priority(exe_prio, executables=[exe])
-        except Exception as e:
-            errors.append(f"Running process priority: {e}")
+        # Also set priority on running processes for offline games (IFEO may not
+        # work with Steam/UE5), strictly limited to validated executables. Never
+        # touch a running online/anti-cheat game's priority mid-session.
+        if not settings.get("_is_online_profile"):
+            try:
+                for exe, exe_prio in valid_running_targets:
+                    self._set_running_processes_priority(exe_prio, executables=[exe])
+            except Exception as e:
+                errors.append(f"Running process priority: {e}")
 
         return {
             "success": len(errors) == 0,
@@ -290,10 +315,34 @@ class ProcessPriorityHandler(SettingsHandler):
         """Restore per-process priority settings from backup and remove newly created IFEO keys."""
         try:
             processes = data.get("processes", {})
+            if not isinstance(processes, dict):
+                logger.warning("Invalid processes mapping in backup: %r", type(processes).__name__)
+                return False
+
+            success = True
             backed_up_lower = {str(name).lower() for name in processes}
             for exe, exe_settings in processes.items():
+                if not isinstance(exe, str) or not isinstance(exe_settings, dict):
+                    logger.warning("Skipping invalid IFEO backup entry: %r", exe)
+                    success = False
+                    continue
+                if exe.lower() in _PROTECTED_SYSTEM_IMAGES:
+                    logger.warning(
+                        "Rejecting protected system binary in IFEO restore: %r", exe
+                    )
+                    success = False
+                    continue
+                if exe_settings.get("cpu_priority") == self.CPU_PRIORITY_REALTIME:
+                    logger.warning(
+                        "Rejecting Realtime CPU priority in IFEO restore for %r", exe
+                    )
+                    success = False
+                    continue
+
                 if any(value is not None for value in exe_settings.values()):
-                    self._set_process_settings(exe, exe_settings)
+                    # Restoring a backed-up key puts back pre-existing user state,
+                    # so never stamp AbsoManaged=1 (which marks keys for deletion).
+                    self._set_process_settings(exe, exe_settings, mark_managed=False)
                 else:
                     # Remove settings if they were not set before
                     self._remove_process_settings(exe)
@@ -301,9 +350,10 @@ class ProcessPriorityHandler(SettingsHandler):
             # Clean up any ABSO-created IFEO PerfOptions keys that did not exist
             # when the backup was captured.
             for managed_exe in self._discover_managed_executables():
-                if managed_exe.lower() not in backed_up_lower:
+                managed_lower = managed_exe.lower()
+                if managed_lower not in backed_up_lower and managed_lower not in _PROTECTED_SYSTEM_IMAGES:
                     self._remove_process_settings(managed_exe)
-            return True
+            return success
         except Exception as e:
             logger.error(f"Failed to restore process priority settings: {e}")
             return False
@@ -425,12 +475,21 @@ class ProcessPriorityHandler(SettingsHandler):
 
         return result
 
-    def _set_process_settings(self, exe_name: str, settings: dict[str, Any]) -> dict[str, Any]:
+    def _set_process_settings(
+        self,
+        exe_name: str,
+        settings: dict[str, Any],
+        *,
+        mark_managed: bool = True,
+    ) -> dict[str, Any]:
         """Set priority settings for a specific executable.
 
         Args:
             exe_name: Executable name (e.g., "game.exe").
             settings: Dictionary with priority settings.
+            mark_managed: When True (default), stamp AbsoManaged=1 if PerfOptions
+                was freshly created. Restore passes False so pre-existing user
+                entries are never marked for deletion.
 
         Returns:
             Result dictionary with success status.
@@ -509,8 +568,9 @@ class ProcessPriorityHandler(SettingsHandler):
                         winreg.SetValueEx(perf_key, "PagePriority", 0, winreg.REG_DWORD, settings["page_priority"])
 
                     # Restore deletes marked keys, so never mark one that was
-                    # already there (set by the user or another tool).
-                    if created:
+                    # already there (set by the user or another tool) or one
+                    # being recreated from a user's backup snapshot.
+                    if created and mark_managed:
                         winreg.SetValueEx(perf_key, "AbsoManaged", 0, winreg.REG_DWORD, 1)
 
                 finally:

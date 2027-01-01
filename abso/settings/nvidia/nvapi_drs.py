@@ -981,6 +981,44 @@ class NVAPIDRS:
             self._app_binding_failures = []
         self._app_binding_failures.append(app_name)
 
+    def get_setting_info(
+        self,
+        profile_handle: NvDRSProfileHandle,
+        setting_id: int,
+    ) -> dict[str, Any] | None:
+        """Read a DWORD setting's value, location, and predefined status.
+
+        Returns:
+            Dict with ``value``, ``location``, and ``is_predefined``, or None
+            when the setting is not found.
+        """
+        if not self._session:
+            raise NVAPIError("No active DRS session")
+
+        # NvAPI_DRS_GetSetting - interface ID 0x73BF8338
+        get_setting = self._get_function(
+            "NvAPI_DRS_GetSetting",
+            0x73BF8338,
+            c_int,
+            [NvDRSSessionHandle, NvDRSProfileHandle, c_uint32, POINTER(NVDRS_SETTING)],
+        )
+
+        setting = NVDRS_SETTING()
+        setting.version = NVDRS_SETTING_VER
+
+        status = get_setting(self._session, profile_handle, setting_id, byref(setting))
+
+        if status == NvAPIStatus.SETTING_NOT_FOUND:
+            return None
+        elif status != NvAPIStatus.OK:
+            raise NVAPIError(f"Failed to get setting 0x{setting_id:08X}", status)
+
+        return {
+            "value": int(setting.currentValue.u32Value),
+            "location": int(setting.settingLocation),
+            "is_predefined": bool(setting.isCurrentPredefined),
+        }
+
     def get_setting(
         self,
         profile_handle: NvDRSProfileHandle,
@@ -1230,6 +1268,388 @@ class DRSProfileManager:
     }
 
     LOW_LATENCY_ALIASES = frozenset({"low_latency_mode", "llm"})
+    _PRIVATE_SETTING_IDS = frozenset({0x0005F543, 0x10835000})
+    _UNSUPPORTED_SETTING_STATUSES = frozenset(
+        {
+            NvAPIStatus.SETTING_NOT_FOUND,
+            NvAPIStatus.NOT_SUPPORTED,
+            NvAPIStatus.DATA_NOT_FOUND,
+        }
+    )
+
+    @classmethod
+    def _backup_setting_items(cls) -> list[tuple[str, int]]:
+        """Return deduplicated canonical (name, setting_id) pairs managed by computa."""
+        items: list[tuple[str, int]] = []
+        seen_ids: set[int] = set()
+        for name, setting_id in cls.SETTING_IDS.items():
+            if setting_id in seen_ids:
+                continue
+            seen_ids.add(setting_id)
+            items.append((name, setting_id))
+        return items
+
+    @classmethod
+    def _read_profile_snapshot(
+        cls,
+        drs: NVAPIDRS,
+        profile_handle: NvDRSProfileHandle,
+        *,
+        is_base: bool,
+    ) -> dict[str, dict[str, Any]]:
+        """Read explicit managed DWORD overrides on a single DRS profile."""
+        snapshot: dict[str, dict[str, Any]] = {}
+        get_info = getattr(drs, "get_setting_info", None)
+        for name, setting_id in cls._backup_setting_items():
+            present = False
+            value: int | None = None
+            try:
+                if callable(get_info):
+                    info = get_info(profile_handle, setting_id)
+                    if isinstance(info, dict):
+                        is_predefined = bool(info.get("is_predefined", False))
+                        location = int(info.get("location", NvDRSSettingLocation.CURRENT_PROFILE))
+                        if is_base:
+                            explicit = (not is_predefined) and (
+                                location != int(NvDRSSettingLocation.DEFAULT_PROFILE)
+                            )
+                        else:
+                            explicit = (not is_predefined) and (
+                                location == int(NvDRSSettingLocation.CURRENT_PROFILE)
+                            )
+                        if explicit:
+                            present = True
+                            value = int(info["value"])
+                else:
+                    raw_val = drs.get_setting(profile_handle, setting_id)
+                    if raw_val is not None:
+                        present = True
+                        value = int(raw_val)
+            except NVAPIError as exc:
+                if (
+                    setting_id not in cls._PRIVATE_SETTING_IDS
+                    and exc.status not in cls._UNSUPPORTED_SETTING_STATUSES
+                ):
+                    raise
+                if exc.status != NvAPIStatus.SETTING_NOT_FOUND:
+                    # Unreadable is not the same as unset: leave it out, so
+                    # restore never deletes a value it could not see.
+                    continue
+            snapshot[name] = {
+                "setting_id": setting_id,
+                "present": present,
+                "value": value,
+            }
+        return snapshot
+
+    def snapshot_managed_settings(
+        self,
+        profile_names: list[str] | set[str],
+    ) -> dict[str, Any]:
+        """Capture a read-only NVAPI DRS snapshot of Base Profile and managed game profiles."""
+        target_names = sorted({str(n).strip() for n in profile_names if str(n).strip()})
+        with self._drs as drs:
+            base_handle = drs.get_base_profile()
+            global_settings = self._read_profile_snapshot(drs, base_handle, is_base=True)
+
+            profile_index = self._build_profile_index(drs)
+            profiles_snapshot: dict[str, dict[str, Any]] = {}
+            captured_folded: set[str] = set()
+
+            for requested_name in target_names:
+                matches = self._matching_profile_infos(profile_index, requested_name)
+                if matches:
+                    for info in matches:
+                        actual_name = str(info.get("name") or "").strip()
+                        if not actual_name or actual_name == NVDRS_GLOBAL_PROFILE_NAME:
+                            continue
+                        folded = actual_name.casefold()
+                        if folded in captured_folded:
+                            continue
+                        handle = info.get("handle") or drs.find_profile_by_name(actual_name)
+                        if not handle:
+                            continue
+                        captured_folded.add(folded)
+                        profiles_snapshot[actual_name] = {
+                            "existed": True,
+                            "settings": self._read_profile_snapshot(drs, handle, is_base=False),
+                        }
+                else:
+                    handle = drs.find_profile_by_name(requested_name)
+                    if handle:
+                        folded = requested_name.casefold()
+                        if folded not in captured_folded:
+                            captured_folded.add(folded)
+                            profiles_snapshot[requested_name] = {
+                                "existed": True,
+                                "settings": self._read_profile_snapshot(drs, handle, is_base=False),
+                            }
+                    else:
+                        folded = requested_name.casefold()
+                        if folded not in captured_folded:
+                            captured_folded.add(folded)
+                            profiles_snapshot[requested_name] = {
+                                "existed": False,
+                                "settings": {},
+                            }
+
+            # Also snapshot any existing custom ABSO/computa profiles not in the static catalog.
+            for existing_name, info in profile_index.items():
+                if info.get("is_predefined"):
+                    continue
+                lower_name = existing_name.lower()
+                if not (lower_name.startswith("abso - ") or lower_name.startswith("computa - ")):
+                    continue
+                folded = existing_name.casefold()
+                if folded in captured_folded:
+                    continue
+                handle = info.get("handle") or drs.find_profile_by_name(existing_name)
+                if not handle:
+                    continue
+                captured_folded.add(folded)
+                profiles_snapshot[existing_name] = {
+                    "existed": True,
+                    "settings": self._read_profile_snapshot(drs, handle, is_base=False),
+                }
+
+        return {
+            "schema_version": 1,
+            "backend": "nvapi_drs",
+            "global_settings": global_settings,
+            "profiles": profiles_snapshot,
+        }
+
+    @classmethod
+    def _validate_setting_entries(
+        cls,
+        entries: Any,
+        *,
+        scope_label: str,
+    ) -> list[tuple[str, int, bool, int | None]]:
+        if not isinstance(entries, dict):
+            raise ValueError(f"Invalid NVAPI DRS backup settings dict for {scope_label}")
+        parsed: list[tuple[str, int, bool, int | None]] = []
+        for setting_name, spec in entries.items():
+            if not isinstance(setting_name, str) or setting_name not in cls.SETTING_IDS:
+                raise ValueError(
+                    f"Unsupported NVIDIA setting {setting_name!r} in backup for {scope_label}"
+                )
+            expected_id = cls.SETTING_IDS[setting_name]
+            if not isinstance(spec, dict):
+                raise ValueError(
+                    f"Invalid backup entry for NVIDIA setting {setting_name!r} in {scope_label}"
+                )
+            if "setting_id" in spec:
+                raw_id = spec["setting_id"]
+                if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id != expected_id:
+                    raise ValueError(
+                        f"Mismatched setting_id {raw_id!r} for {setting_name!r} in {scope_label}"
+                    )
+            present = spec.get("present")
+            if not isinstance(present, bool):
+                raise ValueError(
+                    f"Invalid 'present' flag for {setting_name!r} in {scope_label}"
+                )
+            raw_val = spec.get("value")
+            if present:
+                if (
+                    isinstance(raw_val, bool)
+                    or not isinstance(raw_val, int)
+                    or raw_val < 0
+                    or raw_val > 0xFFFFFFFF
+                ):
+                    raise ValueError(
+                        f"Invalid DWORD value {raw_val!r} for {setting_name!r} in {scope_label}"
+                    )
+                parsed.append((setting_name, expected_id, True, raw_val))
+            else:
+                if raw_val is not None:
+                    raise ValueError(
+                        f"Absent setting {setting_name!r} in {scope_label} must have value=None"
+                    )
+                parsed.append((setting_name, expected_id, False, None))
+        return parsed
+
+    @classmethod
+    def _validate_restore_snapshot(
+        cls,
+        snapshot: Any,
+    ) -> tuple[list[tuple[str, int, bool, int | None]], list[tuple[str, bool, list[tuple[str, int, bool, int | None]]]]]:
+        if not isinstance(snapshot, dict):
+            raise ValueError("NVAPI DRS backup payload must be a dict")
+        global_entries = cls._validate_setting_entries(
+            snapshot.get("global_settings"),
+            scope_label=NVDRS_GLOBAL_PROFILE_NAME,
+        )
+        raw_profiles = snapshot.get("profiles")
+        if not isinstance(raw_profiles, dict):
+            raise ValueError("NVAPI DRS backup 'profiles' must be a dict")
+        parsed_profiles: list[tuple[str, bool, list[tuple[str, int, bool, int | None]]]] = []
+        for profile_name, pspec in raw_profiles.items():
+            if (
+                not isinstance(profile_name, str)
+                or not profile_name.strip()
+                or len(profile_name) > 255
+                or any(ch in profile_name for ch in ("\x00", "\r", "\n"))
+                or profile_name == NVDRS_GLOBAL_PROFILE_NAME
+            ):
+                raise ValueError(f"Invalid NVIDIA profile name in backup: {profile_name!r}")
+            if not isinstance(pspec, dict):
+                raise ValueError(f"Invalid backup entry for NVIDIA profile {profile_name!r}")
+            existed = pspec.get("existed")
+            if not isinstance(existed, bool):
+                raise ValueError(f"Invalid 'existed' flag for NVIDIA profile {profile_name!r}")
+            setting_entries = cls._validate_setting_entries(
+                pspec.get("settings", {}),
+                scope_label=profile_name,
+            )
+            parsed_profiles.append((profile_name, existed, setting_entries))
+        return global_entries, parsed_profiles
+
+    @classmethod
+    def _read_explicit_setting_state(
+        cls,
+        drs: NVAPIDRS,
+        profile_handle: NvDRSProfileHandle,
+        setting_id: int,
+        *,
+        is_base: bool,
+    ) -> tuple[bool, int | None]:
+        """Return (is_explicitly_set, current_value) for one setting on a profile."""
+        get_info = getattr(drs, "get_setting_info", None)
+        try:
+            if callable(get_info):
+                info = get_info(profile_handle, setting_id)
+                if not isinstance(info, dict):
+                    return False, None
+                is_predefined = bool(info.get("is_predefined", False))
+                location = int(info.get("location", NvDRSSettingLocation.CURRENT_PROFILE))
+                if is_base:
+                    explicit = (not is_predefined) and (
+                        location != int(NvDRSSettingLocation.DEFAULT_PROFILE)
+                    )
+                else:
+                    explicit = (not is_predefined) and (
+                        location == int(NvDRSSettingLocation.CURRENT_PROFILE)
+                    )
+                return (True, int(info["value"])) if explicit else (False, None)
+            raw_val = drs.get_setting(profile_handle, setting_id)
+            return (True, int(raw_val)) if raw_val is not None else (False, None)
+        except NVAPIError as exc:
+            if (
+                setting_id in cls._PRIVATE_SETTING_IDS
+                or exc.status in cls._UNSUPPORTED_SETTING_STATUSES
+            ):
+                return False, None
+            raise
+
+    @classmethod
+    def _apply_restore_setting(
+        cls,
+        drs: NVAPIDRS,
+        profile_handle: NvDRSProfileHandle,
+        setting_id: int,
+        present: bool,
+        value: int | None,
+        *,
+        is_base: bool = False,
+    ) -> bool:
+        """Apply one setting restore iff current explicit state differs. Returns True if mutated."""
+        cur_present, cur_value = cls._read_explicit_setting_state(
+            drs, profile_handle, setting_id, is_base=is_base
+        )
+        if present and cur_present and cur_value == value:
+            return False
+        if not present and not cur_present:
+            return False
+        try:
+            if present:
+                assert value is not None
+                drs.set_setting(profile_handle, setting_id, value)
+            else:
+                drs.delete_setting(profile_handle, setting_id)
+            return True
+        except NVAPIError as exc:
+            if setting_id in cls._PRIVATE_SETTING_IDS and exc.status in (
+                NvAPIStatus.SETTING_NOT_FOUND,
+                NvAPIStatus.NOT_SUPPORTED,
+            ):
+                logger.debug(
+                    "Skipping private NVIDIA DRS setting 0x%08X during restore: %s",
+                    setting_id,
+                    exc,
+                )
+                return False
+            raise
+
+    def restore_managed_settings(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Restore Base Profile and managed game-profile settings from an NVAPI DRS snapshot."""
+        try:
+            global_entries, profile_entries = self._validate_restore_snapshot(snapshot)
+        except ValueError as exc:
+            logger.error("Refusing invalid NVIDIA DRS backup snapshot: %s", exc)
+            return {"success": False, "errors": [str(exc)]}
+
+        errors: list[str] = []
+        restored_global = 0
+        restored_profiles = 0
+        all_managed_ids = [setting_id for _, setting_id in self._backup_setting_items()]
+
+        try:
+            with self._drs as drs:
+                base_handle = drs.get_base_profile()
+                for name, setting_id, present, value in global_entries:
+                    try:
+                        if self._apply_restore_setting(
+                            drs, base_handle, setting_id, present, value, is_base=True
+                        ):
+                            restored_global += 1
+                    except Exception as exc:
+                        errors.append(f"{NVDRS_GLOBAL_PROFILE_NAME}.{name}: {exc}")
+
+                for profile_name, existed, entries in profile_entries:
+                    try:
+                        handle = drs.find_profile_by_name(profile_name)
+                        if not existed:
+                            if handle is not None:
+                                mutated = False
+                                for setting_id in all_managed_ids:
+                                    if self._apply_restore_setting(
+                                        drs, handle, setting_id, False, None, is_base=False
+                                    ):
+                                        mutated = True
+                                if mutated:
+                                    restored_profiles += 1
+                            continue
+
+                        if handle is None:
+                            if any(present for _, _, present, _ in entries):
+                                handle = drs.create_profile(profile_name)
+                            else:
+                                continue
+
+                        mutated = False
+                        for name, setting_id, present, value in entries:
+                            try:
+                                if self._apply_restore_setting(
+                                    drs, handle, setting_id, present, value, is_base=False
+                                ):
+                                    mutated = True
+                            except Exception as exc:
+                                errors.append(f"{profile_name}.{name}: {exc}")
+                        if mutated:
+                            restored_profiles += 1
+                    except Exception as exc:
+                        errors.append(f"{profile_name}: {exc}")
+        except Exception as exc:
+            errors.append(str(exc))
+
+        return {
+            "success": len(errors) == 0,
+            "restored_global": restored_global,
+            "restored_profiles": restored_profiles,
+            "errors": errors,
+        }
 
     VSYNC_COMPANION_TEAR = {"on": "disable", "adaptive": "enable", "adaptive_half": "enable", "fast": "disable"}
 

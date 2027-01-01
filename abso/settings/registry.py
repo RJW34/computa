@@ -10,6 +10,7 @@ from typing import Any
 from abso.core.exceptions import RegistryWriteError
 from abso.core.models import EvidenceTier, Issue
 from abso.settings.base import SettingsHandler
+from abso.utils.registry import registry_value_is_absent
 from abso.utils.validation import (
     validate_dword_value,
     validate_executable_path,
@@ -59,6 +60,12 @@ class RegistrySettingsHandler(SettingsHandler):
     GAMES_TASK_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games"
     APPCOMPAT_KEY = r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"
     PRIORITY_CONTROL_KEY = r"SYSTEM\CurrentControlSet\Control\PriorityControl"
+
+    _GAME_PRIORITY_VALUE_NAMES = {
+        "gpu_priority": "GPU Priority",
+        "priority": "Priority",
+        "scheduling_category": "Scheduling Category",
+    }
 
     # Legacy class-level aliases retained so existing imports keep working.
     WIN32_PRIORITY_DEFAULT = WIN32_PRIORITY_DESKTOP_DEFAULT
@@ -248,26 +255,102 @@ class RegistrySettingsHandler(SettingsHandler):
         }
 
     def backup(self) -> dict[str, Any]:
-        """Backup current registry gaming settings."""
-        return self.detect()
+        """Backup current registry gaming settings.
+
+        None means "proven missing" (restore deletes the value again). A value
+        that could not be read is left out, so restore never touches it.
+        """
+        data = self.detect()
+        for key, (subkey, value_name) in {
+            "system_responsiveness": (self.MULTIMEDIA_KEY, "SystemResponsiveness"),
+            "network_throttling": (self.MULTIMEDIA_KEY, "NetworkThrottlingIndex"),
+            "win32_priority_separation": (self.PRIORITY_CONTROL_KEY, "Win32PrioritySeparation"),
+        }.items():
+            if data.get(key) is None and not registry_value_is_absent(
+                winreg.HKEY_LOCAL_MACHINE, subkey, value_name
+            ):
+                data.pop(key, None)
+        game_priority = data.get("game_priority")
+        if isinstance(game_priority, dict):
+            for key, value_name in self._GAME_PRIORITY_VALUE_NAMES.items():
+                if key not in game_priority and registry_value_is_absent(
+                    winreg.HKEY_LOCAL_MACHINE, self.GAMES_TASK_KEY, value_name
+                ):
+                    game_priority[key] = None
+        return data
+
+    @staticmethod
+    def _delete_reg_value(hive: int, subkey: str, value_name: str) -> None:
+        """Delete a registry value if present (used when backup recorded None)."""
+        try:
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_READ) as rkey:
+                winreg.QueryValueEx(rkey, value_name)
+        except FileNotFoundError:
+            return
+        with (
+            winreg.OpenKey(hive, subkey, 0, winreg.KEY_SET_VALUE) as wkey,
+            contextlib.suppress(FileNotFoundError),
+        ):
+            winreg.DeleteValue(wkey, value_name)
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Restore registry gaming settings from backup."""
+        """Restore registry gaming settings from backup, removing values absent before apply."""
         success = True
         restore_map = {
-            "system_responsiveness": self._set_system_responsiveness,
-            "network_throttling": self._set_network_throttling,
-            "game_priority": self._set_game_priority,
-            "win32_priority_separation": self._set_win32_priority_separation,
-            "fullscreen_optimizations": self._restore_fullscreen_optimizations,
+            "system_responsiveness": (
+                self._set_system_responsiveness,
+                (winreg.HKEY_LOCAL_MACHINE, self.MULTIMEDIA_KEY, "SystemResponsiveness"),
+            ),
+            "network_throttling": (
+                self._set_network_throttling,
+                (winreg.HKEY_LOCAL_MACHINE, self.MULTIMEDIA_KEY, "NetworkThrottlingIndex"),
+            ),
+            "win32_priority_separation": (
+                self._set_win32_priority_separation,
+                (winreg.HKEY_LOCAL_MACHINE, self.PRIORITY_CONTROL_KEY, "Win32PrioritySeparation"),
+            ),
         }
-        for key, setter in restore_map.items():
-            if key in data and data[key] is not None:
-                try:
+        for key, (setter, delete_target) in restore_map.items():
+            if key not in data:
+                continue
+            try:
+                if data[key] is None:
+                    self._delete_reg_value(*delete_target)
+                else:
                     setter(data[key])
-                except Exception as e:
-                    logger.error(f"Failed to restore registry setting '{key}': {e}")
-                    success = False
+            except Exception as e:
+                logger.error(f"Failed to restore registry setting '{key}': {e}")
+                success = False
+
+        if "game_priority" in data and isinstance(data["game_priority"], dict):
+            gp_data = data["game_priority"]
+            gp_value_names = self._GAME_PRIORITY_VALUE_NAMES
+            present_gp = {
+                k: v for k, v in gp_data.items() if v is not None and k in gp_value_names
+            }
+            absent_gp = [
+                reg_name
+                for k, reg_name in gp_value_names.items()
+                if k in gp_data and gp_data[k] is None
+            ]
+            try:
+                if present_gp:
+                    self._set_game_priority(present_gp)
+                for reg_name in absent_gp:
+                    self._delete_reg_value(
+                        winreg.HKEY_LOCAL_MACHINE, self.GAMES_TASK_KEY, reg_name
+                    )
+            except Exception as e:
+                logger.error(f"Failed to restore registry setting 'game_priority': {e}")
+                success = False
+
+        if "fullscreen_optimizations" in data and data["fullscreen_optimizations"] is not None:
+            try:
+                self._restore_fullscreen_optimizations(data["fullscreen_optimizations"])
+            except Exception as e:
+                logger.error(f"Failed to restore registry setting 'fullscreen_optimizations': {e}")
+                success = False
+
         return success
 
     def verify_active(self, settings: dict[str, Any]) -> dict[str, Any]:

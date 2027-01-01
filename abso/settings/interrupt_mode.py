@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import winreg
 from typing import Any
 
@@ -25,6 +26,14 @@ logger = logging.getLogger(__name__)
 
 _ENUM_ROOT = r"SYSTEM\CurrentControlSet\Enum"
 _MSI_SUBPATH = r"Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
+_PCI_PNP_ID_RE = re.compile(r"^PCI\\[^\\\x00]+\\[^\\\x00]+$", re.IGNORECASE)
+
+
+def _is_valid_pci_pnp_id(pnp_id: str) -> bool:
+    """Return True only for strict 3-segment PCI PnP IDs without path traversal."""
+    if not isinstance(pnp_id, str) or not _PCI_PNP_ID_RE.fullmatch(pnp_id):
+        return False
+    return ".." not in pnp_id.split("\\")
 
 
 class InterruptModeHandler(SettingsHandler):
@@ -122,13 +131,29 @@ class InterruptModeHandler(SettingsHandler):
         return self.detect()
 
     def restore(self, data: dict[str, Any]) -> bool:
-        """Write back the captured MSISupported values (delete those absent)."""
+        """Write back the captured MSISupported values for live GPU PCI devices only."""
+        gpu_msi = data.get("gpu_msi") or {}
+        if not isinstance(gpu_msi, dict) or not gpu_msi:
+            return True
+
+        allowed_ids = {p.lower(): p for p in self._get_gpu_pnp_ids()}
         success = True
-        for pnp_id, original in (data.get("gpu_msi") or {}).items():
+        for pnp_id, original in gpu_msi.items():
+            if not isinstance(pnp_id, str) or pnp_id.lower() not in allowed_ids:
+                logger.warning(
+                    "Skipping non-GPU or unrecognized PCI device in MSI restore: %r", pnp_id
+                )
+                success = False
+                continue
+            safe_pnp_id = allowed_ids[pnp_id.lower()]
+            if not _is_valid_pci_pnp_id(safe_pnp_id):
+                logger.warning("Skipping invalid PCI device path in MSI restore: %r", safe_pnp_id)
+                success = False
+                continue
             try:
-                self._restore_msi(pnp_id, original)
+                self._restore_msi(safe_pnp_id, original)
             except Exception as exc:  # noqa: BLE001 - attempt remaining captured devices
-                logger.error("Failed to restore GPU MSI mode for %s: %s", pnp_id, exc)
+                logger.error("Failed to restore GPU MSI mode for %s: %s", safe_pnp_id, exc)
                 success = False
         return success
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import winreg
 from typing import Any
 
@@ -23,6 +24,11 @@ _DISPLAY_CLASS_ROOT = (
     r"\{4d36e968-e325-11ce-bfc1-08002be10318}"
 )
 _AMD_DRIVER_KEY = f"{_DISPLAY_CLASS_ROOT}\\0000"
+_AMD_DRIVER_KEY_RE = re.compile(
+    r"^SYSTEM\\CurrentControlSet\\Control\\Class\\"
+    r"\{4d36e968-e325-11ce-bfc1-08002be10318\}\\\d{4}$",
+    re.IGNORECASE,
+)
 
 # Radeon Software user-level registry paths
 _AMD_DVR_KEY = r"Software\AMD\DVR"
@@ -591,7 +597,16 @@ class AmdSettingsHandler(SettingsHandler):
 
         success = True
 
-        driver_key = data.get("driver_key") or self._resolve_driver_key()
+        raw_driver_key = data.get("driver_key")
+        if raw_driver_key:
+            if not isinstance(raw_driver_key, str) or not _AMD_DRIVER_KEY_RE.fullmatch(
+                raw_driver_key
+            ):
+                logger.warning("Rejecting invalid AMD driver_key in backup: %r", raw_driver_key)
+                return False
+            driver_key = raw_driver_key
+        else:
+            driver_key = self._resolve_driver_key()
 
         # Driver-level settings (HKLM)
         driver_restore_map: dict[str, str] = {

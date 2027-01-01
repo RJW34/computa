@@ -71,6 +71,38 @@ def _get_known_documents_dir() -> Path | None:
     return None
 
 
+def _iter_ow2_settings_dirs() -> list[Path]:
+    """Return candidate OW2 Settings directories in standard Documents roots."""
+    import os
+
+    userprofile = os.environ.get("USERPROFILE")
+    if not userprofile:
+        return []
+
+    rel = Path("Overwatch") / "Settings"
+    candidates = [
+        Path(userprofile) / "Documents" / rel,
+        Path(userprofile) / "OneDrive" / "Documents" / rel,
+    ]
+    try:
+        real_home = Path.home().resolve()
+        if Path(userprofile).resolve() == real_home:
+            known_docs = _get_known_documents_dir()
+            if known_docs is not None:
+                candidates.append(known_docs / rel)
+    except OSError:
+        pass
+    return candidates
+
+
+def _get_ow2_existing_settings_dir() -> Path | None:
+    """Return an existing OW2 Settings directory, or *None* if absent."""
+    for settings_dir in _iter_ow2_settings_dirs():
+        if settings_dir.is_dir():
+            return settings_dir
+    return None
+
+
 def _get_ow2_settings_path() -> Path | None:
     """Return the path to OW2's Settings_v0.ini, or *None* if not found.
 
@@ -78,31 +110,10 @@ def _get_ow2_settings_path() -> Path | None:
     (``%USERPROFILE%\\OneDrive\\Documents``), and redirected Windows Documents
     folders via ``SHGetKnownFolderPath(FOLDERID_Documents)``.
     """
-    import os
-
-    userprofile = os.environ.get("USERPROFILE")
-    if not userprofile:
-        return None
-
-    rel = Path("Overwatch") / "Settings" / "Settings_v0.ini"
-    for candidate in (
-        Path(userprofile) / "Documents" / rel,
-        Path(userprofile) / "OneDrive" / "Documents" / rel,
-    ):
+    for settings_dir in _iter_ow2_settings_dirs():
+        candidate = settings_dir / "Settings_v0.ini"
         if candidate.is_file():
             return candidate
-
-    try:
-        real_home = Path.home().resolve()
-        if Path(userprofile).resolve() == real_home:
-            known_docs = _get_known_documents_dir()
-            if known_docs is not None:
-                candidate = known_docs / rel
-                if candidate.is_file():
-                    return candidate
-    except OSError:
-        pass
-
     return None
 
 
@@ -547,16 +558,22 @@ class OW2ConfigHandler(SettingsHandler):
 
         ini_path = _get_ow2_settings_path()
         if not ini_path:
-            # Try to use the original path from backup
-            config_path = data.get("config_path")
-            if config_path:
-                ini_path = Path(config_path)
-            else:
-                logger.warning("Cannot restore OW2 config: no path available")
-                return False
+            # Never trust an arbitrary config_path from user-writable backup JSON.
+            # Allow missing-file recovery only inside an already-existing live OW2
+            # Settings directory.
+            settings_dir = _get_ow2_existing_settings_dir()
+            if settings_dir is None:
+                logger.debug("Skipping OW2 config restore: live Settings directory not found")
+                return True
+            ini_path = settings_dir / "Settings_v0.ini"
 
         try:
-            # Validate before creating directories or touching the live file.
+            from abso.core.updater import _has_reparse_point
+
+            if _has_reparse_point(ini_path.parent) or _has_reparse_point(ini_path):
+                logger.warning("Refusing OW2 config restore through symlink/reparse path: %s", ini_path)
+                return False
+            # Validate before touching the live file.
             self._validated_owned_render_values(file_content)
             current_content: str | None = None
             if ini_path.exists():
@@ -567,7 +584,6 @@ class OW2ConfigHandler(SettingsHandler):
             else:
                 restored_content = self._merge_protected_values(file_content, "")
             if restored_content != current_content:
-                ini_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_text(ini_path, restored_content)
             return True
         except (OSError, ValueError) as e:

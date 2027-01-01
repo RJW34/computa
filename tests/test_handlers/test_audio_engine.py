@@ -13,6 +13,9 @@ from abso.settings.audio_engine import (
     AudioEngineHandler,
 )
 
+_TEST_GUID = "{11111111-2222-3333-4444-555555555555}"
+_OLD_GUID = "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}"
+
 
 class TestAudioEngineDetect:
     """Tests for AudioEngineHandler.detect()."""
@@ -146,11 +149,11 @@ class TestAudioEngineBackupRestore:
     def test_restore_writes_captured_flag(self, mock_restore):
         """Restore forwards the captured guid and original flag."""
         result = AudioEngineHandler().restore(
-            {"device_guid": "{g}", "original_flag": 0}
+            {"device_guid": _TEST_GUID, "original_flag": 0}
         )
 
         assert result is True
-        mock_restore.assert_called_once_with("{g}", 0)
+        mock_restore.assert_called_once_with(_TEST_GUID, 0)
 
     @patch.object(AudioEngineHandler, "_restore_fx_flag")
     def test_restore_noop_without_guid(self, mock_restore):
@@ -166,7 +169,7 @@ class TestAudioEngineBackupRestore:
     def test_restore_exception_reports_failure(self, mock_restore):
         """An unsuccessful revert must remain visible to transaction rollback."""
         result = AudioEngineHandler().restore(
-            {"device_guid": "{g}", "original_flag": 1}
+            {"device_guid": _TEST_GUID, "original_flag": 1}
         )
 
         assert result is False
@@ -309,7 +312,7 @@ class TestAudioEngineRegistryHelpers:
     ):
         """An existing FxProperties key needs set-value access, not creation."""
 
-        AudioEngineHandler._restore_fx_flag("{g}", 0)
+        AudioEngineHandler._restore_fx_flag(_TEST_GUID, 0)
 
         mock_set.assert_called_once()
         assert mock_set.call_args[0][4] == 0
@@ -326,7 +329,7 @@ class TestAudioEngineRegistryHelpers:
         """Restoring a None original deletes ABSO's injected value."""
         mock_open.return_value = MagicMock()
 
-        AudioEngineHandler._restore_fx_flag("{g}", None)
+        AudioEngineHandler._restore_fx_flag(_TEST_GUID, None)
 
         mock_delete.assert_called_once()
         assert mock_delete.call_args[0][1] == _FX_VALUE_NAME
@@ -337,7 +340,7 @@ class TestAudioEngineRegistryHelpers:
     def test_restore_fx_flag_absent_no_key(self, mock_open):
         """Deleting from a missing key is a safe no-op (no raise)."""
         # Should not raise.
-        AudioEngineHandler._restore_fx_flag("{g}", None)
+        AudioEngineHandler._restore_fx_flag(_TEST_GUID, None)
 
     def test_render_root_constant(self):
         """The render root constant matches the documented MMDevices path."""
@@ -354,7 +357,7 @@ class TestAudioEngineRestoreEndpointChanges:
             registry.OpenKey.side_effect = FileNotFoundError("Endpoint removed")
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{old-device}", "original_flag": original}
+                {"device_guid": _OLD_GUID, "original_flag": original}
             ) is True
 
             registry.CreateKeyEx.assert_not_called()
@@ -372,7 +375,7 @@ class TestAudioEngineRestoreEndpointChanges:
             registry.CreateKeyEx.side_effect = PermissionError("Writes forbidden")
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{g}", "original_flag": original}
+                {"device_guid": _TEST_GUID, "original_flag": original}
             ) is True
 
             assert all(call.args[3] == registry.KEY_READ for call in registry.OpenKey.call_args_list)
@@ -392,7 +395,7 @@ class TestAudioEngineRestoreEndpointChanges:
                 registry.QueryValueEx.side_effect = denied
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{g}", "original_flag": None}
+                {"device_guid": _TEST_GUID, "original_flag": None}
             ) is False
 
             registry.CreateKeyEx.assert_not_called()
@@ -405,7 +408,7 @@ class TestAudioEngineRestoreEndpointChanges:
             registry.SetValueEx.side_effect = PermissionError("Write access denied")
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{g}", "original_flag": 0}
+                {"device_guid": _TEST_GUID, "original_flag": 0}
             ) is False
 
     def test_delete_denial_remains_failure(self):
@@ -414,7 +417,7 @@ class TestAudioEngineRestoreEndpointChanges:
             registry.DeleteValue.side_effect = PermissionError("Delete access denied")
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{g}", "original_flag": None}
+                {"device_guid": _TEST_GUID, "original_flag": None}
             ) is False
 
     def test_missing_fx_subkey_is_restored_only_beneath_existing_endpoint(self):
@@ -425,7 +428,7 @@ class TestAudioEngineRestoreEndpointChanges:
             ]
 
             assert AudioEngineHandler().restore(
-                {"device_guid": "{g}", "original_flag": 1}
+                {"device_guid": _TEST_GUID, "original_flag": 1}
             ) is True
 
             registry.CreateKeyEx.assert_called_once_with(
@@ -437,7 +440,7 @@ class TestAudioEngineRestoreEndpointChanges:
 
     def test_incomplete_snapshot_does_not_delete_live_value(self):
         with patch("abso.settings.audio_engine.winreg") as registry:
-            assert AudioEngineHandler().restore({"device_guid": "{g}"}) is False
+            assert AudioEngineHandler().restore({"device_guid": _TEST_GUID}) is False
             registry.OpenKey.assert_not_called()
             registry.DeleteValue.assert_not_called()
 

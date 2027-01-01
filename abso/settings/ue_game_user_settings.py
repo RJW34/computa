@@ -322,17 +322,35 @@ class UEGameUserSettingsHandler(SettingsHandler):
         Backups retain the full file for recovery, but an existing file may
         contain newer graphics, controls, or renderer choices. Only mapped
         keys and their fullscreen mirrors belong to this handler's rollback.
+        Target path is always resolved from live game config discovery —
+        never from an untrusted ``config_path`` field in user-writable JSON.
         """
         if not data.get("config_found"):
             return True
 
         file_content = data.get("file_content")
-        config_path = data.get("config_path")
-        if not isinstance(file_content, str) or not config_path:
+        if not isinstance(file_content, str):
             return False
 
+        config_dir = self._get_config_dir()
+        if not config_dir:
+            logger.debug(
+                "Skipping %s restore: live game config directory not found",
+                self.__class__.__name__,
+            )
+            return True
+
         try:
-            ini_path = Path(config_path)
+            from abso.core.updater import _has_reparse_point
+
+            ini_path = config_dir / self.CONFIG_FILENAME
+            if _has_reparse_point(config_dir) or _has_reparse_point(ini_path):
+                logger.warning(
+                    "Refusing %s restore through symlink/reparse path: %s",
+                    self.__class__.__name__,
+                    ini_path,
+                )
+                return False
             if not ini_path.exists():
                 # No current file exists whose newer values could be lost.
                 atomic_write_text(ini_path, file_content)
@@ -418,7 +436,11 @@ class UEGameUserSettingsHandler(SettingsHandler):
                 atomic_write_text(ini_path, restored_content)
             return True
         except (OSError, UnicodeError) as e:
-            logger.error("Failed to restore UE config %s: %s", config_path, e)
+            logger.error(
+                "Failed to restore UE config %s: %s",
+                config_dir / self.CONFIG_FILENAME,
+                e,
+            )
             return False
 
     def _apply_auto_vrr_cap(self, settings: dict[str, Any]) -> str | None:

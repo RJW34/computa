@@ -118,7 +118,11 @@ def _all_entries() -> list[HandlerEntry]:
             NvidiaSettingsHandler,
             audit=True,
             backup=True,
-            notes="restore_guarantee='none': NVIDIA profile restore is intentionally not automatic.",
+            notes=(
+                "restore_guarantee='partial': NVAPI DRS snapshots and restores "
+                "managed public Base Profile and game-profile settings non-destructively; "
+                "private ULL/LLM driver controls require the NVIDIA App."
+            ),
         ),
         HandlerEntry(
             AmdSettingsHandler,

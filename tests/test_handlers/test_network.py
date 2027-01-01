@@ -37,7 +37,7 @@ class TestNetworkRestore:
         handler = NetworkSettingsHandler()
         data = {
             "interfaces": {
-                "{GUID-1234}": {
+                "{12345678-1234-5678-1234-567812345678}": {
                     "tcp_ack_frequency": 1,
                     "tcp_no_delay": 1,
                 }
@@ -112,7 +112,7 @@ class TestNetworkRestore:
         handler = NetworkSettingsHandler()
         data = {
             "interfaces": {
-                "{GUID-1234}": {
+                "{12345678-1234-5678-1234-567812345678}": {
                     "tcp_ack_frequency": None,
                     "tcp_no_delay": None,
                 }
@@ -132,7 +132,7 @@ class TestNetworkRestore:
         handler = NetworkSettingsHandler()
         data = {
             "interfaces": {
-                "{GUID-1234}": {"tcp_no_delay": 1}
+                "{12345678-1234-5678-1234-567812345678}": {"tcp_no_delay": 1}
             }
         }
 
@@ -148,7 +148,7 @@ class TestNetworkRestore:
         handler = NetworkSettingsHandler()
         data = {
             "interfaces": {
-                "{GUID-1234}": {"tcp_no_delay": 1}
+                "{12345678-1234-5678-1234-567812345678}": {"tcp_no_delay": 1}
             }
         }
 

@@ -16,6 +16,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import winreg
 from ctypes import c_int, c_uint, c_void_p, wintypes
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ COLOR_DIR = (
 # Per-monitor: HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\{class_guid}\{index}
 ICM_ASSOC_BASE = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display"
 DISPLAY_CLASS_GUID = "{4d36e96e-e325-11ce-bfc1-08002be10318}"
+_CLASS_INDEX_RE = re.compile(r"^\d{4}$")
 
 # OSD acknowledgment file
 OSD_ACK_DIR = Path.home() / ".abso"
@@ -485,24 +487,32 @@ class ColorProfileSettingsHandler(SettingsHandler):
             if "icc_profile_list" in data:
                 # New backup shape: rewrite the full ICMProfile list verbatim so
                 # every association (and ordering) the apply touched comes back.
-                try:
-                    class_index = data.get("monitor_class_index")
-                    if class_index:
-                        self._restore_icc_profile_list(
-                            data.get("icc_profile_list"),
-                            class_index=class_index,
-                        )
-                    else:
-                        self._restore_icc_profile_list(data.get("icc_profile_list"))
-                except Exception as e:
-                    logger.info(f"ICC list restore skipped (not available): {e}")
+                class_index = data.get("monitor_class_index")
+                if class_index not in (None, "") and (
+                    not isinstance(class_index, str) or not _CLASS_INDEX_RE.fullmatch(class_index)
+                ):
+                    logger.warning(
+                        "Rejecting invalid monitor_class_index in backup: %r", class_index
+                    )
+                    errors.append(f"Invalid monitor_class_index: {class_index!r}")
+                else:
+                    try:
+                        if class_index:
+                            self._restore_icc_profile_list(
+                                data.get("icc_profile_list"),
+                                class_index=class_index,
+                            )
+                        else:
+                            self._restore_icc_profile_list(data.get("icc_profile_list"))
+                    except Exception as e:
+                        logger.info(f"ICC list restore skipped (not available): {e}")
             else:
                 # Legacy backup shape: only the active profile name was captured.
                 icc = data.get("icc_profile")
                 if icc is not None:
                     try:
                         self._apply_icc_profile(icc)
-                    except FileNotFoundError as e:
+                    except (FileNotFoundError, ValueError) as e:
                         logger.error(f"Failed to restore ICC profile: {e}")
                         errors.append(str(e))
                     except Exception as e:
@@ -626,7 +636,14 @@ class ColorProfileSettingsHandler(SettingsHandler):
                 value, _ = winreg.QueryValueEx(key, "ICMProfileAC")
         except OSError:
             return None
-        return value[0] if value else None
+        if isinstance(value, list):
+            for entry in value:
+                if isinstance(entry, str) and entry:
+                    return entry
+            return None
+        if isinstance(value, str) and value:
+            return value
+        return None
 
     def _get_icc_profile_list(self, monitor_info: dict[str, Any] | None = None) -> list[str] | None:
         """Read the full ICMProfile multi-string list from the registry.
@@ -676,6 +693,11 @@ class ColorProfileSettingsHandler(SettingsHandler):
         removed; a non-empty list is written back verbatim, preserving every
         association and the original ordering.
         """
+        if class_index is not None and (
+            not isinstance(class_index, str) or not _CLASS_INDEX_RE.fullmatch(class_index)
+        ):
+            raise ValueError(f"Invalid monitor class_index: {class_index!r}")
+
         cleaned = [str(p) for p in (profiles or []) if p]
         if not cleaned:
             self._remove_icc_profile(class_index=class_index)
@@ -747,6 +769,14 @@ class ColorProfileSettingsHandler(SettingsHandler):
             # "native" -> remove explicit profile association
             self._remove_icc_profile()
             return
+
+        if (
+            not isinstance(filename, str)
+            or any(ch in filename for ch in ("/", "\\", ":", "\x00"))
+            or filename in {".", ".."}
+            or Path(filename).name != filename
+        ):
+            raise ValueError(f"Invalid ICC profile filename: {filename!r}")
 
         # Verify profile exists
         profile_path = COLOR_DIR / filename
@@ -843,6 +873,10 @@ class ColorProfileSettingsHandler(SettingsHandler):
 
     def _remove_icc_profile(self, class_index: str | None = None) -> None:
         """Remove explicit ICC profile association (restore monitor native)."""
+        if class_index is not None and (
+            not isinstance(class_index, str) or not _CLASS_INDEX_RE.fullmatch(class_index)
+        ):
+            raise ValueError(f"Invalid monitor class_index: {class_index!r}")
         if not class_index:
             monitor_info = self._get_primary_monitor_info()
             if not monitor_info:

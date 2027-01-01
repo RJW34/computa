@@ -37,15 +37,16 @@ def test_restore_keeps_graphics_renderer_and_controls_changed_after_backup(tmp_p
     )
     path.write_text(latest, encoding="utf-8")
     handler = FortniteConfigHandler()
-    assert handler.restore(_backup(path, old)) is True
-    expected = latest.replace("PreferredFullscreenMode=1", "PreferredFullscreenMode=0")
-    expected = expected.replace("LastConfirmedFullscreenMode=1", "LastConfirmedFullscreenMode=0")
-    expected = expected.replace("bUseVSync=True", "bUseVSync=False", 1)
-    expected = expected.replace("FrameRateLimit=0", "FrameRateLimit=60.000000")
-    assert path.read_text(encoding="utf-8") == expected
-    # Repeating a baseline restore cannot resurrect old graphics settings.
-    assert handler.restore(_backup(path, old)) is True
-    assert path.read_text(encoding="utf-8") == expected
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert handler.restore(_backup(path, old)) is True
+        expected = latest.replace("PreferredFullscreenMode=1", "PreferredFullscreenMode=0")
+        expected = expected.replace("LastConfirmedFullscreenMode=1", "LastConfirmedFullscreenMode=0")
+        expected = expected.replace("bUseVSync=True", "bUseVSync=False", 1)
+        expected = expected.replace("FrameRateLimit=0", "FrameRateLimit=60.000000")
+        assert path.read_text(encoding="utf-8") == expected
+        # Repeating a baseline restore cannot resurrect old graphics settings.
+        assert handler.restore(_backup(path, old)) is True
+        assert path.read_text(encoding="utf-8") == expected
 
 
 def test_restore_removes_owned_keys_absent_from_backup_only_in_target_section(tmp_path: Path) -> None:
@@ -57,7 +58,8 @@ def test_restore_removes_owned_keys_absent_from_backup_only_in_target_section(tm
         "[Other]\nbUseVSync=True\nFrameRateLimit=120\n"
     )
     path.write_text(latest, encoding="utf-8")
-    assert FortniteConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert FortniteConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == (
         "[/Script/FortniteGame.FortGameUserSettings]\nbUseNanite=False\n"
         "[Other]\nbUseVSync=True\nFrameRateLimit=120\n"
@@ -69,7 +71,8 @@ def test_restore_missing_target_section_preserves_other_sections(tmp_path: Path)
     old = "[/Script/FortniteGame.FortGameUserSettings]\nbUseVSync=False\nbUseNanite=True\n"
     current = "[Other]\nbUseVSync=True\nUserOption=latest\n"
     path.write_text(current, encoding="utf-8")
-    assert FortniteConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert FortniteConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == (
         current + "[/Script/FortniteGame.FortGameUserSettings]\nbUseVSync=False\n"
     )
@@ -80,14 +83,18 @@ def test_restore_missing_backup_section_does_not_copy_other_sections_values(tmp_
     old = "[Other]\nbUseVSync=False\n"
     current = "[Other]\nbUseVSync=True\n[/Script/FortniteGame.FortGameUserSettings]\nbUseVSync=True\nUserOption=latest\n"
     path.write_text(current, encoding="utf-8")
-    assert FortniteConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert FortniteConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == current.replace("bUseVSync=True\nUserOption", "UserOption")
 
 
 def test_restore_recovers_missing_file_from_full_backup(tmp_path: Path) -> None:
-    path = tmp_path / "removed" / "GameUserSettings.ini"
+    config_dir = tmp_path / "removed"
+    config_dir.mkdir()
+    path = config_dir / "GameUserSettings.ini"
     original = "bUseVSync=False\nUserOption=original\n[Other]\nKeep=original\n"
-    assert FortniteConfigHandler().restore(_backup(path, original)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=config_dir):
+        assert FortniteConfigHandler().restore(_backup(path, original)) is True
     assert path.read_text(encoding="utf-8") == original
 
 
@@ -96,7 +103,8 @@ def test_restore_owned_values_into_empty_section_without_final_newline(tmp_path:
     section = "[/Script/FortniteGame.FortGameUserSettings]"
     old = section + "\nbUseVSync=False\nUserOption=removed-later\n"
     path.write_text("; latest comment\n" + section, encoding="utf-8")
-    assert FortniteConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert FortniteConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == "; latest comment\n" + section + "\nbUseVSync=False\n"
 
 
@@ -117,7 +125,8 @@ def test_flat_legacy_restore_preserves_newer_user_values_and_removes_extra_dupli
     path = tmp_path / "GameUserSettings.ini"
     old = "FrameRateLimit=60\nFrameRateLimit=120\nUserOption=old\n"
     path.write_text("FrameRateLimit=0\nUserOption=new\nFrameRateLimit=0\nFrameRateLimit=0\n", encoding="utf-8")
-    assert FortniteConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(FortniteConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert FortniteConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == "FrameRateLimit=60\nUserOption=new\nFrameRateLimit=120\n"
 
 
@@ -126,5 +135,6 @@ def test_marvel_restore_uses_its_own_reflex_framegen_and_fullscreen_ownership(tm
     old = "bNvidiaReflex=False\nbDlssFrameGeneration=True\nFullscreenMode=0\nPreferredFullscreenMode=0\nLastConfirmedFullscreenMode=0\nUserOption=old\n"
     current = "bNvidiaReflex=True\nbDlssFrameGeneration=False\nFullscreenMode=1\nPreferredFullscreenMode=1\nLastConfirmedFullscreenMode=1\nUserOption=new\n"
     path.write_text(current, encoding="utf-8")
-    assert MarvelRivalsConfigHandler().restore(_backup(path, old)) is True
+    with patch.object(MarvelRivalsConfigHandler, "_get_config_dir", return_value=tmp_path):
+        assert MarvelRivalsConfigHandler().restore(_backup(path, old)) is True
     assert path.read_text(encoding="utf-8") == old.replace("UserOption=old", "UserOption=new")

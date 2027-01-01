@@ -246,14 +246,25 @@ def load_debloat_tweaks(user_yaml: Path | None = None) -> DebloatTweaks:
 
     bundled = _load_yaml(_BUNDLED_YAML)
     load_user = True
-    if user_yaml is None and getattr(sys, "frozen", False):
-        try:
-            from abso.utils.admin import is_admin
+    if user_yaml is None:
+        installed_or_frozen = getattr(sys, "frozen", False)
+        if not installed_or_frozen:
+            try:
+                from abso.core.updater import is_installed_runtime
 
-            if is_admin():
+                installed_or_frozen = bool(is_installed_runtime())
+            except Exception:
+                installed_or_frozen = False
+        if installed_or_frozen:
+            try:
+                from abso.utils.admin import is_admin
+
+                if is_admin():
+                    load_user = False
+            except Exception:
+                # Fail closed: if elevation cannot be ruled out in an installed
+                # build, do not load user-writable debloat YAML.
                 load_user = False
-        except Exception:
-            pass
     user = _load_yaml(user_yaml or _USER_YAML) if load_user else {}
 
     registry_raw = bundled.get("registry_tweaks", []) + user.get("registry_tweaks", [])

@@ -222,9 +222,13 @@ class _RocketLeagueBaseProfile(BaseProfile):
                 "setting": "Frames Per Second",
                 "value": "Unlimited (set manually)" if self._gsync else "Sustainable limit (set manually)",
                 "reason": (
-                    "ABSO requests a driver refresh - 3 ceiling (297 at 300 Hz). Set native "
-                    "FPS to Unlimited to avoid a second configured limiter. This ceiling "
-                    "does not promise 297 FPS, smooth frame times, or live VRR engagement."
+                    (
+                        lambda cap_text, cap_fps: (
+                            f"ABSO requests a driver refresh - 3 ceiling ({cap_text}). Set native "
+                            "FPS to Unlimited to avoid a second configured limiter. This ceiling "
+                            f"does not promise {f'{cap_fps} FPS' if cap_fps is not None else 'that ceiling'}, smooth frame times, or live VRR engagement."
+                        )
+                    )(*__import__("abso.core.vrr", fromlist=["format_refresh_cap_text"]).format_refresh_cap_text("refresh_minus_3"))
                     if self._gsync else
                     "The driver limiter is Off. Choose a sustainable native limit using "
                     "representative frame-time measurements; Unlimited is optional, not "
@@ -280,8 +284,11 @@ class _RocketLeagueBaseProfile(BaseProfile):
             "Reflex is assumed; these settings have not been benchmarked on this machine.",
         ]
         if self._gsync:
+            from abso.core.vrr import format_refresh_cap_text
+
+            cap_text, _ = format_refresh_cap_text("refresh_minus_3")
             notes.append(
-                "The managed driver refresh - 3 ceiling is 297 at 300 Hz; it does not "
+                f"The managed driver refresh - 3 ceiling is {cap_text}; it does not "
                 "guarantee that FPS or prove G-SYNC engagement. Confirm the live display path."
             )
         if self._hdr:

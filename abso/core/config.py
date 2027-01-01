@@ -439,6 +439,82 @@ class ProcessOverridesConfig:
 
 
 @dataclass
+class ProfileDefaultsConfig:
+    """Opt-in switches for aggressive profile defaults and HDR SDR brightness.
+
+    New installs default both switches to False so aggressive system tweaks
+    and profile-declared HDR SDR brightness (``sdr_white_level_nits``) must
+    be enabled explicitly in ``abso.yaml``. Existing setups that want the full
+    legacy aggressive bundle and profile HDR brightness set both to ``true``.
+    """
+
+    aggressive_tweaks: bool = False
+    hdr_sdr_brightness: bool = False
+
+
+def apply_profile_defaults_policy(
+    settings_map: dict[str, dict[str, Any]],
+    config: ABSOConfig | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Single decision point gating aggressive profile defaults and HDR SDR brightness.
+
+    Runs BEFORE ``abso.yaml`` ``profile_overrides`` merge so explicit per-profile
+    user overrides always take precedence even when global defaults stay off.
+    """
+    defaults = config.profile_defaults if config is not None else ProfileDefaultsConfig()
+    aggressive = bool(defaults.aggressive_tweaks)
+    hdr_brightness = bool(defaults.hdr_sdr_brightness)
+    if aggressive and hdr_brightness:
+        return {name: deepcopy(vals) for name, vals in settings_map.items()}
+
+    filtered: dict[str, dict[str, Any]] = {}
+    for handler_name, raw_settings in settings_map.items():
+        settings = deepcopy(raw_settings)
+        if not aggressive:
+            if handler_name == "PowerSettingsHandler":
+                min_state = settings.get("processor_min_state")
+                if isinstance(min_state, (int, float)) and not isinstance(min_state, bool) and min_state >= 100:
+                    settings.pop("processor_min_state", None)
+                if settings.get("disable_core_parking") is True:
+                    settings.pop("disable_core_parking", None)
+            elif handler_name == "AudioEngineHandler":
+                if settings.get("disable_enhancements") is True:
+                    settings.pop("disable_enhancements", None)
+            elif handler_name == "GameDvrHandler":
+                if settings.get("hard_disable") is True:
+                    settings.pop("hard_disable", None)
+                if settings.get("disable_game_dvr") is True:
+                    settings.pop("disable_game_dvr", None)
+            elif handler_name == "InterruptModeHandler":
+                if settings.get("enable_msi") is True:
+                    settings.pop("enable_msi", None)
+            elif handler_name == "NicDriverHandler":
+                if settings.get("nic_tuning") is True:
+                    settings.pop("nic_tuning", None)
+            elif handler_name == "AmdSettingsHandler":
+                settings = {}
+            elif handler_name == "GraphicsSettingsHandler":
+                # Keep safe borderless-VRR flag (disable_global_fso=False);
+                # gate only the aggressive global FSO disable (True).
+                if settings.get("disable_global_fso") is True:
+                    settings.pop("disable_global_fso", None)
+            elif handler_name == "RegistrySettingsHandler":
+                settings.pop("fullscreen_optimizations", None)
+                game_prio = settings.get("game_priority")
+                if isinstance(game_prio, dict):
+                    game_prio.pop("Priority", None)
+                    game_prio.pop("priority", None)
+                    if not game_prio:
+                        settings.pop("game_priority", None)
+
+        if not hdr_brightness and handler_name == "WindowsSettingsHandler":
+            settings.pop("sdr_white_level_nits", None)
+
+        filtered[handler_name] = settings
+    return filtered
+
+
+@dataclass
 class ABSOConfig:
     """ABSO configuration settings.
 
@@ -461,6 +537,7 @@ class ABSOConfig:
     cpu_limiter: CpuLimiterConfig = field(default_factory=CpuLimiterConfig)
     watchdog: WatchdogConfig = field(default_factory=WatchdogConfig)
     process_overrides: ProcessOverridesConfig = field(default_factory=ProcessOverridesConfig)
+    profile_defaults: ProfileDefaultsConfig = field(default_factory=ProfileDefaultsConfig)
 
     def __post_init__(self) -> None:
         """Convert nested dicts to typed config objects."""
@@ -483,6 +560,8 @@ class ABSOConfig:
             self.watchdog = WatchdogConfig(**self.watchdog)
         if isinstance(self.process_overrides, dict):
             self.process_overrides = ProcessOverridesConfig(**self.process_overrides)
+        if isinstance(self.profile_defaults, dict):
+            self.profile_defaults = ProfileDefaultsConfig(**self.profile_defaults)
 
 
 # Derived from ABSOConfig dataclass fields — never manually maintained.
@@ -700,6 +779,14 @@ class ConfigManager:
 #   manage_vibrance: true       # false = never touch vibrance
 #   manage_icc: true            # false = never touch ICC profiles
 
+# Optional opt-in profile defaults (both OFF on new installs).
+# Set to true only if you explicitly want aggressive system defaults (100% min
+# CPU state, core parking disable, Audio APO/Game DVR/NIC/AMD/global FSO/MMCSS
+# Priority) and profile-declared HDR SDR brightness (sdr_white_level_nits).
+# profile_defaults:
+#   aggressive_tweaks: false
+#   hdr_sdr_brightness: false
+
 # Per-machine launch-time process sweep overrides.
 #   protect: process image names that must NEVER be killed by the launch
 #            sanitizer, even if a profile killset includes them. Use this
@@ -852,6 +939,20 @@ class ConfigManager:
                     "Invalid value for color.digital_vibrance",
                     details="Must be an integer between 0 and 100",
                 )
+
+        if "profile_defaults" in data and data["profile_defaults"] is not None:
+            pd = data["profile_defaults"]
+            if not isinstance(pd, dict):
+                raise ConfigValidationError(
+                    "Invalid type for profile_defaults",
+                    details="Must be a YAML mapping",
+                )
+            for flag_name in ("aggressive_tweaks", "hdr_sdr_brightness"):
+                if flag_name in pd and not isinstance(pd[flag_name], bool):
+                    raise ConfigValidationError(
+                        f"Invalid value for profile_defaults.{flag_name}",
+                        details="Must be a boolean (true or false)",
+                    )
 
         if "process_overrides" in data and data["process_overrides"] is not None:
             po = data["process_overrides"]

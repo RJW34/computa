@@ -142,8 +142,6 @@ def clean_build() -> None:
 def run_pyinstaller() -> bool:
     """Run PyInstaller to build the executable."""
     print("\nBuilding executable with PyInstaller...")
-    if not (Path.home() / ".abso" / "feedback-webhook.txt").is_file():
-        print("  NOTE: no ~/.abso/feedback-webhook.txt; this build cannot send bug reports.")
 
     if not SPEC_FILE.exists():
         print(f"ERROR: Spec file not found: {SPEC_FILE}")
@@ -1052,6 +1050,8 @@ def write_release_checksums(extra_paths: list[Path] | None = None) -> Path:
     if extra_paths:
         candidates.extend(extra_paths)
 
+    # Signed with the hashes: the updater refuses a release whose tag differs.
+    version_line = f"# computa {_read_package_version()}"
     lines: list[str] = []
     seen_names: set[str] = set()
     for path in candidates:
@@ -1069,7 +1069,7 @@ def write_release_checksums(extra_paths: list[Path] | None = None) -> Path:
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     out = DIST_DIR / "SHA256SUMS.txt"
-    out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    out.write_text("\n".join([version_line, *lines]) + "\n", encoding="utf-8")
     print(f"  Wrote {out} ({len(lines)} artifacts)")
     return out
 
