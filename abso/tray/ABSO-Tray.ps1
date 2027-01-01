@@ -2767,6 +2767,23 @@ public class HotkeyMessageWindow : NativeWindow {
     })
     $settingsMenu.DropDownItems.Add($soundToggle) | Out-Null
 
+    # Recent profiles on hover
+    $script:recentHoverToggle = New-Object System.Windows.Forms.ToolStripMenuItem
+    $script:recentHoverToggle.Text = "Recent Profiles on Hover"
+    $script:recentHoverToggle.Checked = ($script:TrayConfig.recentOnHover -ne $false)
+    $script:recentHoverToggle.BackColor = $script:Colors.Background
+    $script:recentHoverToggle.ForeColor = $script:Colors.Text
+    $script:recentHoverToggle.Font = $script:FontCommandRow
+    $script:recentHoverToggle.Image = New-ActionBitmap -Action "QuickPanel" -Color $script:Colors.Text
+    $script:recentHoverToggle.ToolTipText = "Show the last five profiles when the pointer rests on the tray icon"
+    Set-TrayCommandItemVisualState -Item $script:recentHoverToggle -ChipText "HOVER"
+    $script:recentHoverToggle.Add_Click({
+        $script:TrayConfig.recentOnHover = ($script:TrayConfig.recentOnHover -eq $false)
+        $script:recentHoverToggle.Checked = $script:TrayConfig.recentOnHover
+        Save-TrayConfig $script:TrayConfig
+    })
+    $settingsMenu.DropDownItems.Add($script:recentHoverToggle) | Out-Null
+
     $settingsMenu.DropDownItems.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 
     # Open Settings Panel
@@ -2947,6 +2964,8 @@ public class HotkeyMessageWindow : NativeWindow {
             $mi.Invoke($script:notifyIcon, $null)
         }
     })
+
+    Register-RecentHover
 
     # ─── DOUBLE-CLICK: APPLY LAST FAVORITE ───
 
